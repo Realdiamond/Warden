@@ -1860,3 +1860,18 @@ input:focus {
     bottom: calc(60px + env(safe-area-inset-bottom, 0px)); min-width: 0;
   }
 }
+
+/* ------------------------------------------------------------------ Raw / debug view (chats) */
+.raw-toggle {
+  display: inline-flex; align-items: center; gap: 0.35rem; font: inherit; font-size: 0.8rem;
+  font-weight: 600; color: var(--muted); background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--r-sm); padding: 0.38rem 0.6rem; cursor: pointer;
+}
+.raw-toggle:hover { color: var(--ink); }
+.raw-toggle.active { color: var(--primary); border-color: var(--primary-soft); background: var(--primary-wash); }
+.raw-dump {
+  align-self: stretch; margin: 0.1rem 0 0.5rem; padding: 0.6rem 0.75rem;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.72rem; line-height: 1.5;
+  color: var(--ink-2); background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-sm);
+  white-space: pre-wrap; word-break: break-word; overflow-x: auto;
+}

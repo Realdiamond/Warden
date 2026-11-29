@@ -31,6 +31,7 @@ import {
   Check,
   Eye,
   MoreHorizontal,
+  Braces,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -415,6 +416,7 @@ export function DeviceDetail() {
   const [chatApp, setChatApp] = useState<string | null>(null);
   const [chatListSearch, setChatListSearch] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
+  const [rawMode, setRawMode] = useState(false);
   const [notifSearch, setNotifSearch] = useState("");
   const [callSearch, setCallSearch] = useState("");
   // Day filter shared by Chats / Alerts / Calls: "all" or a toDateString() value.
@@ -883,7 +885,17 @@ export function DeviceDetail() {
                 {chatApps.length > 0 && (
                   <div className="panel-head-right">
                     {openConv ? (
-                      <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                      <>
+                        <button
+                          className={`raw-toggle ${rawMode ? "active" : ""}`}
+                          onClick={() => setRawMode((v) => !v)}
+                          aria-pressed={rawMode}
+                          title="Show the exact data the phone sent for each message"
+                        >
+                          <Braces size={14} /> Raw
+                        </button>
+                        <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                      </>
                     ) : (
                       <label className="day-select">
                         <span className="day-select-label">App</span>
@@ -945,6 +957,19 @@ export function DeviceDetail() {
                               <span className="bubble-time">{shortTime(m.at)}</span>
                             </div>
                           </div>
+                          {rawMode &&
+                            (() => {
+                              const src = chatMsgs.find((e) => e.id === m.id);
+                              return src ? (
+                                <pre className="raw-dump">
+                                  {JSON.stringify(
+                                    { id: src.id, kind: src.kind, capturedAt: src.capturedAt, receivedAt: src.receivedAt, payload: src.payload },
+                                    null,
+                                    2,
+                                  )}
+                                </pre>
+                              ) : null;
+                            })()}
                         </Fragment>
                       );
                     })}
