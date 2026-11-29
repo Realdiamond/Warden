@@ -1,5 +1,6 @@
 package com.andsv.child
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -10,6 +11,8 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
@@ -49,7 +52,51 @@ class AndsvService : Service() {
         super.onCreate()
         store = Store(this)
         fused = LocationServices.getFusedLocationProviderClient(this)
-        startForeground(NOTIF_ID, buildNotification())
+        startForegroundSafely()
+    }
+
+    /**
+     * Start the foreground service without ever crashing. On Android 14+ a "location"-typed
+     * foreground service may only start when location permission is held AND the app is in an
+     * eligible state (e.g. not from the background on boot) — otherwise startForeground throws a
+     * SecurityException that would kill the app. So we claim the location type only when we can,
+     * and fall back to a plain dataSync service, so the permanent notice and message/call capture
+     * keep running regardless. Any failure is swallowed instead of crashing.
+     */
+    private fun startForegroundSafely() {
+        val notif = buildNotification()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            try {
+                startForeground(NOTIF_ID, notif)
+            } catch (_: Throwable) {
+                stopSelf()
+            }
+            return
+        }
+        val hasLocation =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        // Try the most capable type first, then degrade. dataSync always keeps the notice up.
+        val attempts = buildList {
+            if (hasLocation) {
+                add(ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            }
+            add(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        }
+        for (type in attempts) {
+            try {
+                startForeground(NOTIF_ID, notif, type)
+                return
+            } catch (_: Throwable) {
+                // fall through to the next, less-privileged type
+            }
+        }
+        // Nothing worked (e.g. a very restrictive OEM) — stop quietly rather than crash. The service
+        // starts cleanly the next time the app is opened in the foreground.
+        try {
+            stopSelf()
+        } catch (_: Throwable) {
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -59,6 +106,9 @@ class AndsvService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // Re-assert the foreground notice with the best type we can now use (a boot-time start may
+        // have fallen back to dataSync before location permission was usable).
+        startForegroundSafely()
         // Keep the offline buffer draining whenever a connection is available, even with no new
         // captures (e.g. data that piled up while offline, or after a reboot).
         SyncWorker.schedulePeriodic(this)
