@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, useCallback } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   MessageSquare,
@@ -414,7 +414,17 @@ export function DeviceDetail() {
   const [callSearch, setCallSearch] = useState("");
   // Day filter shared by Chats / Alerts / Calls: "all" or a toDateString() value.
   const [dayFilter, setDayFilter] = useState<string>("all");
-  const [tab, setTab] = useState<TabId>("today");
+  // Keep the active tab in the URL so a reload stays on the same tab instead of jumping to Today.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get("tab");
+  const tab: TabId = (TABS.some((t) => t.id === rawTab) ? rawTab : "today") as TabId;
+  const setTab = useCallback(
+    (t: TabId) => setSearchParams((prev) => {
+      prev.set("tab", t);
+      return prev;
+    }, { replace: true }),
+    [setSearchParams],
+  );
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [relinkBusy, setRelinkBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
