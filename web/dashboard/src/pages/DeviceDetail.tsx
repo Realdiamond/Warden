@@ -828,24 +828,28 @@ export function DeviceDetail() {
                 <h2>Chats</h2>
                 {chatApps.length > 0 && (
                   <div className="panel-head-right">
-                    <label className="day-select">
-                      <span className="day-select-label">App</span>
-                      <select
-                        value={activeApp ?? ""}
-                        aria-label="Choose app"
-                        onChange={(e) => {
-                          setChatApp(e.target.value);
-                          setSelectedConv(null);
-                          setChatListSearch("");
-                        }}
-                      >
-                        {chatApps.map((app) => (
-                          <option key={app} value={app}>
-                            {appName(app)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    {openConv ? (
+                      <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                    ) : (
+                      <label className="day-select">
+                        <span className="day-select-label">App</span>
+                        <select
+                          value={activeApp ?? ""}
+                          aria-label="Choose app"
+                          onChange={(e) => {
+                            setChatApp(e.target.value);
+                            setSelectedConv(null);
+                            setChatListSearch("");
+                          }}
+                        >
+                          {chatApps.map((app) => (
+                            <option key={app} value={app}>
+                              {appName(app)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                   </div>
                 )}
               </div>
@@ -869,9 +873,6 @@ export function DeviceDetail() {
                     <div className="thread-id">
                       <div className="thread-name">{openConv.name}</div>
                       <div className="thread-app">{appName(openConv.app)}</div>
-                    </div>
-                    <div className="panel-head-right">
-                      <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
                     </div>
                   </div>
                   <div className="thread-body">
