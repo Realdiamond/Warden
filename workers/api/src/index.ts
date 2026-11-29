@@ -354,7 +354,9 @@ async function messageMeta(
   // "raw" is the testing-only unfiltered capture; keep it as its own source so it never mixes into
   // the chat or alert lists.
   const source = p.source === "chat" ? "chat" : p.source === "raw" ? "raw" : "notification";
-  const day = String(e.capturedAt).slice(0, 10);
+  // Prefer the message's own in-app time as its identity (stable across re-reads and across days);
+  // fall back to the capture day only when the app didn't expose a time.
+  const timeKey = p.appTime ? String(p.appTime) : String(e.capturedAt).slice(0, 10);
   const parts = [
     deviceId,
     source,
@@ -363,7 +365,7 @@ async function messageMeta(
     String(p.sender ?? ""),
     String(p.direction ?? ""),
     String(p.text ?? ""),
-    day,
+    timeKey,
   ].join("\u0000");
   return { source, dedupKey: await sha256Hex(parts) };
 }

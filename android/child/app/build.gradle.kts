@@ -11,8 +11,8 @@ android {
         applicationId = "com.andsv.child"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "0.7.0-raw"
+        versionCode = 20
+        versionName = "0.8.0"
     }
 
     // A single stable signing key (committed under android/signing) so every build — local and CI —

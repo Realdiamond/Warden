@@ -49,7 +49,8 @@ function messageMeta(
   const p = (e.payload ?? {}) as Record<string, unknown>;
   // "raw" is the testing-only unfiltered capture; keep it as its own source.
   const source = p.source === "chat" ? "chat" : p.source === "raw" ? "raw" : "notification";
-  const day = String(e.capturedAt).slice(0, 10);
+  // Prefer the message's own in-app time as its identity; fall back to the capture day.
+  const timeKey = p.appTime ? String(p.appTime) : String(e.capturedAt).slice(0, 10);
   const parts = [
     deviceId,
     source,
@@ -58,7 +59,7 @@ function messageMeta(
     String(p.sender ?? ""),
     String(p.direction ?? ""),
     String(p.text ?? ""),
-    day,
+    timeKey,
   ].join("\u0000");
   const dedupKey = createHash("sha256").update(parts).digest("hex");
   return { source, dedupKey };

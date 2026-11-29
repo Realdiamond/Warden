@@ -45,8 +45,18 @@ class ChatReaderService : AccessibilityService() {
         },
     )
 
-    /** One captured on-screen line: the display text, its side ("in"/"out"), and a dedup key. */
-    private data class Line(val text: String, val direction: String, val key: String = text)
+    /**
+     * One captured on-screen line: the display text, its side ("in"/"out"), its top screen
+     * coordinate (used to pair a message with the time label beside it), whether it is itself a
+     * time label, and a dedup key.
+     */
+    private data class Line(
+        val text: String,
+        val direction: String,
+        val top: Int = 0,
+        val isTime: Boolean = false,
+        val key: String = text,
+    )
 
     /** One raw accessibility node: text, content-description, view id, class and screen bounds. */
     private data class RawNode(
@@ -168,22 +178,37 @@ class ChatReaderService : AccessibilityService() {
             }
             if (lines.isEmpty()) return
 
-            val fresh = ArrayList<Line>()
+            // The on-screen time labels ("12:43 p.m.", "Yesterday 1:47 PM"), handled separately so
+            // each can be paired to the message it belongs to instead of being captured as a message.
+            val times = lines.filter { it.isTime }
+            val fresh = ArrayList<Pair<Line, String?>>()
             synchronized(recent) {
                 for (l in lines) {
-                    if (l.text == chatName || l.text.length > 1000 || UI_NOISE.matches(l.text)) continue
-                    if (recent.add("$pkg|$chatName|${l.direction}|${l.key}")) fresh.add(l)
+                    if (l.isTime) continue
+                    if (l.text == chatName || l.text.length > 1000 || NOISE.matches(l.text)) continue
+                    // Pair the message with the nearest time label at or just below it, same side —
+                    // that is the message's own in-app timestamp.
+                    val appTime = times
+                        .filter { it.direction == l.direction && it.top >= l.top - 24 }
+                        .minByOrNull { it.top - l.top }
+                        ?.text
+                    // Dedup key folds in the in-app time, so a re-read of the same message (even the
+                    // accessibility tree's duplicated node) is sent once. This is the secure rule:
+                    // same text + same in-app time + same chat = the same message.
+                    val k = "$pkg|$chatName|${l.direction}|${l.key}|${appTime ?: ""}"
+                    if (recent.add(k)) fresh.add(l to appTime)
                 }
             }
             if (fresh.isEmpty()) return
 
             lastCaptureAtMs = System.currentTimeMillis()
             scope.launch {
-                for (l in fresh) {
+                for ((l, appTime) in fresh) {
                     val sender = if (l.direction == "out") "You" else chatName
                     EventSink.message(
                         applicationContext, pkg, sender, l.text, Instant.now().toString(),
                         source = "chat", direction = l.direction, conversation = chatName,
+                        appTime = appTime,
                     )
                 }
             }
@@ -223,19 +248,24 @@ class ChatReaderService : AccessibilityService() {
     private fun collectLines(node: AccessibilityNodeInfo?, midX: Int, out: MutableList<Line>) {
         if (node == null) return
         val cls = node.className?.toString().orEmpty()
-        val isText = cls.contains("TextView", ignoreCase = true)
+        val isEditable = cls.contains("EditText", ignoreCase = true) || node.isEditable
         val desc = node.contentDescription?.toString()?.trim()
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        val side = if (r.centerX() >= midX) "out" else "in"
 
         if (node.childCount == 0) {
             val t = node.text?.toString()?.trim()
-            if (!t.isNullOrBlank() && isText) {
-                out.add(Line(t, sideOf(node, midX)))
+            if (!t.isNullOrBlank() && !isEditable) {
+                // Capture text from ANY leaf class — some apps (e.g. TikTok) render message bubbles
+                // with obfuscated class names, not "TextView", so a TextView-only check misses them.
+                out.add(Line(t, side, top = r.top, isTime = TIME_RE.matches(t)))
             } else if (!desc.isNullOrBlank()) {
-                mediaLabel(desc)?.let { out.add(Line(it, sideOf(node, midX), key = desc)) }
+                mediaLabel(desc)?.let { out.add(Line(it, side, top = r.top, key = desc)) }
             }
-        } else if (!desc.isNullOrBlank() && !isText) {
+        } else if (!desc.isNullOrBlank() && !cls.contains("TextView", ignoreCase = true)) {
             // A media bubble (image/voice container) often carries its label on a parent view.
-            mediaLabel(desc)?.let { out.add(Line(it, sideOf(node, midX), key = desc)) }
+            mediaLabel(desc)?.let { out.add(Line(it, side, top = r.top, key = desc)) }
         }
 
         for (i in 0 until node.childCount) {
@@ -282,7 +312,7 @@ class ChatReaderService : AccessibilityService() {
         // TESTING ONLY: when true, the reader sends every on-screen text node unfiltered (see the
         // RAW CAPTURE block above) instead of the normal filtered message capture. Set false for
         // the real product build.
-        const val RAW_CAPTURE = true
+        const val RAW_CAPTURE = false
 
         private val MESSAGING_APPS = setOf(
             "com.whatsapp",                // WhatsApp
@@ -295,13 +325,21 @@ class ChatReaderService : AccessibilityService() {
             "com.ss.android.ugc.trill",    // TikTok (alt region)
             "org.thoughtcrime.securesms",  // Signal
         )
-        // On-screen text that is UI chrome, not a message — dropped before sending. (Plain media
-        // words stay here; real media is surfaced separately via content descriptions.)
-        private val UI_NOISE = Regex(
-            "^(\\d{1,2}:\\d{2}(\\s?[aApP]\\.?[mM]\\.?)?|today|yesterday|monday|tuesday|wednesday|" +
-                "thursday|friday|saturday|sunday|message|online|typing…|typing\\.\\.\\.|" +
-                "\\d+ new messages?|checking for new messages\\.?|\\d+ messages? from \\d+ chats?|" +
-                "chats|calls|updates|communities|status|reels|photo|video|voice message|gif|sticker)$",
+        // A message's own in-app time label, e.g. "12:43 p.m.", "1:20 p.m.", "Yesterday 1:47 PM",
+        // "12:06". Captured and paired to its message (NOT dropped) so de-dup can use it. The space
+        // before am/pm may be a normal or a narrow no-break space ( ).
+        private val TIME_RE = Regex(
+            "^(today|yesterday|mon|tue|wed|thu|fri|sat|sun[a-z]*)?[,\\s\\u202f]*" +
+                "\\d{1,2}:\\d{2}([\\s\\u202f]*[aApP]\\.?[mM]\\.?)?$",
+            RegexOption.IGNORE_CASE,
+        )
+        // On-screen text that is UI chrome, not a message — dropped before sending. Time labels are
+        // NOT here anymore (they are paired to messages via TIME_RE); only non-message chrome.
+        private val NOISE = Regex(
+            "^(online|typing…|typing\\.\\.\\.|\\d+ unread messages?|\\d+ new messages?|" +
+                "checking for new messages\\.?|\\d+ messages? from \\d+ chats?|today|yesterday|" +
+                "monday|tuesday|wednesday|thursday|friday|saturday|sunday|" +
+                "chats|calls|updates|communities|status|reels)$",
             RegexOption.IGNORE_CASE,
         )
         // Chat title (contact/group name) view ids.
