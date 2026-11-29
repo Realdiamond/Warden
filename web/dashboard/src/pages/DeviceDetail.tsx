@@ -31,7 +31,6 @@ import {
   Check,
   Eye,
   MoreHorizontal,
-  Braces,
   Menu,
   Moon,
   LogOut,
@@ -449,7 +448,6 @@ export function DeviceDetail() {
   const [chatApp, setChatApp] = useState<string | null>(null);
   const [chatListSearch, setChatListSearch] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
-  const [rawMode, setRawMode] = useState(false);
   const [notifSearch, setNotifSearch] = useState("");
   const [callSearch, setCallSearch] = useState("");
   // Day filter shared by Chats / Alerts / Calls: "all" or a toDateString() value. Defaults to
@@ -1069,17 +1067,7 @@ export function DeviceDetail() {
                 {chatApps.length > 0 && (
                   <div className="panel-head-right">
                     {openConv ? (
-                      <>
-                        <button
-                          className={`raw-toggle ${rawMode ? "active" : ""}`}
-                          onClick={() => setRawMode((v) => !v)}
-                          aria-pressed={rawMode}
-                          title="Show the exact data the phone sent for each message"
-                        >
-                          <Braces size={14} /> Raw
-                        </button>
-                        <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
-                      </>
+                      <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
                     ) : (
                       <label className="day-select">
                         <span className="day-select-label">App</span>
@@ -1130,33 +1118,6 @@ export function DeviceDetail() {
                       <p className="panel-empty">No messages in this chat on the chosen day.</p>
                     )}
                     {openMessages.map((m, i) => {
-                      // Raw mode: show ONLY the raw captured record, no chat bubbles.
-                      if (rawMode) {
-                        const src = chatMsgs.find((e) => e.id === m.id);
-                        if (!src) return null;
-                        const p = src.payload;
-                        const rows: [string, string][] = [
-                          ["id", src.id],
-                          ["app", p.app],
-                          ["sender", p.sender ?? "—"],
-                          ["text", p.text],
-                          ["direction", p.direction ?? "—"],
-                          ["source", p.source ?? "—"],
-                          ["conversation", p.conversation ?? "—"],
-                          ["capturedAt", src.capturedAt],
-                          ["receivedAt", src.receivedAt],
-                        ];
-                        return (
-                          <div className="raw-fields" key={m.id}>
-                            {rows.map(([k, v]) => (
-                              <div className="raw-row" key={k}>
-                                <span className="raw-k">{k}</span>
-                                <span className="raw-v">{v}</span>
-                              </div>
-                            ))}
-                          </div>
-                        );
-                      }
                       const prev = openMessages[i - 1];
                       const showDay = !prev || new Date(prev.at).toDateString() !== new Date(m.at).toDateString();
                       return (
