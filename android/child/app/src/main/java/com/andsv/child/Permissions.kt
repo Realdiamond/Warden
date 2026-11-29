@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.util.TimeZone
 
 /**
  * A snapshot of which phone-side permissions Andsv currently holds. Reported to the server as a
@@ -60,4 +61,23 @@ object Permissions {
         .put("accessibilityRunning", ChatReaderService.instance != null)
         .put("notificationsRunning", MessageListener.alive)
         .put("batteryUnrestricted", batteryUnrestricted(ctx))
+        // Device locale, so the dashboard can show the phone's own local time instead of UTC.
+        .put("timeZone", TimeZone.getDefault().id)
+        .put("utcOffsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000)
+        .put("country", countryOf(ctx))
+
+    /** The device's country (SIM network first, then the configured locale), or "" if unknown. */
+    private fun countryOf(ctx: Context): String {
+        try {
+            val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+            val sim = tm?.networkCountryIso ?: tm?.simCountryIso
+            if (!sim.isNullOrBlank()) return sim.uppercase()
+        } catch (_: Throwable) {
+        }
+        return try {
+            ctx.resources.configuration.locales.get(0).country
+        } catch (_: Throwable) {
+            ""
+        }
+    }
 }

@@ -79,10 +79,23 @@ class ChatReaderService : AccessibilityService() {
         // here (a recycled node, an odd layout) crash the whole app process.
         try {
             val root = rootInActiveWindow ?: return
+            // The active window must actually belong to the messaging app. Without this, when the
+            // launcher, recent-apps screen or another app is on top, we'd read ITS text (home-screen
+            // icons, app names, feed tiles) and mis-file it under this messaging app. Real testing
+            // showed that is where almost all the junk came from.
+            if (root.packageName?.toString() != pkg) {
+                root.recycle()
+                return
+            }
             val chatName: String?
             val lines = ArrayList<Line>()
             try {
                 chatName = extractTitle(root, pkg)
+                // Only capture when we're inside an open conversation (we found its name). No name
+                // means we're on a chat list, a feed, a profile or settings — not messages. This is
+                // the single rule that separated every real message from every piece of junk in the
+                // test data (real messages always had a conversation name; junk never did).
+                if (chatName.isNullOrBlank()) return
                 val winBounds = Rect()
                 root.getBoundsInScreen(winBounds)
                 val midX = if (winBounds.width() > 0) winBounds.centerX() else 540
