@@ -946,6 +946,33 @@ export function DeviceDetail() {
                       <p className="panel-empty">No messages in this chat on the chosen day.</p>
                     )}
                     {openMessages.map((m, i) => {
+                      // Raw mode: show ONLY the raw captured record, no chat bubbles.
+                      if (rawMode) {
+                        const src = chatMsgs.find((e) => e.id === m.id);
+                        if (!src) return null;
+                        const p = src.payload;
+                        const rows: [string, string][] = [
+                          ["id", src.id],
+                          ["app", p.app],
+                          ["sender", p.sender ?? "—"],
+                          ["text", p.text],
+                          ["direction", p.direction ?? "—"],
+                          ["source", p.source ?? "—"],
+                          ["conversation", p.conversation ?? "—"],
+                          ["capturedAt", src.capturedAt],
+                          ["receivedAt", src.receivedAt],
+                        ];
+                        return (
+                          <div className="raw-fields" key={m.id}>
+                            {rows.map(([k, v]) => (
+                              <div className="raw-row" key={k}>
+                                <span className="raw-k">{k}</span>
+                                <span className="raw-v">{v}</span>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      }
                       const prev = openMessages[i - 1];
                       const showDay = !prev || new Date(prev.at).toDateString() !== new Date(m.at).toDateString();
                       return (
@@ -957,32 +984,6 @@ export function DeviceDetail() {
                               <span className="bubble-time">{shortTime(m.at)}</span>
                             </div>
                           </div>
-                          {rawMode &&
-                            (() => {
-                              const src = chatMsgs.find((e) => e.id === m.id);
-                              if (!src) return null;
-                              const p = src.payload;
-                              const rows: [string, string][] = [
-                                ["app", p.app],
-                                ["sender", p.sender ?? "—"],
-                                ["text", p.text],
-                                ["direction", p.direction ?? "—"],
-                                ["source", p.source ?? "—"],
-                                ["conversation", p.conversation ?? "—"],
-                                ["capturedAt", src.capturedAt],
-                                ["receivedAt", src.receivedAt],
-                              ];
-                              return (
-                                <div className="raw-fields">
-                                  {rows.map(([k, v]) => (
-                                    <div className="raw-row" key={k}>
-                                      <span className="raw-k">{k}</span>
-                                      <span className="raw-v">{v}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              );
-                            })()}
                         </Fragment>
                       );
                     })}
