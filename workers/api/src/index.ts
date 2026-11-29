@@ -33,6 +33,9 @@ interface Env {
 export class StreamRelay implements DurableObject {
   private source: WebSocket | null = null;
   private viewers = new Set<WebSocket>();
+  // The source sends its screen size ("meta") once on connect; cache it so a viewer that joins
+  // later still gets it — without it the dashboard can't turn a click into a phone coordinate.
+  private meta: string | null = null;
 
   constructor(
     _state: DurableObjectState,
@@ -49,8 +52,18 @@ export class StreamRelay implements DurableObject {
     if (role === "source") {
       this.source?.close(1000, "replaced");
       this.source = server;
+      this.meta = null;
       this.notifySource();
       server.addEventListener("message", (e) => {
+        // Remember the latest screen-size meta so late-joining viewers can be caught up.
+        if (typeof e.data === "string") {
+          try {
+            const m = JSON.parse(e.data);
+            if (m && m.type === "meta") this.meta = e.data;
+          } catch {
+            /* not a control message */
+          }
+        }
         for (const v of this.viewers) {
           try {
             v.send(e.data);
@@ -60,10 +73,21 @@ export class StreamRelay implements DurableObject {
         }
       });
       server.addEventListener("close", () => {
-        if (this.source === server) this.source = null;
+        if (this.source === server) {
+          this.source = null;
+          this.meta = null;
+        }
       });
     } else {
       this.viewers.add(server);
+      // Catch a late-joining viewer up with the phone's screen size right away.
+      if (this.meta) {
+        try {
+          server.send(this.meta);
+        } catch {
+          /* ignore */
+        }
+      }
       this.notifySource();
       server.addEventListener("message", (e) => {
         try {
