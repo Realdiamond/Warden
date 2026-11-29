@@ -30,6 +30,7 @@ import {
   ListChecks,
   Check,
   Eye,
+  MoreHorizontal,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -303,18 +304,21 @@ type TabId =
   | "setup"
   | "device";
 
-const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
-  { id: "today", label: "Today", icon: Sun },
-  { id: "chats", label: "Chats", icon: MessageSquare },
-  { id: "notifications", label: "Alerts", icon: Bell },
-  { id: "calls", label: "Calls", icon: Phone },
+// `primary` tabs stay in the main bar; the rest live under a "More" menu so the mobile bar isn't crammed.
+const TABS: { id: TabId; label: string; icon: LucideIcon; primary?: boolean }[] = [
+  { id: "today", label: "Today", icon: Sun, primary: true },
+  { id: "chats", label: "Chats", icon: MessageSquare, primary: true },
+  { id: "notifications", label: "Alerts", icon: Bell, primary: true },
+  { id: "calls", label: "Calls", icon: Phone, primary: true },
+  { id: "location", label: "Location", icon: MapPin, primary: true },
   { id: "watchlist", label: "Watchlist", icon: Eye },
-  { id: "location", label: "Location", icon: MapPin },
   { id: "apps", label: "Apps", icon: AppWindow },
   { id: "live", label: "Live", icon: ScreenShare },
   { id: "setup", label: "Setup", icon: ListChecks },
   { id: "device", label: "Device", icon: Settings },
 ];
+const PRIMARY_TABS = TABS.filter((t) => t.primary);
+const MORE_TABS = TABS.filter((t) => !t.primary);
 
 type PermKey =
   | "location"
@@ -410,6 +414,7 @@ export function DeviceDetail() {
   const [selectedConv, setSelectedConv] = useState<string | null>(null);
   const [chatApp, setChatApp] = useState<string | null>(null);
   const [chatListSearch, setChatListSearch] = useState("");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [notifSearch, setNotifSearch] = useState("");
   const [callSearch, setCallSearch] = useState("");
   // Day filter shared by Chats / Alerts / Calls: "all" or a toDateString() value.
@@ -626,6 +631,7 @@ export function DeviceDetail() {
     calls: calls.length,
     setup: perms && setupOff > 0 ? setupOff : undefined,
   };
+  const moreBadge = MORE_TABS.reduce((n, t) => n + (tabCount[t.id] ?? 0), 0);
 
   // First paint before the device has loaded: show a skeleton so the header and panel don't flash
   // empty and then jump as data arrives.
@@ -686,7 +692,7 @@ export function DeviceDetail() {
 
       <div className="device-layout">
         <nav className="device-nav" data-testid="device-nav" aria-label="Device sections">
-          {TABS.map((t) => {
+          {PRIMARY_TABS.map((t) => {
             const Icon = t.icon;
             const count = tabCount[t.id];
             return (
@@ -702,6 +708,44 @@ export function DeviceDetail() {
               </button>
             );
           })}
+          <div className="device-nav-more">
+            <button
+              className={`device-nav-item ${MORE_TABS.some((m) => m.id === tab) ? "active" : ""}`}
+              onClick={() => setMoreOpen((o) => !o)}
+              aria-haspopup="true"
+              aria-expanded={moreOpen}
+            >
+              <MoreHorizontal size={18} />
+              <span>More</span>
+              {moreBadge ? <span className="nav-count warn">{moreBadge}</span> : null}
+            </button>
+            {moreOpen && (
+              <>
+                <div className="more-backdrop" onClick={() => setMoreOpen(false)} />
+                <div className="more-menu" role="menu">
+                  {MORE_TABS.map((t) => {
+                    const Icon = t.icon;
+                    const count = tabCount[t.id];
+                    return (
+                      <button
+                        key={t.id}
+                        role="menuitem"
+                        className={`more-item ${tab === t.id ? "active" : ""}`}
+                        onClick={() => {
+                          setTab(t.id);
+                          setMoreOpen(false);
+                        }}
+                      >
+                        <Icon size={17} />
+                        <span>{t.label}</span>
+                        {count ? <span className={`nav-count ${t.id === "setup" ? "warn" : ""}`}>{count}</span> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
         </nav>
 
         <div className="device-body">

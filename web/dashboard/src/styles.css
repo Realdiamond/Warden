@@ -1833,3 +1833,30 @@ input:focus {
 .thread-back:hover { background: var(--surface-2); }
 .thread-id { min-width: 0; flex: 1; }
 .chat-thread-full .panel-head-right { margin-left: 0; }
+
+/* ------------------------------------------------------------------ Device nav: "More" menu */
+.device-nav-more { position: relative; display: flex; }
+.device-nav-more > .device-nav-item { width: 100%; }
+.more-backdrop { position: fixed; inset: 0; z-index: 45; }
+.more-menu {
+  position: absolute; left: 0; top: calc(100% + 4px); min-width: 180px; z-index: 50;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);
+  box-shadow: var(--shadow-2); padding: 0.3rem; display: flex; flex-direction: column; gap: 0.1rem;
+}
+.more-item {
+  display: flex; align-items: center; gap: 0.7rem; width: 100%;
+  padding: 0.55rem 0.6rem; background: transparent; color: var(--muted); border: 0;
+  border-radius: var(--r-sm); font: inherit; font-weight: 550; font-size: 0.9rem; cursor: pointer; text-align: left;
+}
+.more-item:hover { background: var(--surface-2); color: var(--ink); }
+.more-item.active { background: var(--primary-wash); color: var(--primary); }
+.more-item .nav-count { margin-left: auto; }
+
+@media (max-width: 720px) {
+  .device-nav-more { flex: 1 1 0; min-width: 0; }
+  .device-nav-more > .device-nav-item { flex: 1 1 0; min-width: 0; }
+  .more-menu {
+    position: fixed; left: 0.6rem; right: 0.6rem; top: auto;
+    bottom: calc(60px + env(safe-area-inset-bottom, 0px)); min-width: 0;
+  }
+}
