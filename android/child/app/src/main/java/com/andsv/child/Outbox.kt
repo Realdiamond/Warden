@@ -48,14 +48,18 @@ class Outbox private constructor(context: Context) :
         writableDatabase.insert("outbox", null, values)
     }
 
-    /** The oldest buffered events, up to [limit], in capture order. */
+    /**
+     * The NEWEST buffered events first, up to [limit]. Newest-first so that live/current data is
+     * uploaded immediately and a large historical backlog fills in behind it, instead of the backlog
+     * blocking current data for hours.
+     */
     @Synchronized
     fun peek(limit: Int): List<Row> {
         val rows = ArrayList<Row>()
         readableDatabase.query(
             "outbox",
             arrayOf("id", "client_id", "kind", "captured_at", "payload"),
-            null, null, null, null, "id ASC", limit.toString(),
+            null, null, null, null, "id DESC", limit.toString(),
         ).use { c ->
             while (c.moveToNext()) {
                 rows.add(Row(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4)))
