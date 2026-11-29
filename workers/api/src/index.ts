@@ -18,6 +18,11 @@ interface Env {
   RELAY: DurableObjectNamespace;
   ANDSV_JWT_SECRET: string;
   ANDSV_ENCRYPTION_KEY: string;
+  // TESTING ONLY. "1" stores message events as readable plaintext instead of encrypting them, so
+  // we can inspect exactly what each app's capture looks like and build de-dup from real data.
+  // Flip back to "0" (or remove) before any real user — while on, message text is readable to
+  // anyone with database access. Location and call events are always encrypted regardless.
+  MESSAGES_PLAINTEXT?: string;
 }
 
 /**
@@ -376,14 +381,20 @@ async function insertEvent(
     if (ex) return { id: ex.id, deduped: true };
   }
   const { source, dedupKey } = await messageMeta(deviceId, e);
-  if (dedupKey) {
+  // During the testing window, keep every capture (raw stream) so we can study the real re-capture
+  // pattern; the dedup_key is still recorded for later analysis. Outside testing, drop re-captures.
+  const testing = env.MESSAGES_PLAINTEXT === "1";
+  if (dedupKey && !testing) {
     const dup = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND dedup_key = ?")
       .bind(deviceId, dedupKey)
       .first<{ id: string }>();
     if (dup) return { id: dup.id, deduped: true };
   }
-  const sensitive = SENSITIVE_KINDS.has(e.kind);
-  const stored = sensitive
+  // During the testing window, message events are stored as plaintext so their real structure is
+  // visible; everything else sensitive stays encrypted.
+  const encrypt =
+    SENSITIVE_KINDS.has(e.kind) && !(e.kind === "message" && env.MESSAGES_PLAINTEXT === "1");
+  const stored = encrypt
     ? await encryptJson(e.payload, env.ANDSV_ENCRYPTION_KEY)
     : JSON.stringify(e.payload ?? null);
   const id = crypto.randomUUID();
@@ -391,7 +402,7 @@ async function insertEvent(
     `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, deviceId, e.kind, e.capturedAt, now, stored, sensitive ? 1 : 0, e.clientId ?? null, source, dedupKey)
+    .bind(id, deviceId, e.kind, e.capturedAt, now, stored, encrypt ? 1 : 0, e.clientId ?? null, source, dedupKey)
     .run();
   return { id, deduped: false };
 }
