@@ -874,6 +874,10 @@ input:focus {
   border-radius: var(--r-md);
   padding: 1.35rem 1.4rem 1.5rem;
 }
+/* Chats is a clean, borderless surface (list + thread) like WhatsApp — no card outline. */
+.panel[data-testid="messages"] {
+  border-color: transparent;
+}
 .panel-head {
   display: flex;
   align-items: center;
@@ -1244,9 +1248,8 @@ input:focus {
   display: flex;
   align-items: center;
   gap: 0.7rem;
-  padding: 0.75rem 1rem;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
+  padding: 0.75rem 0.25rem;
+  background: transparent;
 }
 .thread-name {
   font-family: var(--font-display);
@@ -1867,7 +1870,7 @@ input:focus {
 }
 .chat-thread-full {
   display: flex; flex-direction: column; overflow: hidden;
-  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--paper);
+  border-radius: var(--r-md); background: transparent;
 }
 .chat-thread-full .thread-head { gap: 0.6rem; }
 .thread-back {
