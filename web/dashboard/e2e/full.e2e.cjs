@@ -1,0 +1,117 @@
+const { chromium } = require('playwright');
+const BASE = 'http://localhost:4100';
+const H = (t) => ({ 'content-type': 'application/json', ...(t ? { authorization: 'Bearer ' + t } : {}) });
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+let failed = 0;
+const check = (cond, msg) => { console.log((cond ? 'PASS  ' : 'FAIL  ') + msg); if (!cond) failed++; };
+
+async function post(path, token, body) {
+  const r = await fetch(BASE + path, { method: 'POST', headers: H(token), body: JSON.stringify(body) });
+  return { status: r.status, json: await r.json().catch(() => ({})) };
+}
+
+async function seed() {
+  const email = `e2e${Date.now()}@example.com`, password = 'supersecret123';
+  const acct = (await post('/v1/accounts', null, { email, password })).json.token;
+  const { deviceId, pairCode } = (await post('/v1/devices', acct, { name: 'Kid phone' })).json;
+  const dtok = (await post('/v1/pairing', null, { pairCode, deviceName: 'Kid phone', platform: 'android', appVersion: '0.8.0', consentAcceptedAt: new Date().toISOString() })).json.deviceToken;
+  const now = Date.now();
+  const iso = (minsAgo) => new Date(now - minsAgo * 60000).toISOString();
+
+  // Chats: 2 conversations, ~300 each (exercise pagination), with in-app appTime.
+  const convs = ['Sis Mercy', '🥳👸Mi Amor💍👑 a long name to test truncation on the row'];
+  for (let c = 0; c < convs.length; c++) {
+    let batch = [];
+    for (let m = 0; m < 300; m++) {
+      batch.push({ kind: 'message', capturedAt: iso(c * 300 + m), clientId: `c${c}m${m}`,
+        payload: { app: 'com.whatsapp', text: `message ${m} that is long enough to wrap in the bubble nicely`,
+          sender: m % 2 ? 'You' : convs[c], source: 'chat', direction: m % 2 ? 'out' : 'in', conversation: convs[c], appTime: `${(m%12)+1}:${String(m%60).padStart(2,'0')} p.m.` } });
+      if (batch.length === 200) { await post('/v1/events/batch', dtok, { events: batch }); batch = []; }
+    }
+    if (batch.length) await post('/v1/events/batch', dtok, { events: batch });
+  }
+  // DEDUP check: send the SAME chat message twice (different clientId) -> second must be deduped.
+  const dupMsg = { kind: 'message', capturedAt: iso(5), payload: { app: 'com.whatsapp', text: 'duplicate line', sender: 'You', source: 'chat', direction: 'out', conversation: 'Sis Mercy', appTime: '3:03 p.m.' } };
+  const d1 = await post('/v1/events', dtok, { ...dupMsg, clientId: 'dupA' });
+  const d2 = await post('/v1/events', dtok, { ...dupMsg, clientId: 'dupB' });
+  check(d1.json.deduped === false && d2.json.deduped === true, 'dedup: identical chat message (same text+appTime+chat) stored once');
+
+  // Alerts (notifications), calls, location, app_usage, status
+  await post('/v1/events/batch', dtok, { events: Array.from({ length: 6 }, (_, i) => ({ kind: 'message', capturedAt: iso(i), clientId: `n${i}`, payload: { app: 'com.whatsapp', text: `alert number ${i}`, sender: 'Mum', source: 'notification' } })) });
+  await post('/v1/events/batch', dtok, { events: Array.from({ length: 4 }, (_, i) => ({ kind: 'call', capturedAt: iso(i * 10), clientId: `call${i}`, payload: { name: `Caller ${i}`, number: `+234800000000${i}`, direction: i % 2 ? 'out' : 'in', durationSec: 30 + i } })) });
+  await post('/v1/events/batch', dtok, { events: Array.from({ length: 8 }, (_, i) => ({ kind: 'location', capturedAt: iso(i * 5), clientId: `loc${i}`, payload: { lat: 7.26 + i * 0.001, lon: 5.15 + i * 0.001, accuracy: 12 } })) });
+  await post('/v1/events/batch', dtok, { events: [{ kind: 'app_usage', capturedAt: iso(1), clientId: 'u1', payload: { packageName: 'com.whatsapp', foregroundMs: 600000 } }] });
+  await post('/v1/events', dtok, { kind: 'status', capturedAt: iso(1), payload: { appVersion: '0.8.0', permissions: { accessibilityRunning: true, notificationsRunning: true, timeZone: 'Africa/Lagos', country: 'NG' } } });
+  return { email, password, deviceId };
+}
+
+async function noOverflow(page, label) {
+  const o = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+  check(o.sw <= o.iw + 1, `${label}: no horizontal overflow (${o.sw} <= ${o.iw})`);
+}
+
+(async () => {
+  const { email, password, deviceId } = await seed();
+  const b = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const errs = []; page.on('pageerror', e => errs.push('' + e));
+
+  // Login
+  await page.goto(BASE + '/login', { waitUntil: 'networkidle' });
+  await page.fill('input[name=email]', email); await page.fill('input[name=password]', password);
+  await page.click('button[type=submit]');
+  await page.waitForURL('**/devices', { timeout: 10000 }).catch(() => {});
+  check(page.url().includes('/devices'), 'login: reaches the devices list');
+  await page.waitForSelector('.device-card', { timeout: 8000 }).catch(() => {});
+  check(await page.locator('.device-card').count() >= 1, 'devices: the paired device card shows');
+
+  // Chats: masthead hidden, list from the top
+  await page.goto(BASE + `/devices/${deviceId}?tab=chats`, { waitUntil: 'networkidle' });
+  let n = 0; for (let i = 0; i < 40; i++) { n = await page.locator('[data-testid=conv-list] .conv-row').count(); if (n >= 2) break; await sleep(500); }
+  check(n >= 2, `chats: conversations load (${n})`);
+  check(await page.locator('.masthead').count() === 0, 'chats: device masthead is hidden');
+  await noOverflow(page, 'chats list');
+
+  // Open a thread -> messages + header divider + URL
+  await page.locator('[data-testid=conv-list] .conv-row').first().click();
+  await page.waitForSelector('[data-testid=chat-thread]', { timeout: 5000 }).catch(() => {});
+  check(page.url().includes('conv='), 'chats: opening a chat sets conv in the URL');
+  const hdrBorder = await page.evaluate(() => { const h = document.querySelector('.thread-head'); return h ? getComputedStyle(h).borderBottomWidth : '0px'; });
+  check(hdrBorder !== '0px', `chats: thread header has a divider (${hdrBorder})`);
+  check(await page.locator('[data-testid=chat-thread] .msg-text, [data-testid=chat-thread] .bubble').count() > 0, 'chats: thread shows messages');
+  await noOverflow(page, 'chat thread');
+  await page.goBack(); await sleep(600);
+  check(await page.locator('[data-testid=conv-list]').count() > 0 && !page.url().includes('conv='), 'chats: Back returns to the chat list');
+
+  // Alerts
+  await page.goto(BASE + `/devices/${deviceId}?tab=notifications`, { waitUntil: 'networkidle' });
+  await sleep(1500);
+  check(await page.locator('[data-testid=notif-list] .message-item, [data-testid=notifications] .message-item').count() > 0, 'alerts: notifications show');
+  await noOverflow(page, 'alerts');
+
+  // Calls
+  await page.goto(BASE + `/devices/${deviceId}?tab=calls`, { waitUntil: 'networkidle' });
+  await sleep(800);
+  check((await page.locator('text=Caller').count()) > 0 || (await page.locator('.panel').count()) > 0, 'calls: calls panel renders');
+  await noOverflow(page, 'calls');
+
+  // Location
+  await page.goto(BASE + `/devices/${deviceId}?tab=location`, { waitUntil: 'networkidle' });
+  await sleep(800);
+  check(await page.locator('.panel').count() > 0, 'location: panel renders');
+  await noOverflow(page, 'location');
+
+  // Today + reload-stays-on-tab
+  await page.goto(BASE + `/devices/${deviceId}?tab=today`, { waitUntil: 'networkidle' });
+  await sleep(800);
+  check(await page.locator('[data-testid=today]').count() > 0, 'today: panel renders');
+  await noOverflow(page, 'today');
+  await page.goto(BASE + `/devices/${deviceId}?tab=alerts`, { waitUntil: 'networkidle' });
+  await page.reload({ waitUntil: 'networkidle' });
+  check(page.url().includes('tab=alerts'), 'reload: stays on the same tab');
+
+  check(errs.length === 0, 'no uncaught page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
+  await b.close();
+  console.log('\n' + (failed ? `=== FULL E2E FAILED (${failed}) ===` : '=== FULL E2E PASSED ==='));
+  process.exit(failed ? 1 : 0);
+})();
