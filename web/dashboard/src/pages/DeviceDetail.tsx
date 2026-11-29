@@ -32,8 +32,15 @@ import {
   Eye,
   MoreHorizontal,
   Braces,
+  Menu,
+  Moon,
+  LogOut,
+  CircleHelp,
+  Smartphone,
   type LucideIcon,
 } from "lucide-react";
+import { useAuth } from "../auth.tsx";
+import { currentTheme, toggleTheme, type Theme } from "../theme.ts";
 import {
   api,
   type DeviceSummary,
@@ -421,7 +428,12 @@ function DaySelect({ value, onChange, days }: { value: string; onChange: (v: str
 export function DeviceDetail() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
+  const { signOut } = useAuth();
   const [device, setDevice] = useState<DeviceSummary | null>(null);
+  // Mobile navigation drawer (hamburger): device switcher + secondary sections + account actions.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [allDevices, setAllDevices] = useState<DeviceSummary[]>([]);
+  const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [events, setEvents] = useState<EventEnvelope<LocationPayload>[]>([]);
   const [usage, setUsage] = useState<UsageRow[]>([]);
   // Chats (on-screen reader) and Alerts (notifications) are loaded as two independent lists from
@@ -538,6 +550,18 @@ export function DeviceDetail() {
       cancelled = true;
     };
   }, [id]);
+
+  // Device list for the drawer's switcher.
+  useEffect(() => {
+    api
+      .listDevices()
+      .then((r) => setAllDevices(r.devices))
+      .catch(() => {});
+  }, []);
+  // Close the drawer whenever the section or the device changes.
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [tab, id]);
 
   async function sendCmd(type: "lock" | "unlock") {
     setCmdStatus("Sending…");
@@ -735,8 +759,91 @@ export function DeviceDetail() {
     );
   }
 
+  const currentTab = TABS.find((t) => t.id === tab);
   return (
     <div>
+      {/* Mobile: a top bar with a hamburger that opens the navigation drawer. Hidden on desktop,
+          where the sidebar + section nav stay as they are. */}
+      <div className="m-topbar">
+        <button className="m-hamburger" onClick={() => setDrawerOpen(true)} aria-label="Open menu">
+          <Menu size={22} />
+        </button>
+        <span className="m-topbar-title">{device?.name ?? "Device"}</span>
+        {currentTab && <span className="m-topbar-sub">{currentTab.label}</span>}
+      </div>
+
+      {drawerOpen && (
+        <div className="m-drawer-wrap" role="dialog" aria-label="Menu">
+          <div className="m-drawer-backdrop" onClick={() => setDrawerOpen(false)} />
+          <aside className="m-drawer">
+            <button className="m-drawer-close" onClick={() => setDrawerOpen(false)} aria-label="Close menu">
+              <X size={20} />
+            </button>
+            {/* Devices */}
+            <div className="m-drawer-section">
+              <Link to="/devices" className="m-drawer-item" onClick={() => setDrawerOpen(false)}>
+                <ArrowLeft size={17} /> <span>All devices</span>
+              </Link>
+              {allDevices.map((d) => (
+                <Link
+                  key={d.id}
+                  to={`/devices/${d.id}?tab=${tab}`}
+                  className={`m-drawer-device ${d.id === id ? "active" : ""}`}
+                  onClick={() => setDrawerOpen(false)}
+                >
+                  <Smartphone size={17} />
+                  <span className="m-drawer-device-name">{d.name ?? "Device"}</span>
+                  {d.id === id && (
+                    <span className={`badge sm ${device?.pairedAt ? "ok" : "pending"}`}>
+                      {device?.pairedAt ? "Paired" : "Setup"}
+                    </span>
+                  )}
+                </Link>
+              ))}
+            </div>
+            {/* Secondary sections */}
+            <div className="m-drawer-section">
+              {MORE_TABS.map((t) => {
+                const Icon = t.icon;
+                const count = tabCount[t.id];
+                return (
+                  <button
+                    key={t.id}
+                    className={`m-drawer-item ${tab === t.id ? "active" : ""}`}
+                    onClick={() => {
+                      setTab(t.id);
+                      setDrawerOpen(false);
+                    }}
+                  >
+                    <Icon size={17} /> <span>{t.label}</span>
+                    {count ? <span className={`nav-count ${t.id === "setup" ? "warn" : ""}`}>{count}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+            {/* Account */}
+            <div className="m-drawer-section m-drawer-footer">
+              <Link to="/help" className="m-drawer-item" onClick={() => setDrawerOpen(false)}>
+                <CircleHelp size={17} /> <span>Help</span>
+              </Link>
+              <button className="m-drawer-item" onClick={() => setThemeState(toggleTheme())}>
+                {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+                <span>{theme === "dark" ? "Light theme" : "Dark theme"}</span>
+              </button>
+              <button
+                className="m-drawer-item"
+                onClick={() => {
+                  signOut();
+                  navigate("/login");
+                }}
+              >
+                <LogOut size={17} /> <span>Sign out</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* Chats is a full chat view (list from the top, tap to open), so the device masthead is
           hidden there — the bottom tabs and the top bar still navigate. */}
       {tab !== "chats" && (

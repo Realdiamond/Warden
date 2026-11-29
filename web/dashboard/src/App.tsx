@@ -25,9 +25,12 @@ export function App() {
   }
 
   const onDevices = loc.pathname.startsWith("/devices");
+  // On a single-device page the DeviceDetail view provides its own mobile top bar + drawer, so the
+  // shell's top row is hidden there on phones (desktop keeps the sidebar).
+  const onDeviceDetail = /^\/devices\/[^/]+$/.test(loc.pathname);
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${onDeviceDetail ? " device-page" : ""}`}>
       <aside className="sidebar">
         <div className="sidebar-brand">
           <Link to="/devices" className="brand">

@@ -83,6 +83,23 @@ async function noOverflow(page, label) {
   await page.goBack(); await sleep(600);
   check(await page.locator('[data-testid=conv-list]').count() > 0 && !page.url().includes('conv='), 'chats: Back returns to the chat list');
 
+  // Mobile nav: hamburger drawer
+  await page.goto(BASE + `/devices/${deviceId}?tab=today`, { waitUntil: 'networkidle' });
+  await sleep(500);
+  check(await page.locator('.m-hamburger').isVisible().catch(() => false), 'mobile: hamburger top bar shows');
+  check(!(await page.locator('.device-nav-more').first().isVisible().catch(() => false)), 'mobile: More button is gone from the bottom bar');
+  check(!(await page.locator('.masthead').first().isVisible().catch(() => false)), 'mobile: device masthead hidden');
+  await page.locator('.m-hamburger').click();
+  await page.waitForSelector('.m-drawer', { timeout: 3000 }).catch(() => {});
+  check(await page.locator('.m-drawer').isVisible().catch(() => false), 'mobile: hamburger opens the drawer');
+  check(await page.locator('.m-drawer').getByText('Sign out').count() > 0, 'drawer: has Sign out');
+  check(await page.locator('.m-drawer').getByText('Watchlist').count() > 0, 'drawer: has secondary sections');
+  check(await page.locator('.m-drawer-device').count() >= 1, 'drawer: device switcher lists the device');
+  await page.locator('.m-drawer-item', { hasText: 'Setup' }).first().click();
+  await sleep(500);
+  check(page.url().includes('tab=setup'), 'drawer: tapping Setup navigates to that section');
+
+
   // Alerts
   await page.goto(BASE + `/devices/${deviceId}?tab=notifications`, { waitUntil: 'networkidle' });
   await sleep(1500);
