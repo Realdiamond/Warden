@@ -2,11 +2,10 @@ name = "andsv-api"
 main = "src/index.ts"
 compatibility_date = "2024-11-01"
 
-# TESTING ONLY — store message events as readable plaintext so we can inspect each app's real
-# capture structure and build de-duplication from actual data. Set to "0" (or delete this block)
-# and redeploy to restore message encryption before any real user. Location/call stay encrypted.
+# Message encryption is ON ("0"). This was "1" only during the capture-structure testing window;
+# restored now. Location/call are always encrypted regardless.
 [vars]
-MESSAGES_PLAINTEXT = "1"
+MESSAGES_PLAINTEXT = "0"
 
 # Always re-bundle the latest built dashboard before any deploy, so `wrangler deploy` on its own
 # can never ship a stale UI (build the dashboard first: pnpm --filter @andsv/dashboard build).
