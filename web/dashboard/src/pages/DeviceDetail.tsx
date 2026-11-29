@@ -452,8 +452,9 @@ export function DeviceDetail() {
   const [rawMode, setRawMode] = useState(false);
   const [notifSearch, setNotifSearch] = useState("");
   const [callSearch, setCallSearch] = useState("");
-  // Day filter shared by Chats / Alerts / Calls: "all" or a toDateString() value.
-  const [dayFilter, setDayFilter] = useState<string>("all");
+  // Day filter shared by Chats / Alerts / Calls: "all" or a toDateString() value. Defaults to
+  // today so you land on today's activity, not the whole history.
+  const [dayFilter, setDayFilter] = useState<string>(() => new Date().toDateString());
   // Keep the active tab in the URL so a reload stays on the same tab instead of jumping to Today.
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get("tab");
