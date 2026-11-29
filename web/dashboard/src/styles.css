@@ -874,9 +874,16 @@ input:focus {
   border-radius: var(--r-md);
   padding: 1.35rem 1.4rem 1.5rem;
 }
-/* Chats is a clean, borderless surface (list + thread) like WhatsApp — no card outline. */
+/* Chats is not a boxed container — only a top and bottom rule spanning the full width, no sides,
+   no rounded corners. The content reaches each edge. */
 .panel[data-testid="messages"] {
-  border-color: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
 }
 .panel-head {
   display: flex;
