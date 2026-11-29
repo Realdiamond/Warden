@@ -105,8 +105,15 @@ function convKeyOf(app: string, name: string): string {
   return `${app}|${name}`;
 }
 
-/** How many messages to pull per page when loading chats or alerts (and each "load older"). */
+/** Newest-first page the 10s poll pulls to keep the live view fresh. */
 const MSG_PAGE = 40;
+/**
+ * How many messages to load on first open and on each "Load older". Chats drill down per
+ * conversation but the server can't filter by conversation (the name is encrypted), so we pull a
+ * generous window and group client-side — this is what makes yesterday's chats and a full thread
+ * appear instead of only the newest handful.
+ */
+const CHAT_WINDOW = 250;
 
 /**
  * Union two message lists by id (so a poll for the newest and a "load older" page both merge
@@ -438,7 +445,6 @@ export function DeviceDetail() {
   const [statusEvt, setStatusEvt] = useState<EventEnvelope<StatusPayload> | null>(null);
   const [cmdStatus, setCmdStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [selectedConv, setSelectedConv] = useState<string | null>(null);
   const [chatApp, setChatApp] = useState<string | null>(null);
   const [chatListSearch, setChatListSearch] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
@@ -458,6 +464,18 @@ export function DeviceDetail() {
     }, { replace: true }),
     [setSearchParams],
   );
+  // The open conversation lives in the URL (?conv=...), pushed as a history entry, so the phone's
+  // Back button returns to the chat list (not the home screen) and a reload reopens the same chat.
+  const selectedConv = searchParams.get("conv");
+  const setSelectedConv = useCallback(
+    (v: string | null) =>
+      setSearchParams((prev) => {
+        if (v) prev.set("conv", v);
+        else prev.delete("conv");
+        return prev;
+      }),
+    [setSearchParams],
+  );
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [relinkBusy, setRelinkBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -473,12 +491,15 @@ export function DeviceDetail() {
 
   const load = useCallback(async () => {
     try {
+      // First open pulls a full window (so older/yesterday chats are there); the recurring poll
+      // only needs the newest page, which merges into what is already loaded.
+      const chatLimit = msgInit.current ? MSG_PAGE : CHAT_WINDOW;
       const [d, e, u, chat, notif, c, s] = await Promise.all([
         api.getDevice(id),
         api.getEvents(id, "location", 200),
         api.getEvents(id, "app_usage", 500),
-        api.getEvents(id, "message", MSG_PAGE, { source: "chat" }),
-        api.getEvents(id, "message", MSG_PAGE, { source: "notification" }),
+        api.getEvents(id, "message", chatLimit, { source: "chat" }),
+        api.getEvents(id, "message", chatLimit, { source: "notification" }),
         api.getEvents(id, "call", 100),
         api.getEvents(id, "status", 1),
       ]);
@@ -493,8 +514,8 @@ export function DeviceDetail() {
       setNotifMsgs((prev) => mergeMsgs(prev, notifPage));
       // Set "more older exists" once, from the first full page; polling never clobbers it.
       if (!msgInit.current) {
-        setChatMore(chatPage.length === MSG_PAGE);
-        setNotifMore(notifPage.length === MSG_PAGE);
+        setChatMore(chatPage.length === chatLimit);
+        setNotifMore(notifPage.length === chatLimit);
         msgInit.current = true;
       }
       setCalls(c.events as EventEnvelope<CallPayload>[]);
@@ -515,13 +536,13 @@ export function DeviceDetail() {
         }
         if (repaired > 0) {
           const [chat2, notif2] = await Promise.all([
-            api.getEvents(id, "message", MSG_PAGE, { source: "chat" }),
-            api.getEvents(id, "message", MSG_PAGE, { source: "notification" }),
+            api.getEvents(id, "message", CHAT_WINDOW, { source: "chat" }),
+            api.getEvents(id, "message", CHAT_WINDOW, { source: "notification" }),
           ]);
           setChatMsgs((prev) => mergeMsgs(prev, chat2.events as EventEnvelope<MessagePayload>[]));
           setNotifMsgs((prev) => mergeMsgs(prev, notif2.events as EventEnvelope<MessagePayload>[]));
-          setChatMore(chat2.events.length === MSG_PAGE);
-          setNotifMore(notif2.events.length === MSG_PAGE);
+          setChatMore(chat2.events.length === CHAT_WINDOW);
+          setNotifMore(notif2.events.length === CHAT_WINDOW);
         }
       }
     } catch {
@@ -534,7 +555,7 @@ export function DeviceDetail() {
     setChatBusy(true);
     try {
       const oldest = chatMsgs[chatMsgs.length - 1];
-      const r = await api.getEvents(id, "message", MSG_PAGE, {
+      const r = await api.getEvents(id, "message", CHAT_WINDOW, {
         source: "chat",
         before: oldest?.capturedAt,
         beforeId: oldest?.id,
@@ -552,7 +573,7 @@ export function DeviceDetail() {
     setNotifBusy(true);
     try {
       const oldest = notifMsgs[notifMsgs.length - 1];
-      const r = await api.getEvents(id, "message", MSG_PAGE, {
+      const r = await api.getEvents(id, "message", CHAT_WINDOW, {
         source: "notification",
         before: oldest?.capturedAt,
         beforeId: oldest?.id,
