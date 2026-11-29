@@ -36,6 +36,30 @@ object EventSink {
         enqueue(context, "message", capturedAt, p)
     }
 
+    /**
+     * TESTING ONLY: one raw accessibility node, completely unfiltered — the exact text / content
+     * description the reader saw, plus its view id, class and screen bounds. Tagged source "raw" so
+     * it is easy to separate and never mixes into the chat or alert views.
+     */
+    fun raw(
+        context: Context,
+        app: String,
+        text: String,
+        desc: String,
+        viewId: String,
+        cls: String,
+        bounds: String,
+        capturedAt: String,
+    ) {
+        val p = JSONObject().put("app", app).put("source", "raw")
+        if (text.isNotEmpty()) p.put("text", text)
+        if (desc.isNotEmpty()) p.put("desc", desc)
+        if (viewId.isNotEmpty()) p.put("viewId", viewId)
+        if (cls.isNotEmpty()) p.put("class", cls)
+        p.put("bounds", bounds)
+        enqueue(context, "message", capturedAt, p)
+    }
+
     fun call(
         context: Context,
         number: String?,

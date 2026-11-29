@@ -47,7 +47,8 @@ function messageMeta(
 ): { source: string | null; dedupKey: string | null } {
   if (e.kind !== "message") return { source: null, dedupKey: null };
   const p = (e.payload ?? {}) as Record<string, unknown>;
-  const source = p.source === "chat" ? "chat" : "notification";
+  // "raw" is the testing-only unfiltered capture; keep it as its own source.
+  const source = p.source === "chat" ? "chat" : p.source === "raw" ? "raw" : "notification";
   const day = String(e.capturedAt).slice(0, 10);
   const parts = [
     deviceId,

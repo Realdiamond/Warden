@@ -48,6 +48,40 @@ class ChatReaderService : AccessibilityService() {
     /** One captured on-screen line: the display text, its side ("in"/"out"), and a dedup key. */
     private data class Line(val text: String, val direction: String, val key: String = text)
 
+    /** One raw accessibility node: text, content-description, view id, class and screen bounds. */
+    private data class RawNode(
+        val text: String,
+        val desc: String,
+        val viewId: String,
+        val cls: String,
+        val bounds: String,
+    )
+
+    /** Walk the whole tree and record EVERY node that carries text or a content description. */
+    private fun collectRaw(node: AccessibilityNodeInfo?, out: MutableList<RawNode>) {
+        if (node == null) return
+        val text = node.text?.toString()?.trim().orEmpty()
+        val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        if (text.isNotEmpty() || desc.isNotEmpty()) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            out.add(
+                RawNode(
+                    text,
+                    desc,
+                    node.viewIdResourceName.orEmpty(),
+                    node.className?.toString().orEmpty(),
+                    "${r.left},${r.top},${r.right},${r.bottom}",
+                ),
+            )
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i)
+            collectRaw(child, out)
+            child?.recycle()
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         store = Store(this)
@@ -85,6 +119,32 @@ class ChatReaderService : AccessibilityService() {
             // showed that is where almost all the junk came from.
             if (root.packageName?.toString() != pkg) {
                 root.recycle()
+                return
+            }
+            // RAW CAPTURE (testing only): send EVERY on-screen text node and content description
+            // with zero filtering — no UI-noise drop, no de-dup, no title gate, no media relabel —
+            // plus each node's view-id, class and screen position, so we can see exactly what the
+            // accessibility tree exposes per app and design real extraction from it.
+            if (RAW_CAPTURE) {
+                val raws = ArrayList<RawNode>()
+                try {
+                    collectRaw(root, raws)
+                } finally {
+                    try {
+                        root.recycle()
+                    } catch (_: Throwable) {
+                    }
+                }
+                if (raws.isEmpty()) return
+                lastCaptureAtMs = System.currentTimeMillis()
+                scope.launch {
+                    for (r in raws) {
+                        EventSink.raw(
+                            applicationContext, pkg, r.text, r.desc, r.viewId, r.cls, r.bounds,
+                            Instant.now().toString(),
+                        )
+                    }
+                }
                 return
             }
             val chatName: String?
@@ -218,6 +278,11 @@ class ChatReaderService : AccessibilityService() {
         // from "stopped".
         @Volatile
         var lastCaptureAtMs = 0L
+
+        // TESTING ONLY: when true, the reader sends every on-screen text node unfiltered (see the
+        // RAW CAPTURE block above) instead of the normal filtered message capture. Set false for
+        // the real product build.
+        const val RAW_CAPTURE = true
 
         private val MESSAGING_APPS = setOf(
             "com.whatsapp",                // WhatsApp
