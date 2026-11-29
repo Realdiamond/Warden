@@ -408,6 +408,8 @@ export function DeviceDetail() {
   const [cmdStatus, setCmdStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [selectedConv, setSelectedConv] = useState<string | null>(null);
+  const [chatApp, setChatApp] = useState<string | null>(null);
+  const [chatListSearch, setChatListSearch] = useState("");
   const [notifSearch, setNotifSearch] = useState("");
   const [callSearch, setCallSearch] = useState("");
   // Day filter shared by Chats / Alerts / Calls: "all" or a toDateString() value.
@@ -499,11 +501,27 @@ export function DeviceDetail() {
   const chatMsgs = useMemo(() => messages.filter((m) => m.payload.source === "chat"), [messages]);
   const notifMsgs = useMemo(() => messages.filter((m) => m.payload.source !== "chat"), [messages]);
   const conversations = useMemo(() => buildConversations(chatMsgs), [chatMsgs]);
-  const activeKey =
-    selectedConv && conversations.some((c) => c.key === selectedConv)
-      ? selectedConv
-      : conversations[0]?.key ?? null;
-  const active = conversations.find((c) => c.key === activeKey) ?? null;
+  // Chats are browsed per app: choose an app, then a conversation.
+  const chatApps = useMemo(() => {
+    const latest = new Map<string, number>();
+    for (const c of conversations) {
+      const t = new Date(c.last.at).getTime();
+      latest.set(c.app, Math.max(latest.get(c.app) ?? 0, t));
+    }
+    return [...latest.entries()].sort((a, b) => b[1] - a[1]).map(([app]) => app);
+  }, [conversations]);
+  const activeApp = chatApp && chatApps.includes(chatApp) ? chatApp : chatApps[0] ?? null;
+  const appConvs = useMemo(
+    () => conversations.filter((c) => c.app === activeApp),
+    [conversations, activeApp],
+  );
+  const openConv = selectedConv ? conversations.find((c) => c.key === selectedConv) ?? null : null;
+  // When a conversation is opened (e.g. from the Today timeline), switch the app selector to match.
+  useEffect(() => {
+    if (!selectedConv) return;
+    const c = conversations.find((x) => x.key === selectedConv);
+    if (c) setChatApp(c.app);
+  }, [selectedConv, conversations]);
 
   // The distinct days present across chats, alerts and calls — fed into the day filter.
   const dayOptions = useMemo(() => {
@@ -535,7 +553,11 @@ export function DeviceDetail() {
     return name.includes(callQuery) || number.includes(callQuery);
   });
 
-  const activeMessages = active ? active.messages.filter((m) => onDay(m.at)) : [];
+  const openMessages = openConv ? openConv.messages.filter((m) => onDay(m.at)) : [];
+  const chatListQuery = chatListSearch.trim().toLowerCase();
+  const filteredAppConvs = chatListQuery
+    ? appConvs.filter((c) => c.name.toLowerCase().includes(chatListQuery))
+    : appConvs;
 
   const knownApps = Array.from(new Set([...usage.map((u) => u.packageName), ...blocked])).sort();
   async function toggleBlock(pkg: string) {
@@ -804,12 +826,26 @@ export function DeviceDetail() {
               <div className="panel-head">
                 <MessageSquare size={18} />
                 <h2>Chats</h2>
-                {conversations.length > 0 && (
-                  <span className="panel-head-meta">{pluralize(conversations.length, "conversation")}</span>
-                )}
-                {conversations.length > 0 && (
+                {chatApps.length > 0 && (
                   <div className="panel-head-right">
-                    <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                    <label className="day-select">
+                      <span className="day-select-label">App</span>
+                      <select
+                        value={activeApp ?? ""}
+                        aria-label="Choose app"
+                        onChange={(e) => {
+                          setChatApp(e.target.value);
+                          setSelectedConv(null);
+                          setChatListSearch("");
+                        }}
+                      >
+                        {chatApps.map((app) => (
+                          <option key={app} value={app}>
+                            {appName(app)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
                 )}
               </div>
@@ -820,68 +856,93 @@ export function DeviceDetail() {
                   Snapchat, TikTok, Telegram and similar apps. On the phone, turn on{" "}
                   <strong>Accessibility</strong> for Andsv.
                 </p>
-              ) : (
-                <div className="chat" data-testid="chat">
-                  <aside className="chat-list">
-                    {conversations.map((c) => (
-                      <button
-                        key={c.key}
-                        className={`conv ${c.key === activeKey ? "active" : ""}`}
-                        onClick={() => setSelectedConv(c.key)}
-                      >
-                        <span className="conv-avatar" style={{ background: `hsl(${avatarHue(c.name)} 48% 40%)` }}>
-                          {initial(c.name)}
-                        </span>
-                        <span className="conv-main">
-                          <span className="conv-top">
-                            <span className="conv-name">{c.name}</span>
-                            <span className="conv-time">{shortTime(c.last.at)}</span>
-                          </span>
-                          <span className="conv-preview">
-                            {c.last.direction === "out" && <span className="conv-you">You: </span>}
-                            {c.last.text}
-                          </span>
-                        </span>
-                      </button>
-                    ))}
-                  </aside>
-
-                  <div className="chat-thread" data-testid="chat-thread">
-                    {active && (
-                      <>
-                        <div className="thread-head">
-                          <span className="conv-avatar sm" style={{ background: `hsl(${avatarHue(active.name)} 48% 40%)` }}>
-                            {initial(active.name)}
-                          </span>
-                          <div>
-                            <div className="thread-name">{active.name}</div>
-                            <div className="thread-app">{appName(active.app)}</div>
-                          </div>
-                        </div>
-                        <div className="thread-body">
-                          {activeMessages.length === 0 && (
-                            <p className="panel-empty">No messages in this chat on the chosen day.</p>
-                          )}
-                          {activeMessages.map((m, i) => {
-                            const prev = activeMessages[i - 1];
-                            const showDay = !prev || new Date(prev.at).toDateString() !== new Date(m.at).toDateString();
-                            return (
-                              <Fragment key={m.id}>
-                                {showDay && <div className="day-chip">{dayLabel(m.at)}</div>}
-                                <div className={`bubble-row ${m.direction}`}>
-                                  <div className={`bubble ${m.direction}`}>
-                                    <span className="bubble-text">{m.text}</span>
-                                    <span className="bubble-time">{shortTime(m.at)}</span>
-                                  </div>
-                                </div>
-                              </Fragment>
-                            );
-                          })}
-                        </div>
-                      </>
+              ) : openConv ? (
+                /* Drilled into one conversation — its message thread. */
+                <div className="chat-thread-full" data-testid="chat-thread">
+                  <div className="thread-head">
+                    <button className="thread-back" onClick={() => setSelectedConv(null)} aria-label={`Back to ${appName(activeApp ?? "")}`}>
+                      <ArrowLeft size={18} />
+                    </button>
+                    <span className="conv-avatar sm" style={{ background: `hsl(${avatarHue(openConv.name)} 48% 40%)` }}>
+                      {initial(openConv.name)}
+                    </span>
+                    <div className="thread-id">
+                      <div className="thread-name">{openConv.name}</div>
+                      <div className="thread-app">{appName(openConv.app)}</div>
+                    </div>
+                    <div className="panel-head-right">
+                      <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                    </div>
+                  </div>
+                  <div className="thread-body">
+                    {openMessages.length === 0 && (
+                      <p className="panel-empty">No messages in this chat on the chosen day.</p>
                     )}
+                    {openMessages.map((m, i) => {
+                      const prev = openMessages[i - 1];
+                      const showDay = !prev || new Date(prev.at).toDateString() !== new Date(m.at).toDateString();
+                      return (
+                        <Fragment key={m.id}>
+                          {showDay && <div className="day-chip">{dayLabel(m.at)}</div>}
+                          <div className={`bubble-row ${m.direction}`}>
+                            <div className={`bubble ${m.direction}`}>
+                              <span className="bubble-text">{m.text}</span>
+                              <span className="bubble-time">{shortTime(m.at)}</span>
+                            </div>
+                          </div>
+                        </Fragment>
+                      );
+                    })}
                   </div>
                 </div>
+              ) : (
+                /* App chosen — a searchable list of that app's conversations. */
+                <>
+                  <div className="search-box">
+                    <Search size={16} />
+                    <input
+                      type="text"
+                      aria-label="Search chats"
+                      placeholder={`Search a name in ${appName(activeApp ?? "")}…`}
+                      value={chatListSearch}
+                      onChange={(e) => setChatListSearch(e.target.value)}
+                    />
+                    {chatListSearch && (
+                      <button className="search-clear" onClick={() => setChatListSearch("")} aria-label="Clear search">
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                  {filteredAppConvs.length === 0 ? (
+                    <p className="panel-empty">
+                      {chatListSearch
+                        ? `No chats match "${chatListSearch}".`
+                        : `No chats captured in ${appName(activeApp ?? "")} yet.`}
+                    </p>
+                  ) : (
+                    <ul className="conv-list" data-testid="conv-list">
+                      {filteredAppConvs.map((c) => (
+                        <li key={c.key}>
+                          <button className="conv-row" onClick={() => setSelectedConv(c.key)}>
+                            <span className="conv-avatar" style={{ background: `hsl(${avatarHue(c.name)} 48% 40%)` }}>
+                              {initial(c.name)}
+                            </span>
+                            <span className="conv-main">
+                              <span className="conv-top">
+                                <span className="conv-name">{c.name}</span>
+                                <span className="conv-time">{shortTime(c.last.at)}</span>
+                              </span>
+                              <span className="conv-preview">
+                                {c.last.direction === "out" && <span className="conv-you">You: </span>}
+                                {c.last.text}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
               )}
             </section>
           )}

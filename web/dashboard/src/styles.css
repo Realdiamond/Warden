@@ -1807,3 +1807,29 @@ input:focus {
 .wl-bubble.out mark { background: #ffe9a6; }
 :root[data-theme="dark"] .wl-results mark,
 :root:not([data-theme="light"]) .wl-results mark { background: #bb9330; color: #140f00; }
+
+/* ------------------------------------------------------------------ Chats: per-app list + drill-in */
+.conv-list {
+  list-style: none; margin: 0; padding: 0; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);
+}
+.conv-list li:last-child .conv-row { border-bottom: 0; }
+.conv-row {
+  display: flex; align-items: center; gap: 0.7rem; width: 100%;
+  padding: 0.7rem 0.85rem; background: transparent; color: inherit; cursor: pointer;
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; font: inherit;
+}
+.conv-row:hover { background: var(--surface-2); }
+.chat-thread-full {
+  display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--paper);
+}
+.chat-thread-full .thread-head { gap: 0.6rem; }
+.thread-back {
+  display: grid; place-items: center; width: 34px; height: 34px; flex: none;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface);
+  color: var(--ink); cursor: pointer;
+}
+.thread-back:hover { background: var(--surface-2); }
+.thread-id { min-width: 0; flex: 1; }
+.chat-thread-full .panel-head-right { margin-left: 0; }
