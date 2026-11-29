@@ -383,6 +383,10 @@ async function insertEvent(
     if (ex) return { id: ex.id, deduped: true };
   }
   const { source, dedupKey } = await messageMeta(deviceId, e);
+  // The raw-capture study is done. Stop STORING the heavy raw stream (it was a row per screen node,
+  // which is what neared the D1 daily write cap) — but ack it so the phone clears its backlog of raw
+  // events without us writing any of them.
+  if (source === "raw") return { id: crypto.randomUUID(), deduped: true };
   // During the testing window, keep every capture (raw stream) so we can study the real re-capture
   // pattern; the dedup_key is still recorded for later analysis. Outside testing, drop re-captures.
   const testing = env.MESSAGES_PLAINTEXT === "1";
