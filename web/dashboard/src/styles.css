@@ -859,6 +859,10 @@ input:focus {
   flex: 1;
   min-width: 0;
   display: grid;
+  /* minmax(0, 1fr), not the implicit "auto", so the column is bounded by the viewport and the
+     panels can shrink — otherwise a long chat line sizes the whole grid to its content width and
+     the card runs off the right edge of the phone. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem;
 }
 
@@ -1199,6 +1203,7 @@ input:focus {
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
+  min-width: 0;
 }
 .conv-name {
   font-weight: 650;
@@ -1206,6 +1211,7 @@ input:focus {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 .conv.active .conv-name {
   color: var(--primary);
@@ -1222,6 +1228,8 @@ input:focus {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
 }
 .conv-you {
   color: var(--faint);

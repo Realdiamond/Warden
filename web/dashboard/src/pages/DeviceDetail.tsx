@@ -105,15 +105,8 @@ function convKeyOf(app: string, name: string): string {
   return `${app}|${name}`;
 }
 
-/** Newest-first page the 10s poll pulls to keep the live view fresh. */
+/** Newest-first page the 10s poll pulls to keep the live view fresh (full history loads on open). */
 const MSG_PAGE = 40;
-/**
- * How many messages to load on first open and on each "Load older". Chats drill down per
- * conversation but the server can't filter by conversation (the name is encrypted), so we pull a
- * generous window and group client-side — this is what makes yesterday's chats and a full thread
- * appear instead of only the newest handful.
- */
-const CHAT_WINDOW = 250;
 
 /**
  * Union two message lists by id (so a poll for the newest and a "load older" page both merge
@@ -128,6 +121,28 @@ function mergeMsgs(
   return [...byId.values()].sort((a, b) =>
     a.capturedAt < b.capturedAt ? 1 : a.capturedAt > b.capturedAt ? -1 : a.id < b.id ? 1 : -1,
   );
+}
+
+/**
+ * Page through and return EVERY message of a source (chat or notification), newest first. The
+ * server caps a page at 500, so we walk the keyset cursor to the end — nothing is hidden behind a
+ * "load older" button; the whole history is in the dashboard and you just scroll.
+ */
+async function fetchAllMessages(
+  id: string,
+  source: "chat" | "notification",
+): Promise<EventEnvelope<MessagePayload>[]> {
+  const out: EventEnvelope<MessagePayload>[] = [];
+  let before: string | null | undefined;
+  let beforeId: string | null | undefined;
+  for (let i = 0; i < 60; i++) {
+    const r = await api.getEvents(id, "message", 500, { source, before, beforeId });
+    out.push(...(r.events as EventEnvelope<MessagePayload>[]));
+    if (!r.nextBefore) break;
+    before = r.nextBefore;
+    beforeId = r.nextBeforeId;
+  }
+  return out;
 }
 
 /** Group on-screen captures into conversation threads, most recent thread first. */
@@ -432,14 +447,10 @@ export function DeviceDetail() {
   const [events, setEvents] = useState<EventEnvelope<LocationPayload>[]>([]);
   const [usage, setUsage] = useState<UsageRow[]>([]);
   // Chats (on-screen reader) and Alerts (notifications) are loaded as two independent lists from
-  // their own source-filtered queries, each paginated — never a shared budget, so a flood of chats
-  // can never starve the alert list (or vice versa).
+  // their own source-filtered queries, each loaded in full — never a shared budget, so a flood of
+  // chats can never starve the alert list (or vice versa).
   const [chatMsgs, setChatMsgs] = useState<EventEnvelope<MessagePayload>[]>([]);
   const [notifMsgs, setNotifMsgs] = useState<EventEnvelope<MessagePayload>[]>([]);
-  const [chatMore, setChatMore] = useState(false);
-  const [notifMore, setNotifMore] = useState(false);
-  const [chatBusy, setChatBusy] = useState(false);
-  const [notifBusy, setNotifBusy] = useState(false);
   const [calls, setCalls] = useState<EventEnvelope<CallPayload>[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [statusEvt, setStatusEvt] = useState<EventEnvelope<StatusPayload> | null>(null);
@@ -491,15 +502,11 @@ export function DeviceDetail() {
 
   const load = useCallback(async () => {
     try {
-      // First open pulls a full window (so older/yesterday chats are there); the recurring poll
-      // only needs the newest page, which merges into what is already loaded.
-      const chatLimit = msgInit.current ? MSG_PAGE : CHAT_WINDOW;
-      const [d, e, u, chat, notif, c, s] = await Promise.all([
+      const firstLoad = !msgInit.current;
+      const [d, e, u, c, s] = await Promise.all([
         api.getDevice(id),
         api.getEvents(id, "location", 200),
         api.getEvents(id, "app_usage", 500),
-        api.getEvents(id, "message", chatLimit, { source: "chat" }),
-        api.getEvents(id, "message", chatLimit, { source: "notification" }),
         api.getEvents(id, "call", 100),
         api.getEvents(id, "status", 1),
       ]);
@@ -507,25 +514,33 @@ export function DeviceDetail() {
       setBlocked(d.device.blockedApps ?? []);
       setEvents(e.events as EventEnvelope<LocationPayload>[]);
       setUsage(aggregateUsage(u.events as EventEnvelope<AppUsagePayload>[]));
-      const chatPage = chat.events as EventEnvelope<MessagePayload>[];
-      const notifPage = notif.events as EventEnvelope<MessagePayload>[];
-      // Merge the newest page into whatever is loaded (keeps any older pages the user paged to).
-      setChatMsgs((prev) => mergeMsgs(prev, chatPage));
-      setNotifMsgs((prev) => mergeMsgs(prev, notifPage));
-      // Set "more older exists" once, from the first full page; polling never clobbers it.
-      if (!msgInit.current) {
-        setChatMore(chatPage.length === chatLimit);
-        setNotifMore(notifPage.length === chatLimit);
-        msgInit.current = true;
-      }
       setCalls(c.events as EventEnvelope<CallPayload>[]);
       setStatusEvt((s.events[0] as EventEnvelope<StatusPayload>) ?? null);
+
+      if (firstLoad) {
+        // First open: load EVERYTHING (page to the end), so every chat shows its full history and
+        // nothing hides behind a button — you just scroll, like WhatsApp.
+        const [allChat, allNotif] = await Promise.all([
+          fetchAllMessages(id, "chat"),
+          fetchAllMessages(id, "notification"),
+        ]);
+        setChatMsgs((prev) => mergeMsgs(prev, allChat));
+        setNotifMsgs((prev) => mergeMsgs(prev, allNotif));
+        msgInit.current = true;
+      } else {
+        // The 10s poll only needs the newest page; it merges into what is already loaded, never
+        // dropping anything.
+        const [chat, notif] = await Promise.all([
+          api.getEvents(id, "message", MSG_PAGE, { source: "chat" }),
+          api.getEvents(id, "message", MSG_PAGE, { source: "notification" }),
+        ]);
+        setChatMsgs((prev) => mergeMsgs(prev, chat.events as EventEnvelope<MessagePayload>[]));
+        setNotifMsgs((prev) => mergeMsgs(prev, notif.events as EventEnvelope<MessagePayload>[]));
+      }
       setError(null);
 
-      // Historical rows captured before messages were source-tagged won't match either filter.
-      // Once per load, tag any untagged messages (server-side, one batch at a time); it's a cheap
-      // no-op when there's nothing left to do. If it tagged anything, reload the two lists so the
-      // now-visible history appears. A one-time self-repair that needs no action from the parent.
+      // One-time self-repair: tag any messages captured before the source column existed, then
+      // reload everything so they appear. A no-op (one cheap call) once everything is tagged.
       if (!backfillTried.current) {
         backfillTried.current = true;
         let repaired = 0;
@@ -535,57 +550,18 @@ export function DeviceDetail() {
           if (b.remaining === 0) break;
         }
         if (repaired > 0) {
-          const [chat2, notif2] = await Promise.all([
-            api.getEvents(id, "message", CHAT_WINDOW, { source: "chat" }),
-            api.getEvents(id, "message", CHAT_WINDOW, { source: "notification" }),
+          const [allChat, allNotif] = await Promise.all([
+            fetchAllMessages(id, "chat"),
+            fetchAllMessages(id, "notification"),
           ]);
-          setChatMsgs((prev) => mergeMsgs(prev, chat2.events as EventEnvelope<MessagePayload>[]));
-          setNotifMsgs((prev) => mergeMsgs(prev, notif2.events as EventEnvelope<MessagePayload>[]));
-          setChatMore(chat2.events.length === CHAT_WINDOW);
-          setNotifMore(notif2.events.length === CHAT_WINDOW);
+          setChatMsgs((prev) => mergeMsgs(prev, allChat));
+          setNotifMsgs((prev) => mergeMsgs(prev, allNotif));
         }
       }
     } catch {
       setError("Could not load this device. Check your connection and refresh.");
     }
   }, [id]);
-
-  // "Load older" — walk further back through a source's history, a page at a time.
-  const loadOlderChats = useCallback(async () => {
-    setChatBusy(true);
-    try {
-      const oldest = chatMsgs[chatMsgs.length - 1];
-      const r = await api.getEvents(id, "message", CHAT_WINDOW, {
-        source: "chat",
-        before: oldest?.capturedAt,
-        beforeId: oldest?.id,
-      });
-      setChatMsgs((prev) => mergeMsgs(prev, r.events as EventEnvelope<MessagePayload>[]));
-      setChatMore(r.nextBefore !== null);
-    } catch {
-      /* leave what we have; the user can try again */
-    } finally {
-      setChatBusy(false);
-    }
-  }, [id, chatMsgs]);
-
-  const loadOlderAlerts = useCallback(async () => {
-    setNotifBusy(true);
-    try {
-      const oldest = notifMsgs[notifMsgs.length - 1];
-      const r = await api.getEvents(id, "message", CHAT_WINDOW, {
-        source: "notification",
-        before: oldest?.capturedAt,
-        beforeId: oldest?.id,
-      });
-      setNotifMsgs((prev) => mergeMsgs(prev, r.events as EventEnvelope<MessagePayload>[]));
-      setNotifMore(r.nextBefore !== null);
-    } catch {
-      /* leave what we have; the user can try again */
-    } finally {
-      setNotifBusy(false);
-    }
-  }, [id, notifMsgs]);
 
   useEffect(() => {
     load();
@@ -1160,13 +1136,6 @@ export function DeviceDetail() {
                       ))}
                     </ul>
                   )}
-                  {chatMore && (
-                    <div className="load-older">
-                      <button className="secondary" onClick={loadOlderChats} disabled={chatBusy}>
-                        {chatBusy ? "Loading…" : "Load older chats"}
-                      </button>
-                    </div>
-                  )}
                 </>
               )}
             </section>
@@ -1233,13 +1202,6 @@ export function DeviceDetail() {
                         );
                       })}
                     </ul>
-                  )}
-                  {notifMore && (
-                    <div className="load-older">
-                      <button className="secondary" onClick={loadOlderAlerts} disabled={notifBusy}>
-                        {notifBusy ? "Loading…" : "Load older alerts"}
-                      </button>
-                    </div>
                   )}
                 </>
               )}
