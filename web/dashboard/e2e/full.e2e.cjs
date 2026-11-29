@@ -87,6 +87,7 @@ async function noOverflow(page, label) {
   await page.goto(BASE + `/devices/${deviceId}?tab=today`, { waitUntil: 'networkidle' });
   await sleep(500);
   check(await page.locator('.m-hamburger').isVisible().catch(() => false), 'mobile: hamburger top bar shows');
+  check((await page.locator('.m-topbar').evaluate(el => getComputedStyle(el).position).catch(() => '')) === 'fixed', 'mobile: top bar is fixed');
   check(!(await page.locator('.device-nav-more').first().isVisible().catch(() => false)), 'mobile: More button is gone from the bottom bar');
   check(!(await page.locator('.masthead').first().isVisible().catch(() => false)), 'mobile: device masthead hidden');
   await page.locator('.m-hamburger').click();

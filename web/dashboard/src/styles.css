@@ -1949,9 +1949,16 @@ input:focus {
   display: none;
 }
 .m-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.4rem 0.1rem 0.7rem;
+  padding: calc(0.55rem + env(safe-area-inset-top, 0px)) 1rem 0.55rem;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
 }
 .m-hamburger {
   display: inline-flex;
@@ -2077,6 +2084,10 @@ input:focus {
 @media (max-width: 720px) {
   .m-topbar { display: flex; }
   .m-drawer-wrap { display: block; }
+  /* The top bar is fixed, so push the page content down below it. */
+  .app-shell.device-page .content {
+    padding-top: calc(62px + env(safe-area-inset-top, 0px));
+  }
   /* On a device page the shell's top row is replaced by the hamburger top bar. */
   .app-shell.device-page > .sidebar { display: none; }
   /* The device info now lives in the drawer. */
