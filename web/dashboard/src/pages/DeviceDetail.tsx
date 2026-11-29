@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, useCallback, useRef } from "react";
+import { Fragment, useEffect, useMemo, useState, useCallback } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -121,28 +121,6 @@ function mergeMsgs(
   return [...byId.values()].sort((a, b) =>
     a.capturedAt < b.capturedAt ? 1 : a.capturedAt > b.capturedAt ? -1 : a.id < b.id ? 1 : -1,
   );
-}
-
-/**
- * Page through and return EVERY message of a source (chat or notification), newest first. The
- * server caps a page at 500, so we walk the keyset cursor to the end — nothing is hidden behind a
- * "load older" button; the whole history is in the dashboard and you just scroll.
- */
-async function fetchAllMessages(
-  id: string,
-  source: "chat" | "notification",
-): Promise<EventEnvelope<MessagePayload>[]> {
-  const out: EventEnvelope<MessagePayload>[] = [];
-  let before: string | null | undefined;
-  let beforeId: string | null | undefined;
-  for (let i = 0; i < 60; i++) {
-    const r = await api.getEvents(id, "message", 500, { source, before, beforeId });
-    out.push(...(r.events as EventEnvelope<MessagePayload>[]));
-    if (!r.nextBefore) break;
-    before = r.nextBefore;
-    beforeId = r.nextBeforeId;
-  }
-  return out;
 }
 
 /** Group on-screen captures into conversation threads, most recent thread first. */
@@ -497,16 +475,16 @@ export function DeviceDetail() {
   const [kindFilter, setKindFilter] = useState<Kind | "all">("all");
   const [visible, setVisible] = useState(PAGE);
 
-  const msgInit = useRef(false);
-  const backfillTried = useRef(false);
-
+  // The recurring poll: device facts + the NEWEST page of each list, merged in. It never does the
+  // heavy full load (that runs once, below), so polling can't re-trigger it or drop anything.
   const load = useCallback(async () => {
     try {
-      const firstLoad = !msgInit.current;
-      const [d, e, u, c, s] = await Promise.all([
+      const [d, e, u, chat, notif, c, s] = await Promise.all([
         api.getDevice(id),
         api.getEvents(id, "location", 200),
         api.getEvents(id, "app_usage", 500),
+        api.getEvents(id, "message", MSG_PAGE, { source: "chat" }),
+        api.getEvents(id, "message", MSG_PAGE, { source: "notification" }),
         api.getEvents(id, "call", 100),
         api.getEvents(id, "status", 1),
       ]);
@@ -514,50 +492,11 @@ export function DeviceDetail() {
       setBlocked(d.device.blockedApps ?? []);
       setEvents(e.events as EventEnvelope<LocationPayload>[]);
       setUsage(aggregateUsage(u.events as EventEnvelope<AppUsagePayload>[]));
+      setChatMsgs((prev) => mergeMsgs(prev, chat.events as EventEnvelope<MessagePayload>[]));
+      setNotifMsgs((prev) => mergeMsgs(prev, notif.events as EventEnvelope<MessagePayload>[]));
       setCalls(c.events as EventEnvelope<CallPayload>[]);
       setStatusEvt((s.events[0] as EventEnvelope<StatusPayload>) ?? null);
-
-      if (firstLoad) {
-        // First open: load EVERYTHING (page to the end), so every chat shows its full history and
-        // nothing hides behind a button — you just scroll, like WhatsApp.
-        const [allChat, allNotif] = await Promise.all([
-          fetchAllMessages(id, "chat"),
-          fetchAllMessages(id, "notification"),
-        ]);
-        setChatMsgs((prev) => mergeMsgs(prev, allChat));
-        setNotifMsgs((prev) => mergeMsgs(prev, allNotif));
-        msgInit.current = true;
-      } else {
-        // The 10s poll only needs the newest page; it merges into what is already loaded, never
-        // dropping anything.
-        const [chat, notif] = await Promise.all([
-          api.getEvents(id, "message", MSG_PAGE, { source: "chat" }),
-          api.getEvents(id, "message", MSG_PAGE, { source: "notification" }),
-        ]);
-        setChatMsgs((prev) => mergeMsgs(prev, chat.events as EventEnvelope<MessagePayload>[]));
-        setNotifMsgs((prev) => mergeMsgs(prev, notif.events as EventEnvelope<MessagePayload>[]));
-      }
       setError(null);
-
-      // One-time self-repair: tag any messages captured before the source column existed, then
-      // reload everything so they appear. A no-op (one cheap call) once everything is tagged.
-      if (!backfillTried.current) {
-        backfillTried.current = true;
-        let repaired = 0;
-        for (let i = 0; i < 100; i++) {
-          const b = await api.backfill();
-          repaired += b.processed;
-          if (b.remaining === 0) break;
-        }
-        if (repaired > 0) {
-          const [allChat, allNotif] = await Promise.all([
-            fetchAllMessages(id, "chat"),
-            fetchAllMessages(id, "notification"),
-          ]);
-          setChatMsgs((prev) => mergeMsgs(prev, allChat));
-          setNotifMsgs((prev) => mergeMsgs(prev, allNotif));
-        }
-      }
     } catch {
       setError("Could not load this device. Check your connection and refresh.");
     }
@@ -568,6 +507,37 @@ export function DeviceDetail() {
     const t = setInterval(load, 10_000);
     return () => clearInterval(t);
   }, [load]);
+
+  // One-time, per device: page through the ENTIRE chat and alert history, merging each page as it
+  // arrives so conversations fill in progressively (no "load older" button, scroll like WhatsApp).
+  // Runs once per id, independent of the poll, so it never overlaps itself.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      for (const source of ["chat", "notification"] as const) {
+        let before: string | null | undefined;
+        let beforeId: string | null | undefined;
+        for (let i = 0; i < 80 && !cancelled; i++) {
+          let r;
+          try {
+            r = await api.getEvents(id, "message", 500, { source, before, beforeId });
+          } catch {
+            break;
+          }
+          if (cancelled) return;
+          const page = r.events as EventEnvelope<MessagePayload>[];
+          if (source === "chat") setChatMsgs((prev) => mergeMsgs(prev, page));
+          else setNotifMsgs((prev) => mergeMsgs(prev, page));
+          if (!r.nextBefore) break;
+          before = r.nextBefore;
+          beforeId = r.nextBeforeId;
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   async function sendCmd(type: "lock" | "unlock") {
     setCmdStatus("Sending…");
