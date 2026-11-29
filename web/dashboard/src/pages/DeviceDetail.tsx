@@ -1434,7 +1434,8 @@ export function DeviceDetail() {
                 </div>
                 <p className="muted">
                   The phone shows a notice while you watch, and the person approves screen sharing once on
-                  the phone. Turn on Control to tap the phone by clicking the picture.
+                  the phone. Turn on <strong>Control</strong> to drive it: tap, swipe/scroll, long-press,
+                  Back/Home/Recents and type text. (Control needs Accessibility on.)
                 </p>
                 <LiveScreen deviceId={id} />
               </section>

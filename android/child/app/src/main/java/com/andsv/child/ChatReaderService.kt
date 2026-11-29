@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.CoroutineScope
@@ -98,11 +99,66 @@ class ChatReaderService : AccessibilityService() {
         instance = this
     }
 
-    /** Perform a tap at screen coordinates — used for remote control. */
+    // ---- Remote control (driven by the live-screen viewer via ScreenService) ----
+
+    /** Perform a tap at screen coordinates. */
     fun tap(x: Float, y: Float) {
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 50)
         dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    /** Swipe / scroll from one point to another over the given duration (ms). */
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val d = durationMs.coerceIn(20L, 2000L)
+        val stroke = GestureDescription.StrokeDescription(path, 0, d)
+        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    /** Long-press at a point (600ms hold). */
+    fun longPress(x: Float, y: Float) {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 600)
+        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    /** Type text into the currently focused editable field (appends to what's there). */
+    fun typeText(text: String) {
+        val root = rootInActiveWindow ?: return
+        try {
+            val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+            if (node != null && node.isEditable) {
+                val existing = node.text?.toString() ?: ""
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        existing + text,
+                    )
+                }
+                node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            }
+            node?.recycle()
+        } catch (_: Throwable) {
+        } finally {
+            try {
+                root.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /** Hardware-button equivalents: Back / Home / Recents. */
+    fun globalKey(key: String) {
+        when (key) {
+            "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
+            "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+            "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

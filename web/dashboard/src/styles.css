@@ -2073,3 +2073,15 @@ input:focus {
   /* The "More" button leaves the bottom bar — its sections are in the drawer. */
   .device-nav-more { display: none; }
 }
+
+/* Live remote control panel (under the screen) */
+.live-remote { margin-top: 0.7rem; display: flex; flex-direction: column; gap: 0.6rem; }
+.live-keys { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.live-keys button { flex: 1 1 0; min-width: 96px; justify-content: center; }
+.live-type { display: flex; gap: 0.5rem; align-items: stretch; }
+.live-type input {
+  flex: 1; min-width: 0; font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0.55rem 0.7rem;
+}
+.live-type .primary { white-space: nowrap; }
+.live-hint { font-size: 0.8rem; }

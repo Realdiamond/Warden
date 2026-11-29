@@ -141,6 +141,19 @@ class ScreenService : Service() {
                                 j.optDouble("x").toFloat(),
                                 j.optDouble("y").toFloat(),
                             )
+                            "swipe" -> ChatReaderService.instance?.swipe(
+                                j.optDouble("x1").toFloat(),
+                                j.optDouble("y1").toFloat(),
+                                j.optDouble("x2").toFloat(),
+                                j.optDouble("y2").toFloat(),
+                                j.optLong("ms", 200),
+                            )
+                            "longpress" -> ChatReaderService.instance?.longPress(
+                                j.optDouble("x").toFloat(),
+                                j.optDouble("y").toFloat(),
+                            )
+                            "text" -> ChatReaderService.instance?.typeText(j.optString("text"))
+                            "key" -> ChatReaderService.instance?.globalKey(j.optString("key"))
                         }
                     } catch (e: Exception) {
                         // ignore malformed control message
