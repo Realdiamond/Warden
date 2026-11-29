@@ -960,15 +960,28 @@ export function DeviceDetail() {
                           {rawMode &&
                             (() => {
                               const src = chatMsgs.find((e) => e.id === m.id);
-                              return src ? (
-                                <pre className="raw-dump">
-                                  {JSON.stringify(
-                                    { id: src.id, kind: src.kind, capturedAt: src.capturedAt, receivedAt: src.receivedAt, payload: src.payload },
-                                    null,
-                                    2,
-                                  )}
-                                </pre>
-                              ) : null;
+                              if (!src) return null;
+                              const p = src.payload;
+                              const rows: [string, string][] = [
+                                ["app", p.app],
+                                ["sender", p.sender ?? "—"],
+                                ["text", p.text],
+                                ["direction", p.direction ?? "—"],
+                                ["source", p.source ?? "—"],
+                                ["conversation", p.conversation ?? "—"],
+                                ["capturedAt", src.capturedAt],
+                                ["receivedAt", src.receivedAt],
+                              ];
+                              return (
+                                <div className="raw-fields">
+                                  {rows.map(([k, v]) => (
+                                    <div className="raw-row" key={k}>
+                                      <span className="raw-k">{k}</span>
+                                      <span className="raw-v">{v}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              );
                             })()}
                         </Fragment>
                       );
