@@ -261,7 +261,12 @@ class AndsvService : Service() {
         private const val COMMAND_INTERVAL_MS = 45L * 1000
 
         fun start(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, AndsvService::class.java))
+            // startForegroundService can be refused from some background states / OEMs; never let
+            // that crash the caller (e.g. the boot receiver). It will start on the next app open.
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, AndsvService::class.java))
+            } catch (_: Throwable) {
+            }
         }
     }
 }

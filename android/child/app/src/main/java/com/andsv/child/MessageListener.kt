@@ -54,27 +54,32 @@ class MessageListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        val token = store.deviceToken ?: return
-        val pkg = sbn.packageName ?: return
-        if (pkg == packageName || pkg !in MESSAGING_APPS) return
+        // A system callback: any uncaught exception here would crash the whole app, so never throw.
+        try {
+            store.deviceToken ?: return
+            val pkg = sbn.packageName ?: return
+            if (pkg == packageName || pkg !in MESSAGING_APPS) return
 
-        // Skip WhatsApp's "N new messages" roll-up summary notifications.
-        if ((sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+            // Skip WhatsApp's "N new messages" roll-up summary notifications.
+            if ((sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
-        val extras = sbn.notification.extras
-        val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
-        if (text.isNullOrBlank() || NOISE.matches(text)) return
+            val extras = sbn.notification.extras ?: return
+            val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+            if (text.isNullOrBlank() || NOISE.matches(text)) return
 
-        // De-duplicate: WhatsApp re-posts the same notification as a chat updates.
-        synchronized(recent) {
-            if (!recent.add("$pkg|$sender|$text")) return
-        }
+            // De-duplicate: WhatsApp re-posts the same notification as a chat updates.
+            synchronized(recent) {
+                if (!recent.add("$pkg|$sender|$text")) return
+            }
 
-        val capturedAt = Instant.now().toString()
-        lastCaptureAtMs = System.currentTimeMillis()
-        scope.launch {
-            EventSink.message(applicationContext, pkg, sender, text, capturedAt, source = "notification")
+            val capturedAt = Instant.now().toString()
+            lastCaptureAtMs = System.currentTimeMillis()
+            scope.launch {
+                EventSink.message(applicationContext, pkg, sender, text, capturedAt, source = "notification")
+            }
+        } catch (_: Throwable) {
+            // Ignore a single odd notification rather than crashing.
         }
     }
 

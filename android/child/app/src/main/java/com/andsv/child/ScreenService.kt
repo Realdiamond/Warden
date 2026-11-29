@@ -242,7 +242,11 @@ class ScreenService : Service() {
             val intent = Intent(context, ScreenService::class.java)
             intent.putExtra(EXTRA_CODE, code)
             intent.putExtra(EXTRA_DATA, data)
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: Throwable) {
+                // Screen share couldn't start; the caller shows the "couldn't start" toast.
+            }
         }
     }
 }
