@@ -1831,17 +1831,40 @@ input:focus {
 :root:not([data-theme="light"]) .wl-results mark { background: #bb9330; color: #140f00; }
 
 /* ------------------------------------------------------------------ Chats: per-app list + drill-in */
+/* Clean list, no card-in-a-card border — rows sit directly on the panel, like WhatsApp. */
 .conv-list {
-  list-style: none; margin: 0; padding: 0; overflow: hidden;
-  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
-.conv-list li:last-child .conv-row { border-bottom: 0; }
 .conv-row {
-  display: flex; align-items: center; gap: 0.7rem; width: 100%;
-  padding: 0.7rem 0.85rem; background: transparent; color: inherit; cursor: pointer;
-  border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; font: inherit;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  width: 100%;
+  padding: 0.8rem 0.35rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  border-radius: 12px;
+  text-align: left;
+  font: inherit;
 }
-.conv-row:hover { background: var(--surface-2); }
+.conv-row:hover {
+  background: var(--surface-2);
+}
+/* A single hairline between rows, inset to start after the avatar (WhatsApp style) — not a box. */
+.conv-list li:not(:last-child) .conv-row::after {
+  content: "";
+  position: absolute;
+  left: calc(0.35rem + 40px + 0.85rem);
+  right: 0.35rem;
+  bottom: 0;
+  height: 1px;
+  background: var(--line);
+}
 .chat-thread-full {
   display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid var(--line); border-radius: var(--r-md); background: var(--paper);
