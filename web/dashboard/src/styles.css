@@ -1257,6 +1257,8 @@ input:focus {
   gap: 0.7rem;
   padding: 0.75rem 0.25rem;
   background: transparent;
+  /* A divider under the chat header, like WhatsApp — separates the name/back row from the messages. */
+  border-bottom: 1px solid var(--line);
 }
 .thread-name {
   font-family: var(--font-display);
