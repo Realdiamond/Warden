@@ -32,6 +32,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.Instant
 
 /**
@@ -171,6 +173,14 @@ class AndsvService : Service() {
         if (commandJob == null) {
             commandJob = scope.launch {
                 while (isActive) {
+                    // Drain the offline buffer here, on the reliable foreground-service loop, rather
+                    // than depending on WorkManager (which some OEMs defer or never run). The status
+                    // heartbeat proves this loop runs, so this makes sync just as reliable.
+                    try {
+                        flushOutbox(token)
+                    } catch (e: Exception) {
+                        // network/other — try again next cycle
+                    }
                     try {
                         pollCommands(token)
                     } catch (e: Exception) {
@@ -181,6 +191,39 @@ class AndsvService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    /** Upload buffered events in de-duplicated batches until the local buffer is empty. */
+    private suspend fun flushOutbox(token: String) {
+        val api = Api(store.baseUrl)
+        val outbox = Outbox.get(applicationContext)
+        var guard = 0
+        while (guard++ < 100) {
+            val rows = outbox.peek(100)
+            if (rows.isEmpty()) return
+            val events = JSONArray()
+            for (r in rows) {
+                val payload = try {
+                    JSONObject(r.payload)
+                } catch (_: Exception) {
+                    JSONObject()
+                }
+                events.put(
+                    JSONObject()
+                        .put("kind", r.kind)
+                        .put("capturedAt", r.capturedAt)
+                        .put("clientId", r.clientId)
+                        .put("payload", payload),
+                )
+            }
+            val code = api.postBatch(token, events)
+            if (code in 200..299) {
+                outbox.delete(rows.map { it.id })
+                if (rows.size < 100) return
+            } else {
+                return // keep the data; try again next cycle
+            }
+        }
     }
 
     private suspend fun pollCommands(token: String) {
