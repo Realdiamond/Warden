@@ -161,10 +161,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ type }),
     }),
-  getEvents: (id: string, kind?: string, limit = 100) =>
-    req<{ events: EventEnvelope[] }>(
-      `/v1/devices/${id}/events?${new URLSearchParams({ ...(kind ? { kind } : {}), limit: String(limit) })}`,
+  getEvents: (
+    id: string,
+    kind?: string,
+    limit = 100,
+    opts: { source?: string; before?: string | null; beforeId?: string | null } = {},
+  ) =>
+    req<{ events: EventEnvelope[]; nextBefore: string | null; nextBeforeId: string | null }>(
+      `/v1/devices/${id}/events?${new URLSearchParams({
+        ...(kind ? { kind } : {}),
+        ...(opts.source ? { source: opts.source } : {}),
+        ...(opts.before ? { before: opts.before } : {}),
+        ...(opts.beforeId ? { beforeId: opts.beforeId } : {}),
+        limit: String(limit),
+      })}`,
     ),
+  // One-time self-repair: tag historical message rows so chats/alerts split for old data too.
+  backfill: () =>
+    req<{ processed: number; remaining: number }>(`/v1/maint/backfill`, { method: "POST" }),
   listWatchTerms: (id: string) => req<{ terms: WatchTerm[] }>(`/v1/devices/${id}/watch-terms`),
   addWatchTerm: (id: string, term: string) =>
     req<{ term: WatchTerm }>(`/v1/devices/${id}/watch-terms`, {

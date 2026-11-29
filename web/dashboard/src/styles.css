@@ -896,6 +896,16 @@ input:focus {
   color: var(--ink);
 }
 
+/* "Load older" pagination control at the foot of the chats / alerts lists. */
+.load-older {
+  display: flex;
+  justify-content: center;
+  padding: 0.9rem 0 0.3rem;
+}
+.load-older button {
+  min-width: 11rem;
+}
+
 /* ---------- Today: ribbon + timeline ---------- */
 
 .today-head {

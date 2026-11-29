@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, useCallback } from "react";
+import { Fragment, useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -103,6 +103,24 @@ interface Conversation {
 
 function convKeyOf(app: string, name: string): string {
   return `${app}|${name}`;
+}
+
+/** How many messages to pull per page when loading chats or alerts (and each "load older"). */
+const MSG_PAGE = 40;
+
+/**
+ * Union two message lists by id (so a poll for the newest and a "load older" page both merge
+ * cleanly, never duplicating a row) and keep them newest-first — the same order the server returns.
+ */
+function mergeMsgs(
+  prev: EventEnvelope<MessagePayload>[],
+  incoming: EventEnvelope<MessagePayload>[],
+): EventEnvelope<MessagePayload>[] {
+  const byId = new Map(prev.map((m) => [m.id, m]));
+  for (const m of incoming) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) =>
+    a.capturedAt < b.capturedAt ? 1 : a.capturedAt > b.capturedAt ? -1 : a.id < b.id ? 1 : -1,
+  );
 }
 
 /** Group on-screen captures into conversation threads, most recent thread first. */
@@ -406,7 +424,15 @@ export function DeviceDetail() {
   const [device, setDevice] = useState<DeviceSummary | null>(null);
   const [events, setEvents] = useState<EventEnvelope<LocationPayload>[]>([]);
   const [usage, setUsage] = useState<UsageRow[]>([]);
-  const [messages, setMessages] = useState<EventEnvelope<MessagePayload>[]>([]);
+  // Chats (on-screen reader) and Alerts (notifications) are loaded as two independent lists from
+  // their own source-filtered queries, each paginated — never a shared budget, so a flood of chats
+  // can never starve the alert list (or vice versa).
+  const [chatMsgs, setChatMsgs] = useState<EventEnvelope<MessagePayload>[]>([]);
+  const [notifMsgs, setNotifMsgs] = useState<EventEnvelope<MessagePayload>[]>([]);
+  const [chatMore, setChatMore] = useState(false);
+  const [notifMore, setNotifMore] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [notifBusy, setNotifBusy] = useState(false);
   const [calls, setCalls] = useState<EventEnvelope<CallPayload>[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [statusEvt, setStatusEvt] = useState<EventEnvelope<StatusPayload> | null>(null);
@@ -442,13 +468,17 @@ export function DeviceDetail() {
   const [kindFilter, setKindFilter] = useState<Kind | "all">("all");
   const [visible, setVisible] = useState(PAGE);
 
+  const msgInit = useRef(false);
+  const backfillTried = useRef(false);
+
   const load = useCallback(async () => {
     try {
-      const [d, e, u, m, c, s] = await Promise.all([
+      const [d, e, u, chat, notif, c, s] = await Promise.all([
         api.getDevice(id),
         api.getEvents(id, "location", 200),
         api.getEvents(id, "app_usage", 500),
-        api.getEvents(id, "message", 200),
+        api.getEvents(id, "message", MSG_PAGE, { source: "chat" }),
+        api.getEvents(id, "message", MSG_PAGE, { source: "notification" }),
         api.getEvents(id, "call", 100),
         api.getEvents(id, "status", 1),
       ]);
@@ -456,14 +486,85 @@ export function DeviceDetail() {
       setBlocked(d.device.blockedApps ?? []);
       setEvents(e.events as EventEnvelope<LocationPayload>[]);
       setUsage(aggregateUsage(u.events as EventEnvelope<AppUsagePayload>[]));
-      setMessages(m.events as EventEnvelope<MessagePayload>[]);
+      const chatPage = chat.events as EventEnvelope<MessagePayload>[];
+      const notifPage = notif.events as EventEnvelope<MessagePayload>[];
+      // Merge the newest page into whatever is loaded (keeps any older pages the user paged to).
+      setChatMsgs((prev) => mergeMsgs(prev, chatPage));
+      setNotifMsgs((prev) => mergeMsgs(prev, notifPage));
+      // Set "more older exists" once, from the first full page; polling never clobbers it.
+      if (!msgInit.current) {
+        setChatMore(chatPage.length === MSG_PAGE);
+        setNotifMore(notifPage.length === MSG_PAGE);
+        msgInit.current = true;
+      }
       setCalls(c.events as EventEnvelope<CallPayload>[]);
       setStatusEvt((s.events[0] as EventEnvelope<StatusPayload>) ?? null);
       setError(null);
+
+      // Historical rows captured before messages were source-tagged won't match either filter.
+      // Once per load, tag any untagged messages (server-side, one batch at a time); it's a cheap
+      // no-op when there's nothing left to do. If it tagged anything, reload the two lists so the
+      // now-visible history appears. A one-time self-repair that needs no action from the parent.
+      if (!backfillTried.current) {
+        backfillTried.current = true;
+        let repaired = 0;
+        for (let i = 0; i < 100; i++) {
+          const b = await api.backfill();
+          repaired += b.processed;
+          if (b.remaining === 0) break;
+        }
+        if (repaired > 0) {
+          const [chat2, notif2] = await Promise.all([
+            api.getEvents(id, "message", MSG_PAGE, { source: "chat" }),
+            api.getEvents(id, "message", MSG_PAGE, { source: "notification" }),
+          ]);
+          setChatMsgs((prev) => mergeMsgs(prev, chat2.events as EventEnvelope<MessagePayload>[]));
+          setNotifMsgs((prev) => mergeMsgs(prev, notif2.events as EventEnvelope<MessagePayload>[]));
+          setChatMore(chat2.events.length === MSG_PAGE);
+          setNotifMore(notif2.events.length === MSG_PAGE);
+        }
+      }
     } catch {
       setError("Could not load this device. Check your connection and refresh.");
     }
   }, [id]);
+
+  // "Load older" — walk further back through a source's history, a page at a time.
+  const loadOlderChats = useCallback(async () => {
+    setChatBusy(true);
+    try {
+      const oldest = chatMsgs[chatMsgs.length - 1];
+      const r = await api.getEvents(id, "message", MSG_PAGE, {
+        source: "chat",
+        before: oldest?.capturedAt,
+        beforeId: oldest?.id,
+      });
+      setChatMsgs((prev) => mergeMsgs(prev, r.events as EventEnvelope<MessagePayload>[]));
+      setChatMore(r.nextBefore !== null);
+    } catch {
+      /* leave what we have; the user can try again */
+    } finally {
+      setChatBusy(false);
+    }
+  }, [id, chatMsgs]);
+
+  const loadOlderAlerts = useCallback(async () => {
+    setNotifBusy(true);
+    try {
+      const oldest = notifMsgs[notifMsgs.length - 1];
+      const r = await api.getEvents(id, "message", MSG_PAGE, {
+        source: "notification",
+        before: oldest?.capturedAt,
+        beforeId: oldest?.id,
+      });
+      setNotifMsgs((prev) => mergeMsgs(prev, r.events as EventEnvelope<MessagePayload>[]));
+      setNotifMore(r.nextBefore !== null);
+    } catch {
+      /* leave what we have; the user can try again */
+    } finally {
+      setNotifBusy(false);
+    }
+  }, [id, notifMsgs]);
 
   useEffect(() => {
     load();
@@ -515,8 +616,6 @@ export function DeviceDetail() {
   );
   const latest = events[0];
 
-  const chatMsgs = useMemo(() => messages.filter((m) => m.payload.source === "chat"), [messages]);
-  const notifMsgs = useMemo(() => messages.filter((m) => m.payload.source !== "chat"), [messages]);
   const conversations = useMemo(() => buildConversations(chatMsgs), [chatMsgs]);
   // Chats are browsed per app: choose an app, then a conversation.
   const chatApps = useMemo(() => {
@@ -539,6 +638,10 @@ export function DeviceDetail() {
     const c = conversations.find((x) => x.key === selectedConv);
     if (c) setChatApp(c.app);
   }, [selectedConv, conversations]);
+
+  // Everything of kind "message" that is currently loaded (chats + alerts), for the day filter and
+  // the Today raw feed, which treat all messages together.
+  const messages = useMemo(() => [...chatMsgs, ...notifMsgs], [chatMsgs, notifMsgs]);
 
   // The distinct days present across chats, alerts and calls — fed into the day filter.
   const dayOptions = useMemo(() => {
@@ -1036,6 +1139,13 @@ export function DeviceDetail() {
                       ))}
                     </ul>
                   )}
+                  {chatMore && (
+                    <div className="load-older">
+                      <button className="secondary" onClick={loadOlderChats} disabled={chatBusy}>
+                        {chatBusy ? "Loading…" : "Load older chats"}
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
             </section>
@@ -1102,6 +1212,13 @@ export function DeviceDetail() {
                         );
                       })}
                     </ul>
+                  )}
+                  {notifMore && (
+                    <div className="load-older">
+                      <button className="secondary" onClick={loadOlderAlerts} disabled={notifBusy}>
+                        {notifBusy ? "Loading…" : "Load older alerts"}
+                      </button>
+                    </div>
                   )}
                 </>
               )}

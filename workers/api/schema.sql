@@ -38,13 +38,27 @@ CREATE TABLE IF NOT EXISTS events (
   received_at TEXT NOT NULL,
   payload     TEXT NOT NULL,
   encrypted   INTEGER NOT NULL,
-  client_id   TEXT
+  client_id   TEXT,
+  -- For message events: a plaintext tag ("chat" from the accessibility reader, "notification"
+  -- from the notification listener) so the dashboard can load chats and alerts as separate,
+  -- independently-paginated lists without decrypting every row to tell them apart.
+  source      TEXT,
+  -- Content fingerprint for message events (device|app|conversation|sender|direction|text|day).
+  -- The accessibility reader re-reads the visible screen on every scroll/restart and re-captures
+  -- the same lines; identical content within the same day is collapsed to one stored row.
+  dedup_key   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_device_kind_time
   ON events(device_id, kind, captured_at DESC);
 -- Offline sync de-duplication: a re-sent event (same device + client_id) is ignored.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_events_client
   ON events(device_id, client_id) WHERE client_id IS NOT NULL;
+-- Chats and alerts load as separate source-filtered, time-paginated lists.
+CREATE INDEX IF NOT EXISTS idx_events_device_kind_source_time
+  ON events(device_id, kind, source, captured_at DESC);
+-- Content de-duplication lookup for message re-captures.
+CREATE INDEX IF NOT EXISTS idx_events_dedup
+  ON events(device_id, dedup_key) WHERE dedup_key IS NOT NULL;
 
 -- Watchlist: per-device names / numbers / keywords the parent collects.
 CREATE TABLE IF NOT EXISTS watch_terms (

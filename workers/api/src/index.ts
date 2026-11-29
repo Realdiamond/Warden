@@ -325,7 +325,43 @@ interface InEvent {
   clientId?: string;
 }
 
-/** Insert one event, de-duplicating on clientId. Returns null for an unknown kind. */
+async function sha256Hex(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * For a message event, derive the plaintext source tag and the content fingerprint. "chat" comes
+ * from the on-screen accessibility reader; anything else (a notification) is tagged "notification"
+ * so chats and alerts can be queried as two separate lists. The fingerprint folds the day so the
+ * reader re-reading the same visible screen is collapsed, but a genuine repeat on another day is
+ * kept. Non-message kinds get no source/dedup (locations and usage are legitimately dense).
+ */
+async function messageMeta(
+  deviceId: string,
+  e: InEvent,
+): Promise<{ source: string | null; dedupKey: string | null }> {
+  if (e.kind !== "message") return { source: null, dedupKey: null };
+  const p = (e.payload ?? {}) as Record<string, unknown>;
+  const source = p.source === "chat" ? "chat" : "notification";
+  const day = String(e.capturedAt).slice(0, 10);
+  const parts = [
+    deviceId,
+    source,
+    String(p.app ?? ""),
+    String(p.conversation ?? ""),
+    String(p.sender ?? ""),
+    String(p.direction ?? ""),
+    String(p.text ?? ""),
+    day,
+  ].join("\u0000");
+  return { source, dedupKey: await sha256Hex(parts) };
+}
+
+/** Insert one event, de-duplicating on clientId and on message content. Returns null for an unknown kind. */
 async function insertEvent(
   env: Env,
   deviceId: string,
@@ -339,16 +375,23 @@ async function insertEvent(
       .first<{ id: string }>();
     if (ex) return { id: ex.id, deduped: true };
   }
+  const { source, dedupKey } = await messageMeta(deviceId, e);
+  if (dedupKey) {
+    const dup = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND dedup_key = ?")
+      .bind(deviceId, dedupKey)
+      .first<{ id: string }>();
+    if (dup) return { id: dup.id, deduped: true };
+  }
   const sensitive = SENSITIVE_KINDS.has(e.kind);
   const stored = sensitive
     ? await encryptJson(e.payload, env.ANDSV_ENCRYPTION_KEY)
     : JSON.stringify(e.payload ?? null);
   const id = crypto.randomUUID();
   await env.DB.prepare(
-    `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, deviceId, e.kind, e.capturedAt, now, stored, sensitive ? 1 : 0, e.clientId ?? null)
+    .bind(id, deviceId, e.kind, e.capturedAt, now, stored, sensitive ? 1 : 0, e.clientId ?? null, source, dedupKey)
     .run();
   return { id, deduped: false };
 }
@@ -423,19 +466,36 @@ app.get("/v1/devices/:id/events", async (c) => {
   if (!owned) return c.json({ error: "not_found" }, 404);
 
   const kind = c.req.query("kind");
+  const source = c.req.query("source"); // "chat" | "notification" (message events only)
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "100", 10) || 100, 1), 500);
+  // Keyset pagination: give back the (capturedAt,id) of the last row as a cursor; the next page
+  // asks for everything strictly older than it. This never skips or repeats a row even when many
+  // share the same captured_at, so "load older" can walk the entire history a page at a time.
+  const before = c.req.query("before");
+  const beforeId = c.req.query("beforeId");
 
-  const stmt = kind
-    ? c.env.DB.prepare(
-        `SELECT id, kind, captured_at, received_at, payload, encrypted FROM events
-           WHERE device_id = ? AND kind = ? ORDER BY captured_at DESC LIMIT ?`,
-      ).bind(deviceId, kind, limit)
-    : c.env.DB.prepare(
-        `SELECT id, kind, captured_at, received_at, payload, encrypted FROM events
-           WHERE device_id = ? ORDER BY captured_at DESC LIMIT ?`,
-      ).bind(deviceId, limit);
+  const conds = ["device_id = ?"];
+  const args: unknown[] = [deviceId];
+  if (kind) {
+    conds.push("kind = ?");
+    args.push(kind);
+  }
+  if (source) {
+    conds.push("source = ?");
+    args.push(source);
+  }
+  if (before) {
+    conds.push("(captured_at < ? OR (captured_at = ? AND id < ?))");
+    args.push(before, before, beforeId ?? "");
+  }
+  args.push(limit);
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, kind, captured_at, received_at, payload, encrypted FROM events
+       WHERE ${conds.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`,
+  )
+    .bind(...args)
+    .all<EventRow>();
 
-  const { results } = await stmt.all<EventRow>();
   const key = c.env.ANDSV_ENCRYPTION_KEY;
   const events = await Promise.all(
     results.map(async (r) => ({
@@ -447,7 +507,59 @@ app.get("/v1/devices/:id/events", async (c) => {
       payload: r.encrypted ? await decryptJson(r.payload, key) : JSON.parse(r.payload),
     })),
   );
-  return c.json({ events });
+  // When a full page came back there may be more; hand the caller the cursor for the next page.
+  const last = results.length === limit ? results[results.length - 1] : null;
+  return c.json({
+    events,
+    nextBefore: last ? last.captured_at : null,
+    nextBeforeId: last ? last.id : null,
+  });
+});
+
+// One-time maintenance: tag existing message rows (captured before the source/dedup columns
+// existed) with their source and content fingerprint, so chats and alerts split correctly for
+// historical data too. Account-scoped and idempotent — call repeatedly until remaining is 0.
+app.post("/v1/maint/backfill", async (c) => {
+  const accountId = await requireAccount(c);
+  if (!accountId) return c.json({ error: "unauthorized" }, 401);
+  const batch = Math.min(Math.max(parseInt(c.req.query("batch") ?? "400", 10) || 400, 1), 1000);
+  const key = c.env.ANDSV_ENCRYPTION_KEY;
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT e.id, e.device_id, e.captured_at, e.payload, e.encrypted
+       FROM events e JOIN devices d ON d.id = e.device_id
+      WHERE d.account_id = ? AND e.kind = 'message' AND e.source IS NULL
+      LIMIT ?`,
+  )
+    .bind(accountId, batch)
+    .all<{ id: string; device_id: string; captured_at: string; payload: string; encrypted: number }>();
+
+  let processed = 0;
+  for (const r of results) {
+    let payload: unknown;
+    try {
+      payload = r.encrypted ? await decryptJson(r.payload, key) : JSON.parse(r.payload);
+    } catch {
+      payload = {};
+    }
+    const { source, dedupKey } = await messageMeta(r.device_id, {
+      kind: "message",
+      capturedAt: r.captured_at,
+      payload,
+    });
+    await c.env.DB.prepare("UPDATE events SET source = ?, dedup_key = ? WHERE id = ?")
+      .bind(source, dedupKey, r.id)
+      .run();
+    processed += 1;
+  }
+
+  const rem = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM events e JOIN devices d ON d.id = e.device_id
+      WHERE d.account_id = ? AND e.kind = 'message' AND e.source IS NULL`,
+  )
+    .bind(accountId)
+    .first<{ n: number }>();
+  return c.json({ processed, remaining: rem?.n ?? 0 });
 });
 
 // --- Watchlist --------------------------------------------------------------

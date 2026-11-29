@@ -44,6 +44,19 @@ async function readEvents(accountToken: string, deviceId: string, kind?: string)
   return res.json().events as { id: string; kind: string; payload: Record<string, unknown> }[];
 }
 
+async function readEventsQ(accountToken: string, deviceId: string, qs: string) {
+  const res = await app.inject({
+    method: "GET",
+    url: `/v1/devices/${deviceId}/events?${qs}`,
+    headers: { authorization: `Bearer ${accountToken}` },
+  });
+  return res.json() as {
+    events: { id: string; kind: string; payload: Record<string, unknown> }[];
+    nextBefore: string | null;
+    nextBeforeId: string | null;
+  };
+}
+
 // --- Offline sync: de-duplication ------------------------------------------
 
 test("same clientId is stored once, even re-sent many times", async () => {
@@ -207,4 +220,67 @@ test("watch matches: keyword (incl. inside a word), grouped per chat; number and
   // name term — catches both the chat (conversation) and the call (name)
   const jake = (await matches("jake")).json();
   assert.equal(jake.totalMatches, 3); // 2 Jake messages + 1 Jake call
+});
+
+// --- Chats vs alerts: separate source-tagged, de-duplicated, paginated loads ------------------
+
+test("message events are tagged chat vs notification and load as separate lists", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const at = new Date().toISOString();
+  // A chat line (from the on-screen reader) and a notification alert.
+  await ev(deviceToken, { kind: "message", capturedAt: at, payload: { app: "WhatsApp", text: "hey", conversation: "Mum", source: "chat", direction: "in" }, clientId: "c1" });
+  await ev(deviceToken, { kind: "message", capturedAt: at, payload: { app: "WhatsApp", text: "Mum: hey", source: "notification" }, clientId: "n1" });
+
+  const chats = await readEventsQ(accountToken, deviceId, "kind=message&source=chat");
+  const alerts = await readEventsQ(accountToken, deviceId, "kind=message&source=notification");
+  assert.equal(chats.events.length, 1);
+  assert.equal(chats.events[0].payload.text, "hey");
+  assert.equal(alerts.events.length, 1);
+  assert.equal(alerts.events[0].payload.text, "Mum: hey");
+});
+
+test("the same chat line re-captured the same day is stored once", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const base = "2026-11-29T10:00:00.000Z";
+  // Three identical captures (different capture times, no clientId) — a re-read of the open screen.
+  for (const n of [0, 1, 2]) {
+    await ev(deviceToken, {
+      kind: "message",
+      capturedAt: `2026-11-29T10:0${n}:00.000Z`,
+      payload: { app: "WhatsApp", text: "same message", conversation: "Mum", source: "chat", direction: "in" },
+    });
+  }
+  // A genuinely identical line the NEXT day is kept (not folded into the prior day).
+  await ev(deviceToken, {
+    kind: "message",
+    capturedAt: "2026-11-30T09:00:00.000Z",
+    payload: { app: "WhatsApp", text: "same message", conversation: "Mum", source: "chat", direction: "in" },
+  });
+  void base;
+  const chats = await readEventsQ(accountToken, deviceId, "kind=message&source=chat&limit=100");
+  assert.equal(chats.events.length, 2);
+});
+
+test("load-older pagination walks the whole history without skips or repeats", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  // 10 distinct chat lines.
+  for (let i = 0; i < 10; i++) {
+    await ev(deviceToken, {
+      kind: "message",
+      capturedAt: `2026-11-29T10:00:${String(i).padStart(2, "0")}.000Z`,
+      payload: { app: "WhatsApp", text: `line ${i}`, conversation: "Mum", source: "chat", direction: "in" },
+    });
+  }
+  const seen = new Set<string>();
+  let q = "kind=message&source=chat&limit=4";
+  for (let page = 0; page < 10; page++) {
+    const res = await readEventsQ(accountToken, deviceId, q);
+    for (const e of res.events) {
+      assert.equal(seen.has(e.id), false, "no row repeats across pages");
+      seen.add(e.id);
+    }
+    if (!res.nextBefore) break;
+    q = `kind=message&source=chat&limit=4&before=${encodeURIComponent(res.nextBefore)}&beforeId=${res.nextBeforeId}`;
+  }
+  assert.equal(seen.size, 10); // every line reached, exactly once
 });

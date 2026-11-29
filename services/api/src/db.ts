@@ -47,7 +47,11 @@ db.exec(`
     received_at TEXT NOT NULL,
     payload     TEXT NOT NULL,
     encrypted   INTEGER NOT NULL,
-    client_id   TEXT
+    client_id   TEXT,
+    -- message events: plaintext "chat" / "notification" tag so chats and alerts load separately.
+    source      TEXT,
+    -- message events: content fingerprint that collapses same-day screen re-captures.
+    dedup_key   TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_events_device_kind_time
     ON events(device_id, kind, captured_at DESC);
@@ -55,6 +59,10 @@ db.exec(`
   -- (after a dropped connection) is ignored instead of stored twice.
   CREATE UNIQUE INDEX IF NOT EXISTS idx_events_client
     ON events(device_id, client_id) WHERE client_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_events_device_kind_source_time
+    ON events(device_id, kind, source, captured_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_events_dedup
+    ON events(device_id, dedup_key) WHERE dedup_key IS NOT NULL;
 
   -- Watchlist: per-device names / numbers / keywords the parent wants collected.
   CREATE TABLE IF NOT EXISTS watch_terms (
@@ -86,4 +94,22 @@ try {
   );
 } catch {
   /* column already present */
+}
+// Back-fill the source / dedup_key columns on a pre-existing dev database.
+for (const col of ["source", "dedup_key"]) {
+  try {
+    db.exec(`ALTER TABLE events ADD COLUMN ${col} TEXT`);
+  } catch {
+    /* column already present */
+  }
+}
+try {
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_events_device_kind_source_time ON events(device_id, kind, source, captured_at DESC)",
+  );
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_events_dedup ON events(device_id, dedup_key) WHERE dedup_key IS NOT NULL",
+  );
+} catch {
+  /* indexes already present */
 }

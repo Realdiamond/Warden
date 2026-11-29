@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { db } from "../db.ts";
 import { requireAccount, bearerToken } from "../auth.ts";
@@ -36,8 +36,36 @@ const batchSchema = z.object({
 });
 
 /**
- * Insert one event for a device, de-duplicating on clientId. Returns the stored id (existing one
- * if this clientId was already seen). Returns null for an unknown kind so the caller can decide.
+ * For a message event, derive the plaintext source tag ("chat" from the on-screen reader, else
+ * "notification") and a content fingerprint that folds the capture day, so the reader re-reading
+ * the same visible screen is collapsed while a genuine repeat on another day is kept. Non-message
+ * kinds get neither (locations and usage are legitimately dense).
+ */
+function messageMeta(
+  deviceId: string,
+  e: { kind: string; capturedAt: string; payload?: unknown },
+): { source: string | null; dedupKey: string | null } {
+  if (e.kind !== "message") return { source: null, dedupKey: null };
+  const p = (e.payload ?? {}) as Record<string, unknown>;
+  const source = p.source === "chat" ? "chat" : "notification";
+  const day = String(e.capturedAt).slice(0, 10);
+  const parts = [
+    deviceId,
+    source,
+    String(p.app ?? ""),
+    String(p.conversation ?? ""),
+    String(p.sender ?? ""),
+    String(p.direction ?? ""),
+    String(p.text ?? ""),
+    day,
+  ].join("\u0000");
+  const dedupKey = createHash("sha256").update(parts).digest("hex");
+  return { source, dedupKey };
+}
+
+/**
+ * Insert one event for a device, de-duplicating on clientId and on message content. Returns the
+ * stored id (existing one if already seen). Returns null for an unknown kind so the caller decides.
  */
 function insertEvent(
   deviceId: string,
@@ -51,13 +79,20 @@ function insertEvent(
       .get(deviceId, e.clientId) as { id: string } | undefined;
     if (existing) return { id: existing.id, deduped: true };
   }
+  const { source, dedupKey } = messageMeta(deviceId, e);
+  if (dedupKey) {
+    const dup = db
+      .prepare("SELECT id FROM events WHERE device_id = ? AND dedup_key = ?")
+      .get(deviceId, dedupKey) as { id: string } | undefined;
+    if (dup) return { id: dup.id, deduped: true };
+  }
   const sensitive = isSensitiveKind(e.kind as EventKind);
   const stored = sensitive ? encryptJson(e.payload) : JSON.stringify(e.payload ?? null);
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, deviceId, e.kind, e.capturedAt, now, stored, sensitive ? 1 : 0, e.clientId ?? null);
+    `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id, deviceId, e.kind, e.capturedAt, now, stored, sensitive ? 1 : 0, e.clientId ?? null, source, dedupKey);
   return { id, deduped: false };
 }
 
@@ -130,7 +165,10 @@ export function registerEventRoutes(app: FastifyInstance): void {
     const query = z
       .object({
         kind: z.string().optional(),
+        source: z.string().optional(),
         limit: z.coerce.number().int().min(1).max(500).default(100),
+        before: z.string().optional(),
+        beforeId: z.string().optional(),
       })
       .safeParse(req.query);
     if (!query.success) return reply.code(400).send({ error: "invalid_query" });
@@ -140,22 +178,30 @@ export function registerEventRoutes(app: FastifyInstance): void {
       .get(id, accountId);
     if (!owned) return reply.code(404).send({ error: "not_found" });
 
-    const { kind, limit } = query.data;
-    const rows = (
-      kind
-        ? db
-            .prepare(
-              `SELECT id, kind, captured_at, received_at, payload, encrypted FROM events
-                 WHERE device_id = ? AND kind = ? ORDER BY captured_at DESC LIMIT ?`,
-            )
-            .all(id, kind, limit)
-        : db
-            .prepare(
-              `SELECT id, kind, captured_at, received_at, payload, encrypted FROM events
-                 WHERE device_id = ? ORDER BY captured_at DESC LIMIT ?`,
-            )
-            .all(id, limit)
-    ) as unknown as EventRow[];
+    const { kind, source, limit, before, beforeId } = query.data;
+    // Keyset pagination on (captured_at, id): the next page is everything strictly older than the
+    // cursor, so "load older" walks the whole history without ever skipping or repeating a row.
+    const conds = ["device_id = ?"];
+    const args: unknown[] = [id];
+    if (kind) {
+      conds.push("kind = ?");
+      args.push(kind);
+    }
+    if (source) {
+      conds.push("source = ?");
+      args.push(source);
+    }
+    if (before) {
+      conds.push("(captured_at < ? OR (captured_at = ? AND id < ?))");
+      args.push(before, before, beforeId ?? "");
+    }
+    args.push(limit);
+    const rows = db
+      .prepare(
+        `SELECT id, kind, captured_at, received_at, payload, encrypted FROM events
+           WHERE ${conds.join(" AND ")} ORDER BY captured_at DESC, id DESC LIMIT ?`,
+      )
+      .all(...(args as never[])) as unknown as EventRow[];
 
     const events = rows.map((r) => ({
       id: r.id,
@@ -165,7 +211,12 @@ export function registerEventRoutes(app: FastifyInstance): void {
       receivedAt: r.received_at,
       payload: r.encrypted ? decryptJson(r.payload) : JSON.parse(r.payload),
     }));
-    return reply.send({ events });
+    const last = rows.length === limit ? rows[rows.length - 1] : null;
+    return reply.send({
+      events,
+      nextBefore: last ? last.captured_at : null,
+      nextBeforeId: last ? last.id : null,
+    });
   });
 
   // The monitored device fetches its own block list.
