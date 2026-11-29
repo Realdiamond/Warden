@@ -534,7 +534,8 @@ app.post("/v1/maint/backfill", async (c) => {
     .bind(accountId, batch)
     .all<{ id: string; device_id: string; captured_at: string; payload: string; encrypted: number }>();
 
-  let processed = 0;
+  const upd = c.env.DB.prepare("UPDATE events SET source = ?, dedup_key = ? WHERE id = ?");
+  const writes = [];
   for (const r of results) {
     let payload: unknown;
     try {
@@ -547,11 +548,11 @@ app.post("/v1/maint/backfill", async (c) => {
       capturedAt: r.captured_at,
       payload,
     });
-    await c.env.DB.prepare("UPDATE events SET source = ?, dedup_key = ? WHERE id = ?")
-      .bind(source, dedupKey, r.id)
-      .run();
-    processed += 1;
+    writes.push(upd.bind(source, dedupKey, r.id));
   }
+  // One round-trip for the whole batch instead of one per row, so the first-load repair is quick.
+  if (writes.length) await c.env.DB.batch(writes);
+  const processed = writes.length;
 
   const rem = await c.env.DB.prepare(
     `SELECT COUNT(*) AS n FROM events e JOIN devices d ON d.id = e.device_id
