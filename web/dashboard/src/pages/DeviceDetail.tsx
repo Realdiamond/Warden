@@ -737,28 +737,34 @@ export function DeviceDetail() {
 
   return (
     <div>
-      <Link to="/devices" className="back-link">
-        <ArrowLeft size={15} />
-        All devices
-      </Link>
+      {/* Chats is a full chat view (list from the top, tap to open), so the device masthead is
+          hidden there — the bottom tabs and the top bar still navigate. */}
+      {tab !== "chats" && (
+        <>
+          <Link to="/devices" className="back-link">
+            <ArrowLeft size={15} />
+            All devices
+          </Link>
 
-      <header className="masthead">
-        <h1>{device?.name ?? "Device"}</h1>
-        <div className={`presence ${pres.live ? "live" : ""}`}>
-          <span className="presence-dot" />
-          {pres.label}
-        </div>
-        <div className="status-row">
-          <span className={`badge ${device?.pairedAt ? "ok" : "pending"}`}>
-            {device?.pairedAt ? <CheckCircle2 /> : <Clock />}
-            {device?.pairedAt ? "Paired" : "Waiting for the phone"}
-          </span>
-          <span className={`badge ${device?.consentAcceptedAt ? "ok" : "pending"}`}>
-            <KeyRound />
-            {device?.consentAcceptedAt ? "Consent recorded" : "No consent yet"}
-          </span>
-        </div>
-      </header>
+          <header className="masthead">
+            <h1>{device?.name ?? "Device"}</h1>
+            <div className={`presence ${pres.live ? "live" : ""}`}>
+              <span className="presence-dot" />
+              {pres.label}
+            </div>
+            <div className="status-row">
+              <span className={`badge ${device?.pairedAt ? "ok" : "pending"}`}>
+                {device?.pairedAt ? <CheckCircle2 /> : <Clock />}
+                {device?.pairedAt ? "Paired" : "Waiting for the phone"}
+              </span>
+              <span className={`badge ${device?.consentAcceptedAt ? "ok" : "pending"}`}>
+                <KeyRound />
+                {device?.consentAcceptedAt ? "Consent recorded" : "No consent yet"}
+              </span>
+            </div>
+          </header>
+        </>
+      )}
 
       {error && <p className="error">{error}</p>}
 
