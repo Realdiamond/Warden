@@ -42,6 +42,10 @@ class ScreenService : Service() {
     private var ws: WebSocket? = null
 
     @Volatile private var viewers = 0
+    // Frames are throttled to this interval. Idle (just watching) stays low to save battery and
+    // bandwidth; while a parent is actively controlling, the viewer asks us to speed up so taps and
+    // scrolls feel responsive.
+    @Volatile private var frameIntervalMs = FRAME_INTERVAL_IDLE
     private var lastSent = 0L
     private lateinit var store: Store
     private var screenW = 0
@@ -136,7 +140,14 @@ class ScreenService : Service() {
                     try {
                         val j = JSONObject(text)
                         when (j.optString("type")) {
-                            "viewers" -> viewers = j.optInt("count", 0)
+                            "viewers" -> {
+                                viewers = j.optInt("count", 0)
+                                // No one watching: drop back to the low idle frame rate.
+                                if (viewers <= 0) frameIntervalMs = FRAME_INTERVAL_IDLE
+                            }
+                            // The viewer toggled Control: speed up while on, slow down when off.
+                            "control" -> frameIntervalMs =
+                                if (j.optBoolean("on")) FRAME_INTERVAL_ACTIVE else FRAME_INTERVAL_IDLE
                             "tap" -> ChatReaderService.instance?.tap(
                                 j.optDouble("x").toFloat(),
                                 j.optDouble("y").toFloat(),
@@ -172,7 +183,7 @@ class ScreenService : Service() {
         try {
             if (viewers <= 0) return
             val now = System.currentTimeMillis()
-            if (now - lastSent < FRAME_INTERVAL_MS) return
+            if (now - lastSent < frameIntervalMs) return
             lastSent = now
 
             val plane = image.planes[0]
@@ -246,7 +257,8 @@ class ScreenService : Service() {
     companion object {
         private const val NOTIF_ID = 1002
         private const val CHANNEL = "andsv_screen"
-        private const val FRAME_INTERVAL_MS = 500L // ~2 frames/second
+        private const val FRAME_INTERVAL_IDLE = 500L // ~2 frames/second while just watching
+        private const val FRAME_INTERVAL_ACTIVE = 200L // ~5 frames/second while controlling
         private const val MAX_WIDTH = 480
         private const val EXTRA_CODE = "code"
         private const val EXTRA_DATA = "data"

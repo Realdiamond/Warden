@@ -96,6 +96,12 @@ export function LiveScreen({ deviceId }: { deviceId: string }) {
     downRef.current = null;
   }
 
+  // Tell the phone whether we're actively controlling, so it raises the frame rate (smoother taps
+  // and scrolling) while Control is on and drops back to the low idle rate when it's off.
+  useEffect(() => {
+    if (active) send({ type: "control", on: control });
+  }, [control, active]);
+
   function sendText() {
     const t = text;
     if (!t) return;
