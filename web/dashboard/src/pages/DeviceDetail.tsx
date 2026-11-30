@@ -1347,8 +1347,16 @@ export function DeviceDetail() {
                               <div className="row-main">
                                 <span className="row-title">{c.payload.name ?? c.payload.number ?? "Unknown"}</span>
                                 <span className="row-sub">
-                                  {c.payload.name && c.payload.number ? `${c.payload.number}, ` : ""}
-                                  {formatCallDuration(c.payload.durationSec)}
+                                  {c.payload.app ? (
+                                    // In-app (VoIP) call: no cellular number or reliable duration, so
+                                    // show which app it was on instead.
+                                    <span className="call-app">{appName(c.payload.app)} call</span>
+                                  ) : (
+                                    <>
+                                      {c.payload.name && c.payload.number ? `${c.payload.number}, ` : ""}
+                                      {formatCallDuration(c.payload.durationSec)}
+                                    </>
+                                  )}
                                 </span>
                               </div>
                               <span className={`call-dir call-${c.payload.direction}`}>{c.payload.direction}</span>

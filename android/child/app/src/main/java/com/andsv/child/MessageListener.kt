@@ -32,6 +32,16 @@ class MessageListener : NotificationListenerService() {
         },
     )
 
+    // Notification keys for calls we've already logged. A call's notification updates in place
+    // (ringing -> ongoing) under one key, so we log it once; when the call ends the notification is
+    // removed (onNotificationRemoved) and the key is cleared, so the next call logs again.
+    private val callSeen: MutableSet<String> = Collections.newSetFromMap(
+        object : LinkedHashMap<String, Boolean>(128, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+                size > 200
+        },
+    )
+
     override fun onCreate() {
         super.onCreate()
         store = Store(this)
@@ -66,6 +76,23 @@ class MessageListener : NotificationListenerService() {
             val extras = sbn.notification.extras ?: return
             val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+
+            // In-app (VoIP) calls — WhatsApp, Messenger, etc. — never reach Android's system call log,
+            // so the only way to log them is from their notifications. Detect and record them as
+            // `call` events (tagged with the app), before the message path. Logged once per call via
+            // the notification key, cleared when the call notification is removed (call ended).
+            val dir = callDirection(sbn.notification.category, text)
+            if (dir != null) {
+                val key = sbn.key ?: "$pkg|$sender|$dir"
+                synchronized(callSeen) { if (!callSeen.add(key)) return }
+                val capturedAt = Instant.now().toString()
+                lastCaptureAtMs = System.currentTimeMillis()
+                scope.launch {
+                    EventSink.call(applicationContext, null, sender, dir, 0, capturedAt, app = pkg)
+                }
+                return
+            }
+
             if (text.isNullOrBlank() || NOISE.matches(text)) return
 
             // De-duplicate: WhatsApp re-posts the same notification as a chat updates.
@@ -83,11 +110,45 @@ class MessageListener : NotificationListenerService() {
         }
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        try {
+            synchronized(callSeen) { callSeen.remove(sbn.key) }
+        } catch (_: Throwable) {
+            // ignore
+        }
+        super.onNotificationRemoved(sbn)
+    }
+
+    /**
+     * If this notification is an in-app call, return its direction ("missed"/"in"/"out"); otherwise
+     * null. Ringing-only ("Incoming…") notifications return null so we wait for the terminal state
+     * (Missed, or Ongoing when answered) and don't double-log. Text matching is best-effort across
+     * app/locale wording and is refined against real devices.
+     */
+    private fun callDirection(category: String?, text: String?): String? {
+        val t = text?.lowercase()?.trim() ?: ""
+        val isCall = category == Notification.CATEGORY_CALL || CALL_RE.containsMatchIn(t)
+        if (!isCall) return null
+        return when {
+            t.contains("missed") -> "missed"
+            t.contains("incoming") -> null // ringing; wait for the terminal state
+            t.isEmpty() && category == Notification.CATEGORY_CALL -> null // ringing, no text yet
+            t.contains("outgoing") -> "outgoing"
+            else -> "incoming" // ongoing / answered / generic call notification
+        }
+    }
+
     companion object {
         // Whether the notification listener is actually bound and running (Samsung can kill it while
         // the permission still shows "on"), and when it last captured something.
         @Volatile
         var alive = false
+
+        // Call-notification wording we recognise (voice/video/missed/ongoing call, "calling…").
+        private val CALL_RE = Regex(
+            "(voice call|video call|missed call|incoming call|ongoing call|calling)",
+            RegexOption.IGNORE_CASE,
+        )
 
         @Volatile
         var lastCaptureAtMs = 0L

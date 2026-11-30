@@ -39,6 +39,8 @@ async function seed() {
   // Alerts (notifications), calls, location, app_usage, status
   await post('/v1/events/batch', dtok, { events: Array.from({ length: 6 }, (_, i) => ({ kind: 'message', capturedAt: iso(i), clientId: `n${i}`, payload: { app: 'com.whatsapp', text: `alert number ${i}`, sender: 'Mum', source: 'notification' } })) });
   await post('/v1/events/batch', dtok, { events: Array.from({ length: 4 }, (_, i) => ({ kind: 'call', capturedAt: iso(i * 10), clientId: `call${i}`, payload: { name: `Caller ${i}`, number: `+234800000000${i}`, direction: i % 2 ? 'out' : 'in', durationSec: 30 + i } })) });
+  // A WhatsApp (VoIP) call — no number, app-tagged, missed — to prove in-app calls show in Calls.
+  await post('/v1/events', dtok, { kind: 'call', capturedAt: iso(3), clientId: 'wacall1', payload: { name: 'Sis Mercy', direction: 'missed', durationSec: 0, app: 'com.whatsapp' } });
   await post('/v1/events/batch', dtok, { events: Array.from({ length: 8 }, (_, i) => ({ kind: 'location', capturedAt: iso(i * 5), clientId: `loc${i}`, payload: { lat: 7.26 + i * 0.001, lon: 5.15 + i * 0.001, accuracy: 12 } })) });
   await post('/v1/events/batch', dtok, { events: [{ kind: 'app_usage', capturedAt: iso(1), clientId: 'u1', payload: { packageName: 'com.whatsapp', foregroundMs: 600000 } }] });
   await post('/v1/events', dtok, { kind: 'status', capturedAt: iso(1), payload: { appVersion: '0.8.0', permissions: { accessibilityRunning: true, notificationsRunning: true, timeZone: 'Africa/Lagos', country: 'NG' } } });
@@ -116,6 +118,7 @@ async function noOverflow(page, label) {
   await page.goto(BASE + `/devices/${deviceId}?tab=calls`, { waitUntil: 'networkidle' });
   await sleep(800);
   check((await page.locator('text=Caller').count()) > 0 || (await page.locator('.panel').count()) > 0, 'calls: calls panel renders');
+  check(await page.locator('.call-app', { hasText: 'WhatsApp call' }).count() > 0, 'calls: WhatsApp (VoIP) call shows with its app label');
   await noOverflow(page, 'calls');
 
   // Location

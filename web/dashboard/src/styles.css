@@ -1486,6 +1486,11 @@ input:focus {
   background: var(--signal-wash);
   color: var(--signal);
 }
+/* "WhatsApp call" subtitle on an in-app (VoIP) call row. */
+.call-app {
+  color: var(--primary);
+  font-weight: 600;
+}
 
 .message-item {
   padding: 0.75rem 0;

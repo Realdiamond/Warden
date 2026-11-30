@@ -23,6 +23,7 @@ export interface CallPayload {
   name?: string; // cached contact name from the phone, if the number is in contacts
   direction: string;
   durationSec: number;
+  app?: string; // the app an in-app (VoIP) call happened in, e.g. "com.whatsapp"; absent for cellular
 }
 
 export interface MessagePayload {

@@ -71,10 +71,13 @@ object EventSink {
         direction: String,
         durationSec: Long,
         capturedAt: String,
+        app: String? = null,
     ) {
         val p = JSONObject().put("direction", direction).put("durationSec", durationSec)
         if (number != null) p.put("number", number)
         if (name != null) p.put("name", name)
+        // The app the call happened in (e.g. "com.whatsapp"); absent for a normal cellular call.
+        if (app != null) p.put("app", app)
         enqueue(context, "call", capturedAt, p)
     }
 
