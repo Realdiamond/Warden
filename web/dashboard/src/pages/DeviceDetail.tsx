@@ -50,6 +50,7 @@ import {
   type MessagePayload,
   type CallPayload,
   type StatusPayload,
+  type WatchGroup,
 } from "../api.ts";
 import { LocationMap, type Point } from "../components/LocationMap.tsx";
 import { LiveScreen } from "../components/LiveScreen.tsx";
@@ -559,6 +560,32 @@ export function DeviceDetail() {
       .then((r) => setAllDevices(r.devices))
       .catch(() => {});
   }, []);
+
+  // Watchlist matches across ALL terms — the source for the Watchlist "All" browse view and the
+  // nav badge (today's count). This scans+decrypts on the server, so it is fetched sparingly:
+  // once on mount here, and again only when terms change (Watchlist calls back) — never on the
+  // 10s poll.
+  const [watchAll, setWatchAll] = useState<{ groups: WatchGroup[]; total: number } | null>(null);
+  const loadWatchAll = useCallback(() => {
+    api
+      .getWatchMatches(id)
+      .then((r) => setWatchAll({ groups: r.groups, total: r.totalMatches }))
+      .catch(() => {});
+  }, [id]);
+  useEffect(() => {
+    loadWatchAll();
+  }, [loadWatchAll]);
+  // How many matches landed today, for the Watchlist nav badge. Recomputed, never stored, so it
+  // follows the local day without any reset.
+  const watchToday = useMemo(() => {
+    if (!watchAll) return 0;
+    const today = new Date().toDateString();
+    let n = 0;
+    for (const g of watchAll.groups) {
+      for (const m of g.matches) if (new Date(m.capturedAt).toDateString() === today) n += 1;
+    }
+    return n;
+  }, [watchAll]);
   // Close the drawer whenever the section or the device changes.
   useEffect(() => {
     setDrawerOpen(false);
@@ -727,6 +754,7 @@ export function DeviceDetail() {
     chats: conversations.length,
     notifications: notifMsgs.length,
     calls: calls.length,
+    watchlist: watchToday || undefined,
     setup: perms && setupOff > 0 ? setupOff : undefined,
   };
   const moreBadge = MORE_TABS.reduce((n, t) => n + (tabCount[t.id] ?? 0), 0);
@@ -1337,7 +1365,9 @@ export function DeviceDetail() {
           )}
 
           {/* ------------------------------------------------------------- Watchlist */}
-          {tab === "watchlist" && <Watchlist deviceId={id} />}
+          {tab === "watchlist" && (
+            <Watchlist deviceId={id} allMatches={watchAll} onTermsChanged={loadWatchAll} />
+          )}
 
           {/* ------------------------------------------------------------- Location */}
           {tab === "location" && (

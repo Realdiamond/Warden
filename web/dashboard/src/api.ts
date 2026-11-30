@@ -75,6 +75,7 @@ export interface WatchMatch {
   id: string;
   capturedAt: string;
   kind: "message" | "call";
+  term?: string; // which watch term this match hit (set in the all-terms view)
   direction?: string;
   text?: string;
   number?: string;
@@ -187,8 +188,10 @@ export const api = {
     }),
   deleteWatchTerm: (id: string, termId: string) =>
     req<{ deleted: boolean }>(`/v1/devices/${id}/watch-terms/${termId}`, { method: "DELETE" }),
-  getWatchMatches: (id: string, term: string) =>
+  // With a term, matches that one term; without, matches across every watch term on the device
+  // (the "all terms" view — used for the browse list and the today-count badge).
+  getWatchMatches: (id: string, term?: string) =>
     req<{ term: string; totalMatches: number; groups: WatchGroup[] }>(
-      `/v1/devices/${id}/watch-matches?${new URLSearchParams({ term })}`,
+      `/v1/devices/${id}/watch-matches${term ? `?${new URLSearchParams({ term })}` : ""}`,
     ),
 };

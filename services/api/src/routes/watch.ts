@@ -13,6 +13,7 @@ export interface WatchMatch {
   id: string;
   capturedAt: string;
   kind: "message" | "call";
+  term?: string;
   direction?: string;
   text?: string;
   number?: string;
@@ -126,9 +127,20 @@ export function registerWatchRoutes(app: FastifyInstance): void {
   app.get("/v1/devices/:id/watch-matches", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!(await ownDevice(req, reply, id))) return;
-    const parsed = z.object({ term: z.string().trim().min(1).max(100) }).safeParse(req.query);
+    // With ?term= it's that single term; without, match across every watch term on the device
+    // (the "all terms" view, for the browse list and the today-count badge).
+    const parsed = z.object({ term: z.string().trim().min(1).max(100).optional() }).safeParse(req.query);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_query" });
-    const term = parsed.data.term;
+    const one = parsed.data.term;
+    let terms: string[];
+    if (one) {
+      terms = [one];
+    } else {
+      terms = (db.prepare("SELECT term FROM watch_terms WHERE device_id = ?").all(id) as { term: string }[]).map(
+        (t) => t.term,
+      );
+    }
+    if (terms.length === 0) return reply.send({ term: one ?? "", totalMatches: 0, groups: [] });
 
     // Scan the most recent messages/calls. Capped so a huge history can't make one request unbounded.
     const rows = db
@@ -152,7 +164,8 @@ export function registerWatchRoutes(app: FastifyInstance): void {
       } catch {
         continue;
       }
-      if (!eventMatchesTerm(r.kind, payload, term)) continue;
+      const matched = terms.find((t) => eventMatchesTerm(r.kind, payload, t));
+      if (!matched) continue;
       total += 1;
       const { key, title, app } = groupKey(r.kind, payload);
       let g = groups.get(key);
@@ -164,6 +177,7 @@ export function registerWatchRoutes(app: FastifyInstance): void {
         id: r.id,
         capturedAt: r.captured_at,
         kind: r.kind as "message" | "call",
+        term: matched,
         direction: typeof payload.direction === "string" ? payload.direction : undefined,
         text: typeof payload.text === "string" ? payload.text : undefined,
         number: typeof payload.number === "string" ? payload.number : undefined,
@@ -176,6 +190,6 @@ export function registerWatchRoutes(app: FastifyInstance): void {
       .map((g) => ({ ...g, count: g.matches.length }))
       .sort((a, b) => (a.matches[0].capturedAt < b.matches[0].capturedAt ? 1 : -1));
 
-    return reply.send({ term, totalMatches: total, groups: out });
+    return reply.send({ term: one ?? "", totalMatches: total, groups: out });
   });
 }

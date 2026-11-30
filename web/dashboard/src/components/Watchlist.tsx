@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Eye, Plus, X, Phone } from "lucide-react";
 import { api, ApiError, type WatchGroup, type WatchTerm } from "../api";
 import { appName, avatarHue, dayLabel, initial, shortTime, pluralize } from "../lib/format";
@@ -28,21 +28,44 @@ function termKind(term: string): "number" | "text" {
   return /^[\d\s()+\-.]+$/.test(term) && /\d/.test(term) ? "number" : "text";
 }
 
-export function Watchlist({ deviceId }: { deviceId: string }) {
+/** Keep only matches on the chosen day ("all" = every day), dropping groups left empty. */
+function filterByDay(groups: WatchGroup[], day: string): WatchGroup[] {
+  if (day === "all") return groups;
+  const out: WatchGroup[] = [];
+  for (const g of groups) {
+    const matches = g.matches.filter((m) => new Date(m.capturedAt).toDateString() === day);
+    if (matches.length) out.push({ ...g, matches, count: matches.length });
+  }
+  return out;
+}
+
+export function Watchlist({
+  deviceId,
+  allMatches,
+  onTermsChanged,
+}: {
+  deviceId: string;
+  // All-terms matches, loaded once by the parent (shared with the nav badge). null while loading.
+  allMatches: { groups: WatchGroup[]; total: number } | null;
+  // Called after a term is added or removed, so the parent re-loads the all-terms set + badge.
+  onTermsChanged: () => void;
+}) {
   const [terms, setTerms] = useState<WatchTerm[]>([]);
+  // null = the "All" view (every term, from the shared allMatches prop); otherwise a single term.
   const [selected, setSelected] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [adding, setAdding] = useState(false);
-  const [groups, setGroups] = useState<WatchGroup[] | null>(null);
-  const [total, setTotal] = useState(0);
+  const [termGroups, setTermGroups] = useState<WatchGroup[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Day filter — defaults to today, so you land on today's matches, but every past day stays
+  // browsable (nothing is ever reset).
+  const [day, setDay] = useState<string>(() => new Date().toDateString());
 
   const loadTerms = useCallback(async () => {
     try {
       const { terms } = await api.listWatchTerms(deviceId);
       setTerms(terms);
-      setSelected((cur) => cur ?? terms[0]?.term ?? null);
     } catch (e) {
       setError(e instanceof ApiError ? e.code : "load_failed");
     }
@@ -52,22 +75,18 @@ export function Watchlist({ deviceId }: { deviceId: string }) {
     loadTerms();
   }, [loadTerms]);
 
-  // Load matches whenever the selected term changes.
+  // When a single term is selected, load just its matches. The "All" view uses the shared prop.
   useEffect(() => {
-    if (!selected) {
-      setGroups(null);
+    if (selected === null) {
+      setTermGroups(null);
       return;
     }
     let live = true;
     setLoading(true);
     api
       .getWatchMatches(deviceId, selected)
-      .then((r) => {
-        if (!live) return;
-        setGroups(r.groups);
-        setTotal(r.totalMatches);
-      })
-      .catch(() => live && setGroups([]))
+      .then((r) => live && setTermGroups(r.groups))
+      .catch(() => live && setTermGroups([]))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
@@ -83,6 +102,7 @@ export function Watchlist({ deviceId }: { deviceId: string }) {
       await api.addWatchTerm(deviceId, term);
       setInput("");
       await loadTerms();
+      onTermsChanged();
       setSelected(term);
     } catch (err) {
       setError(err instanceof ApiError ? err.code : "add_failed");
@@ -95,7 +115,24 @@ export function Watchlist({ deviceId }: { deviceId: string }) {
     await api.deleteWatchTerm(deviceId, t.id).catch(() => undefined);
     if (selected === t.term) setSelected(null);
     await loadTerms();
+    onTermsChanged();
   }
+
+  // The groups currently in view: the shared all-terms set, or the selected term's set.
+  const sourceGroups = selected === null ? allMatches?.groups ?? null : termGroups;
+  const busy = selected === null ? allMatches === null : loading;
+
+  // Every day that has at least one match, newest first, always including today — so the Day
+  // selector offers today even before anything has matched today.
+  const dayOptions = useMemo(() => {
+    const set = new Set<string>();
+    set.add(new Date().toDateString());
+    for (const g of sourceGroups ?? []) for (const m of g.matches) set.add(new Date(m.capturedAt).toDateString());
+    return Array.from(set).sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
+  }, [sourceGroups]);
+
+  const groups = useMemo(() => (sourceGroups ? filterByDay(sourceGroups, day) : null), [sourceGroups, day]);
+  const total = useMemo(() => (groups ? groups.reduce((n, g) => n + g.count, 0) : 0), [groups]);
 
   return (
     <section className="panel" data-testid="watchlist">
@@ -128,6 +165,12 @@ export function Watchlist({ deviceId }: { deviceId: string }) {
 
       {terms.length > 0 && (
         <div className="wl-chips" role="group" aria-label="Watch terms">
+          <button
+            className={`wl-chip all ${selected === null ? "active" : ""}`}
+            onClick={() => setSelected(null)}
+          >
+            <span className="wl-chip-label">All</span>
+          </button>
           {terms.map((t) => (
             <span
               key={t.id}
@@ -150,74 +193,99 @@ export function Watchlist({ deviceId }: { deviceId: string }) {
         <p className="panel-empty">
           No watch terms yet. Add a name, a number or a keyword above to start collecting matches.
         </p>
-      ) : !selected ? (
-        <p className="panel-empty">Pick a term above to see its matches.</p>
-      ) : loading ? (
-        <div className="wl-results">
-          <div className="skel skel-line" style={{ width: "40%" }} />
-          <div className="skel skel-block" />
-        </div>
-      ) : !groups || groups.length === 0 ? (
-        <p className="panel-empty">
-          Nothing has matched <strong>“{selected}”</strong> yet.
-        </p>
       ) : (
-        <div className="wl-results" data-testid="wl-results">
-          <div className="wl-summary">
-            Showing <strong>“{selected}”</strong> — <strong>{pluralize(total, "match", "matches")}</strong>{" "}
-            across <strong>{pluralize(groups.length, "chat")}</strong>
+        <>
+          <div className="wl-toolbar">
+            <label className="day-select">
+              <span className="day-select-label">Day</span>
+              <select value={day} onChange={(e) => setDay(e.target.value)} aria-label="Filter by day">
+                <option value="all">All days</option>
+                {dayOptions.map((d) => (
+                  <option key={d} value={d}>
+                    {dayLabel(d)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {!busy && groups && (
+              <span className="wl-summary-inline" data-testid="wl-count">
+                {selected === null ? "All terms" : <strong>“{selected}”</strong>} —{" "}
+                <strong>{pluralize(total, "match", "matches")}</strong>
+                {day !== "all" ? ` ${dayLabel(day).toLowerCase()}` : ""}
+              </span>
+            )}
           </div>
-          {groups.map((g) => (
-            <div key={g.key} className="wl-group">
-              <div className="wl-ghead">
-                {g.kind === "call" ? (
-                  <span className="wl-badge call">
-                    <Phone size={15} />
-                  </span>
-                ) : (
-                  <span className="wl-badge" style={{ background: `hsl(${avatarHue(g.title)} 48% 40%)` }}>
-                    {initial(g.title)}
-                  </span>
-                )}
-                <div className="wl-gmeta">
-                  <div className="wl-gname">{g.title}</div>
-                  <div className="wl-gapp">{g.kind === "call" ? "Calls" : appName(g.app)}</div>
-                </div>
-                <span className="wl-gcount">{pluralize(g.count, "match", "matches")}</span>
-              </div>
 
-              <div className="wl-items">
-                {g.matches.map((m, i) => {
-                  const prev = g.matches[i - 1];
-                  const showDay =
-                    !prev || new Date(prev.capturedAt).toDateString() !== new Date(m.capturedAt).toDateString();
-                  return (
-                    <Fragment key={m.id}>
-                      {showDay && <div className="wl-day">{dayLabel(m.capturedAt)}</div>}
-                      {m.kind === "call" ? (
-                        <div className="wl-call">
-                          <span className="wl-call-main">
-                            {highlight(m.name ?? m.number ?? "Unknown", selected)}
-                            {m.number && m.name ? <span className="wl-call-num"> · {highlight(m.number, selected)}</span> : null}
-                          </span>
-                          <span className={`call-dir call-${m.direction ?? "in"}`}>{m.direction ?? "call"}</span>
-                          <span className="wl-time">{shortTime(m.capturedAt)}</span>
-                        </div>
-                      ) : (
-                        <div className={`wl-msg-row ${m.direction === "out" ? "out" : "in"}`}>
-                          <div className={`wl-bubble ${m.direction === "out" ? "out" : "in"}`}>
-                            <span className="wl-text">{highlight(m.text, selected)}</span>
-                            <span className="wl-time">{shortTime(m.capturedAt)}</span>
-                          </div>
-                        </div>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </div>
+          {busy ? (
+            <div className="wl-results">
+              <div className="skel skel-line" style={{ width: "40%" }} />
+              <div className="skel skel-block" />
             </div>
-          ))}
-        </div>
+          ) : !groups || groups.length === 0 ? (
+            <p className="panel-empty">
+              {day === "all"
+                ? "Nothing has matched yet."
+                : `Nothing matched ${dayLabel(day).toLowerCase()}. Try another day.`}
+            </p>
+          ) : (
+            <div className="wl-results" data-testid="wl-results">
+              {groups.map((g) => (
+                <div key={g.key} className="wl-group">
+                  <div className="wl-ghead">
+                    {g.kind === "call" ? (
+                      <span className="wl-badge call">
+                        <Phone size={15} />
+                      </span>
+                    ) : (
+                      <span className="wl-badge" style={{ background: `hsl(${avatarHue(g.title)} 48% 40%)` }}>
+                        {initial(g.title)}
+                      </span>
+                    )}
+                    <div className="wl-gmeta">
+                      <div className="wl-gname">{g.title}</div>
+                      <div className="wl-gapp">{g.kind === "call" ? "Calls" : appName(g.app)}</div>
+                    </div>
+                    <span className="wl-gcount">{pluralize(g.count, "match", "matches")}</span>
+                  </div>
+
+                  <div className="wl-items">
+                    {g.matches.map((m, i) => {
+                      const prev = g.matches[i - 1];
+                      const showDay =
+                        day === "all" &&
+                        (!prev || new Date(prev.capturedAt).toDateString() !== new Date(m.capturedAt).toDateString());
+                      // In the All view, highlight by the term this row actually matched.
+                      const hl = selected ?? m.term ?? "";
+                      return (
+                        <Fragment key={m.id}>
+                          {showDay && <div className="wl-day">{dayLabel(m.capturedAt)}</div>}
+                          {m.kind === "call" ? (
+                            <div className="wl-call">
+                              <span className="wl-call-main">
+                                {highlight(m.name ?? m.number ?? "Unknown", hl)}
+                                {m.number && m.name ? <span className="wl-call-num"> · {highlight(m.number, hl)}</span> : null}
+                              </span>
+                              <span className={`call-dir call-${m.direction ?? "in"}`}>{m.direction ?? "call"}</span>
+                              <span className="wl-time">{shortTime(m.capturedAt)}</span>
+                            </div>
+                          ) : (
+                            <div className={`wl-msg-row ${m.direction === "out" ? "out" : "in"}`}>
+                              <div className={`wl-bubble ${m.direction === "out" ? "out" : "in"}`}>
+                                {selected === null && m.term ? <span className="wl-term-tag">{m.term}</span> : null}
+                                <span className="wl-text">{highlight(m.text, hl)}</span>
+                                <span className="wl-time">{shortTime(m.capturedAt)}</span>
+                              </div>
+                            </div>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </section>
   );

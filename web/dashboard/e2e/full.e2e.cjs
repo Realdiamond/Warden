@@ -42,7 +42,10 @@ async function seed() {
   await post('/v1/events/batch', dtok, { events: Array.from({ length: 8 }, (_, i) => ({ kind: 'location', capturedAt: iso(i * 5), clientId: `loc${i}`, payload: { lat: 7.26 + i * 0.001, lon: 5.15 + i * 0.001, accuracy: 12 } })) });
   await post('/v1/events/batch', dtok, { events: [{ kind: 'app_usage', capturedAt: iso(1), clientId: 'u1', payload: { packageName: 'com.whatsapp', foregroundMs: 600000 } }] });
   await post('/v1/events', dtok, { kind: 'status', capturedAt: iso(1), payload: { appVersion: '0.8.0', permissions: { accessibilityRunning: true, notificationsRunning: true, timeZone: 'Africa/Lagos', country: 'NG' } } });
-  return { email, password, deviceId };
+  // Watchlist: a term that matches the "Sis Mercy" conversation (today's chats), so the nav badge
+  // and the all-terms browse view have something to show.
+  await post(`/v1/devices/${deviceId}/watch-terms`, acct, { term: 'Mercy' });
+  return { email, password, deviceId, acct };
 }
 
 async function noOverflow(page, label) {
@@ -51,7 +54,7 @@ async function noOverflow(page, label) {
 }
 
 (async () => {
-  const { email, password, deviceId } = await seed();
+  const { email, password, deviceId, acct } = await seed();
   const b = await chromium.launch({ args: ['--no-sandbox'] });
   const page = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   const errs = []; page.on('pageerror', e => errs.push('' + e));
@@ -129,6 +132,34 @@ async function noOverflow(page, label) {
   await page.goto(BASE + `/devices/${deviceId}?tab=alerts`, { waitUntil: 'networkidle' });
   await page.reload({ waitUntil: 'networkidle' });
   check(page.url().includes('tab=alerts'), 'reload: stays on the same tab');
+
+  // Watchlist: all-terms API union + badge + day filter
+  const wmAll = await (await fetch(BASE + `/v1/devices/${deviceId}/watch-matches`, { headers: H(acct) })).json();
+  check(wmAll.totalMatches > 0, `watchlist: all-terms query returns matches (${wmAll.totalMatches})`);
+  const firstMatch = (wmAll.groups || []).flatMap(g => g.matches)[0];
+  check(!!firstMatch && firstMatch.term === 'Mercy', 'watchlist: each match carries the term it hit');
+
+  await page.goto(BASE + `/devices/${deviceId}?tab=watchlist`, { waitUntil: 'networkidle' });
+  await sleep(800);
+  check(await page.locator('[data-testid=watchlist]').count() > 0, 'watchlist: panel renders');
+  check(await page.locator('.wl-chip.all').count() === 1, 'watchlist: an "All" terms chip is present');
+  // Day filter present and defaulting to a specific day (today), not "all".
+  const daySel = page.locator('[data-testid=watchlist] .day-select select');
+  check(await daySel.count() === 1, 'watchlist: a day filter is present');
+  check((await daySel.inputValue()) !== 'all', 'watchlist: day filter defaults to a day (today), not All days');
+  // Matches visible for today, then still visible after switching to All days (browse, no reset).
+  for (let i = 0; i < 20 && await page.locator('[data-testid=wl-results]').count() === 0; i++) await sleep(300);
+  check(await page.locator('[data-testid=wl-results] .wl-group').count() > 0, 'watchlist: today\'s matches show in the All view');
+  await daySel.selectOption('all');
+  await sleep(400);
+  check(await page.locator('[data-testid=wl-results] .wl-group').count() > 0, 'watchlist: All days keeps matches browsable');
+  await noOverflow(page, 'watchlist');
+  // Badge: the Watchlist nav item shows today's count (seen via the mobile drawer).
+  await page.locator('.m-hamburger').click();
+  await page.waitForSelector('.m-drawer', { timeout: 3000 }).catch(() => {});
+  const wlItem = page.locator('.m-drawer-item', { hasText: 'Watchlist' }).first();
+  check(await wlItem.locator('.nav-count').count() > 0, 'watchlist: nav badge shows today\'s match count');
+  await page.keyboard.press('Escape').catch(() => {});
 
   check(errs.length === 0, 'no uncaught page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await b.close();
