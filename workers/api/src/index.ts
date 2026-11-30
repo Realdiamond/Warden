@@ -702,8 +702,20 @@ app.delete("/v1/devices/:id/watch-terms/:termId", async (c) => {
 app.get("/v1/devices/:id/watch-matches", async (c) => {
   const deviceId = await ownDeviceId(c);
   if (!deviceId) return c.json({ error: "not_found" }, 404);
-  const term = String(c.req.query("term") ?? "").trim().slice(0, 100);
-  if (!term) return c.json({ error: "invalid_query" }, 400);
+  const one = String(c.req.query("term") ?? "").trim().slice(0, 100);
+
+  // With a ?term= it's that single term; without, it matches against every watch term on the device
+  // (the "all terms" view, used for the badge and the browse-by-day list).
+  let terms: string[];
+  if (one) {
+    terms = [one];
+  } else {
+    const tr = await c.env.DB.prepare("SELECT term FROM watch_terms WHERE device_id = ?")
+      .bind(deviceId)
+      .all<{ term: string }>();
+    terms = tr.results.map((t) => t.term);
+  }
+  if (terms.length === 0) return c.json({ term: one, totalMatches: 0, groups: [] });
 
   const { results } = await c.env.DB.prepare(
     `SELECT id, kind, captured_at, payload, encrypted FROM events
@@ -723,7 +735,8 @@ app.get("/v1/devices/:id/watch-matches", async (c) => {
     } catch {
       continue;
     }
-    if (!eventMatchesTerm(r.kind, payload, term)) continue;
+    const matched = terms.find((t) => eventMatchesTerm(r.kind, payload, t));
+    if (!matched) continue;
     total += 1;
     const g0 = watchGroupKey(r.kind, payload);
     let g = groups.get(g0.key);
@@ -735,6 +748,7 @@ app.get("/v1/devices/:id/watch-matches", async (c) => {
       id: r.id,
       capturedAt: r.captured_at,
       kind: r.kind,
+      term: matched,
       direction: typeof payload.direction === "string" ? payload.direction : undefined,
       text: typeof payload.text === "string" ? payload.text : undefined,
       number: typeof payload.number === "string" ? payload.number : undefined,
