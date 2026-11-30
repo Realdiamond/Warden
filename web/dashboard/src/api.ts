@@ -16,6 +16,7 @@ export interface LocationPayload {
   accuracyM?: number;
   speedMps?: number;
   battery?: number;
+  place?: string; // human-readable area (e.g. "Ikeja, Lagos"), reverse-geocoded on the phone
 }
 
 export interface CallPayload {

@@ -1566,6 +1566,17 @@ input:focus {
   overflow: hidden;
   z-index: 0;
 }
+/* Latest-location header: the place name large, the coordinates/accuracy small beneath. */
+.loc-place {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.loc-meta {
+  margin: 0.15rem 0 0;
+  font-size: 0.86rem;
+}
 /* The standard OSM tiles are recoloured for dark mode so no hosted dark basemap (or key) is needed. */
 :root[data-theme="dark"] .map-tiles-dark {
   filter: invert(1) hue-rotate(185deg) brightness(0.9) contrast(0.9) saturate(0.5);

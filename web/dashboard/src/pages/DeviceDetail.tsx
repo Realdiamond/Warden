@@ -630,7 +630,14 @@ export function DeviceDetail() {
   }
 
   const points: Point[] = useMemo(
-    () => events.map((e) => ({ lat: e.payload.lat, lon: e.payload.lon, capturedAt: e.capturedAt })),
+    () =>
+      events.map((e) => ({
+        lat: e.payload.lat,
+        lon: e.payload.lon,
+        capturedAt: e.capturedAt,
+        accuracyM: e.payload.accuracyM,
+        place: e.payload.place,
+      })),
     [events],
   );
   const latest = events[0];
@@ -1386,11 +1393,16 @@ export function DeviceDetail() {
                   <h2>Location</h2>
                 </div>
                 {latest ? (
-                  <p className="muted" data-testid="latest-loc">
-                    Latest: {latest.payload.lat.toFixed(5)}, {latest.payload.lon.toFixed(5)}
-                    {latest.payload.accuracyM ? ` (within ${Math.round(latest.payload.accuracyM)} m)` : ""}, at{" "}
-                    {new Date(latest.capturedAt).toLocaleString()}
-                  </p>
+                  <div data-testid="latest-loc">
+                    {latest.payload.place && <p className="loc-place">{latest.payload.place}</p>}
+                    <p className="muted loc-meta">
+                      {latest.payload.place
+                        ? `${latest.payload.lat.toFixed(5)}, ${latest.payload.lon.toFixed(5)}`
+                        : `Latest: ${latest.payload.lat.toFixed(5)}, ${latest.payload.lon.toFixed(5)}`}
+                      {latest.payload.accuracyM ? ` · within ${Math.round(latest.payload.accuracyM)} m` : ""} · at{" "}
+                      {new Date(latest.capturedAt).toLocaleString()}
+                    </p>
+                  </div>
                 ) : (
                   <p className="panel-empty">No location reported yet.</p>
                 )}
@@ -1407,7 +1419,8 @@ export function DeviceDetail() {
                   <ul className="history-list">
                     {events.map((e) => (
                       <li key={e.id}>
-                        {new Date(e.capturedAt).toLocaleString()}: {e.payload.lat.toFixed(5)}, {e.payload.lon.toFixed(5)}
+                        {new Date(e.capturedAt).toLocaleString()}:{" "}
+                        {e.payload.place ?? `${e.payload.lat.toFixed(5)}, ${e.payload.lon.toFixed(5)}`}
                       </li>
                     ))}
                   </ul>

@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.location.Geocoder
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
@@ -32,9 +33,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
+import java.util.Locale
 
 /**
  * Foreground service that keeps the permanent "monitoring is on" notice visible and reports the
@@ -119,7 +122,9 @@ class AndsvService : Service() {
         // gets restarted within the next cycle.
         WatchdogWorker.schedulePeriodic(this)
         if (callback == null) {
-            val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, INTERVAL_MS)
+            // High accuracy (GPS-preferred) for a tighter fix. The 60s interval keeps the battery
+            // cost reasonable — this is a periodic fix, not continuous navigation.
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, INTERVAL_MS)
                 .setMinUpdateIntervalMillis(INTERVAL_MS)
                 .build()
             val cb = object : LocationCallback() {
@@ -128,7 +133,12 @@ class AndsvService : Service() {
                     val capturedAt = Instant.now().toString()
                     val accuracy = if (loc.hasAccuracy()) loc.accuracy else null
                     scope.launch {
-                        EventSink.location(applicationContext, loc.latitude, loc.longitude, accuracy, capturedAt)
+                        // Reverse-geocode on the phone (its own Geocoder) so the dashboard can show a
+                        // place name instead of bare coordinates. Best-effort and off the main thread.
+                        val place = withContext(Dispatchers.IO) {
+                            reverseGeocode(loc.latitude, loc.longitude)
+                        }
+                        EventSink.location(applicationContext, loc.latitude, loc.longitude, accuracy, capturedAt, place)
                     }
                 }
             }
@@ -257,6 +267,31 @@ class AndsvService : Service() {
             }
         } catch (e: Exception) {
             // e.g. SecurityException when not permitted on this device
+        }
+    }
+
+    /**
+     * Turn coordinates into a short area name like "Ikeja, Lagos" using the phone's own Geocoder.
+     * Best-effort: returns null when the geocoder is missing (some non-Google devices), offline, or
+     * returns nothing. Never throws. Runs on an IO thread (the deprecated synchronous call is the
+     * one that works across all API levels).
+     */
+    @Suppress("DEPRECATION")
+    private fun reverseGeocode(lat: Double, lon: Double): String? {
+        return try {
+            if (!Geocoder.isPresent()) return null
+            val addresses = Geocoder(this, Locale.getDefault()).getFromLocation(lat, lon, 1)
+            val a = addresses?.firstOrNull() ?: return null
+            // Prefer "neighbourhood, city"; fall back to feature/street/admin area as available.
+            val local = a.subLocality ?: a.locality ?: a.featureName ?: a.thoroughfare
+            val area = a.locality ?: a.subAdminArea ?: a.adminArea
+            val parts = listOfNotNull(local, area).distinct()
+            when {
+                parts.isEmpty() -> a.adminArea ?: a.countryName
+                else -> parts.joinToString(", ")
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 

@@ -81,9 +81,18 @@ object EventSink {
         enqueue(context, "call", capturedAt, p)
     }
 
-    fun location(context: Context, lat: Double, lon: Double, accuracyM: Float?, capturedAt: String) {
+    fun location(
+        context: Context,
+        lat: Double,
+        lon: Double,
+        accuracyM: Float?,
+        capturedAt: String,
+        place: String? = null,
+    ) {
         val p = JSONObject().put("lat", lat).put("lon", lon)
         if (accuracyM != null) p.put("accuracyM", accuracyM.toDouble())
+        // Human-readable area (e.g. "Ikeja, Lagos"), reverse-geocoded on the phone when available.
+        if (place != null) p.put("place", place)
         enqueue(context, "location", capturedAt, p)
     }
 

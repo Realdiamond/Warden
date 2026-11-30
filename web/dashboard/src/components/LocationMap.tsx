@@ -18,6 +18,8 @@ export interface Point {
   lat: number;
   lon: number;
   capturedAt: string;
+  accuracyM?: number;
+  place?: string;
 }
 
 export function LocationMap({ points }: { points: Point[] }) {
@@ -56,12 +58,38 @@ export function LocationMap({ points }: { points: Point[] }) {
 
     const latlngs = points.map((p) => [p.lat, p.lon] as [number, number]);
     const route = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#0b6b57";
+    // The trail, newest → oldest.
     L.polyline(latlngs, { color: route, weight: 4, opacity: 0.75 }).addTo(layer);
 
     const latest = points[0];
-    L.marker([latest.lat, latest.lon], { icon })
-      .addTo(layer)
-      .bindPopup(`Latest fix: ${new Date(latest.capturedAt).toLocaleString()}`);
+    // Accuracy radius around the latest fix, so "within N m" is visible on the map.
+    if (latest.accuracyM && latest.accuracyM > 0) {
+      L.circle([latest.lat, latest.lon], {
+        radius: latest.accuracyM,
+        color: route,
+        weight: 1,
+        opacity: 0.5,
+        fillColor: route,
+        fillOpacity: 0.12,
+      }).addTo(layer);
+    }
+    // A small hollow dot marks where the trail starts (the oldest point in view).
+    if (points.length > 1) {
+      const start = points[points.length - 1];
+      L.circleMarker([start.lat, start.lon], {
+        radius: 5,
+        color: route,
+        weight: 2,
+        fillColor: "#fff",
+        fillOpacity: 1,
+      })
+        .addTo(layer)
+        .bindPopup(`Earliest here: ${new Date(start.capturedAt).toLocaleString()}`);
+    }
+
+    const when = new Date(latest.capturedAt).toLocaleString();
+    const popup = latest.place ? `<b>${latest.place}</b><br>${when}` : `Latest fix: ${when}`;
+    L.marker([latest.lat, latest.lon], { icon }).addTo(layer).bindPopup(popup);
     map.setView([latest.lat, latest.lon], 15);
   }, [points]);
 
