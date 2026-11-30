@@ -2,40 +2,40 @@
 <resources>
     <string name="app_name">Andsv</string>
 
-    <string name="pairing_explainer">This phone is being set up for monitoring. While it is on, the person responsible for this phone can see its location, which apps are used, incoming messages and call history, and may view this screen. A notice stays in your status bar the whole time monitoring is active. Enter the pairing code you were given and confirm you agree.</string>
+    <string name="pairing_explainer">Enter the code and connect</string>
 
     <string name="server_label">Server address</string>
     <string name="server_hint">https://your-andsv-server</string>
     <string name="code_label">Pairing code</string>
     <string name="code_hint">8-digit code</string>
-    <string name="consent_label">I understand this phone will be monitored, and I agree to it.</string>
+    <string name="consent_label">I understand and I agree to it.</string>
     <string name="pair_button">Connect</string>
 
-    <string name="must_consent">You must agree before pairing.</string>
-    <string name="enter_code">Enter the pairing code.</string>
-    <string name="pairing">Pairing…</string>
-    <string name="paired_ok">Paired. Setting up monitoring…</string>
-    <string name="pair_failed">Pairing failed: %1$s</string>
-    <string name="already_paired">This phone is already paired and being monitored.</string>
+    <string name="must_consent">You must agree before connecting.</string>
+    <string name="enter_code">Enter the authentication code.</string>
+    <string name="pairing">Authenticating…</string>
+    <string name="paired_ok">Authenticated. Setting up…</string>
+    <string name="pair_failed">Connecting failed: %1$s</string>
+    <string name="already_paired">This phone is already Authenticated.</string>
     <string name="monitoring_on">Monitoring is on. You can leave this screen.</string>
     <string name="grant_usage">Grant usage access (needed for app-usage monitoring)</string>
     <string name="grant_notifications">Grant notification access (needed for message monitoring)</string>
     <string name="grant_accessibility">Grant accessibility access (read chats as they are opened)</string>
-    <string name="accessibility_description">Reads messages from the screen in messaging apps when a chat is open, so they can be monitored with consent.</string>
+    <string name="accessibility_description">Reads messages from the screen with consent.</string>
     <string name="allow_screen">Allow screen sharing</string>
     <string name="screen_channel">Screen sharing</string>
     <string name="screen_notice_title">Screen sharing is on</string>
     <string name="screen_notice_text">This phone\'s screen can be viewed and controlled.</string>
     <string name="enable_admin">Enable remote lock (device admin)</string>
     <string name="allow_background">Allow Andsv to run in the background (stops the phone pausing it)</string>
-    <string name="admin_explanation">Lets the parent lock this phone remotely. Unlocking the PIN also needs this phone set up as a managed device.</string>
+    <string name="admin_explanation">Lets your phone enable Admin privilege</string>
 
     <string name="notice_title">Monitoring is on</string>
-    <string name="notice_text">Location, apps, messages, calls and screen may be monitored.</string>
+    <string name="notice_text">Location, apps, messages, calls and screen may be enabled</string>
     <string name="notice_channel">Monitoring notice</string>
-    <string name="notice_desc">A permanent reminder that this phone is being monitored.</string>
+    <string name="notice_desc">A reminder that this phone is being Active.</string>
 
-    <string name="screen_share_failed">Screen sharing couldn\'t start on this phone. Check that the app is allowed to show notifications and run in the background.</string>
+    <string name="screen_share_failed">Screen sharing couldn\'t start on this phone. Check that the app is allowed to show run in the background.</string>
 
     <!-- App-icon hiding -->
     <string name="hide_icon">Hide app icon from the app drawer</string>
