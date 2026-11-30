@@ -25,5 +25,14 @@ class AndsvApp : Application() {
             }
             previous?.uncaughtException(thread, throwable)
         }
+
+        // Make sure the keep-alive watchdog is registered on every process start. The OS can start
+        // this process for many reasons (a worker, a broadcast); whenever it does, we re-assert the
+        // watchdog so a paired phone is never left with no mechanism to revive monitoring.
+        try {
+            if (Store(this).isPaired) WatchdogWorker.schedulePeriodic(this)
+        } catch (_: Throwable) {
+            // never let app startup fail
+        }
     }
 }

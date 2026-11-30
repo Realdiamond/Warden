@@ -115,6 +115,9 @@ class AndsvService : Service() {
         // captures (e.g. data that piled up while offline, or after a reboot).
         SyncWorker.schedulePeriodic(this)
         SyncWorker.scheduleNow(this)
+        // Register the keep-alive watchdog, so if this service is ever frozen/killed by the OEM it
+        // gets restarted within the next cycle.
+        WatchdogWorker.schedulePeriodic(this)
         if (callback == null) {
             val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, INTERVAL_MS)
                 .setMinUpdateIntervalMillis(INTERVAL_MS)
