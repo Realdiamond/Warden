@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Plus, Smartphone, CheckCircle2, Clock, KeyRound, ListChecks } from "lucide-react";
+import { Plus, Smartphone, CheckCircle2, Clock, KeyRound, ListChecks, AlertTriangle } from "lucide-react";
 import { api, type DeviceSummary, type EventEnvelope, type StatusPayload } from "../api.ts";
-import { formatPairCode, initial, presence } from "../lib/format.ts";
+import { formatPairCode, initial, presence, checkIn } from "../lib/format.ts";
 
 // Capabilities counted in the setup chip. `run` is the "is the service actually running" key — a
 // granted-but-paused service counts as not on, matching the device's Setup tab.
@@ -106,6 +106,29 @@ export function Devices() {
 
       {error && <p className="error">{error}</p>}
 
+      {(() => {
+        const quiet = devices.filter((d) => checkIn(d.lastSeenAt, d.pairedAt).quiet);
+        if (quiet.length === 0) return null;
+        return (
+          <div className="quiet-banner" role="alert" data-testid="quiet-banner">
+            <AlertTriangle size={18} />
+            <span>
+              {quiet.length === 1 ? (
+                <>
+                  <strong>{quiet[0].name ?? "A phone"}</strong> has gone quiet — it stopped reaching
+                  the server {checkIn(quiet[0].lastSeenAt, quiet[0].pairedAt).sinceLabel} ago.
+                </>
+              ) : (
+                <>
+                  <strong>{quiet.length} phones</strong> have gone quiet — they stopped reaching the
+                  server. Open each to see what to do.
+                </>
+              )}
+            </span>
+          </div>
+        );
+      })()}
+
       {pairCode && (
         <div className="card paircode" data-testid="paircode">
           <p>
@@ -132,8 +155,9 @@ export function Devices() {
         <div className="device-grid">
           {devices.map((d) => {
             const p = presence(d.lastSeenAt);
+            const ci = checkIn(d.lastSeenAt, d.pairedAt);
             return (
-              <Link to={`/devices/${d.id}`} key={d.id} className="device-card">
+              <Link to={`/devices/${d.id}`} key={d.id} className={`device-card${ci.quiet ? " quiet" : ""}`}>
                 <div className="device-card-top">
                   <span className="device-icon">{initial(d.name ?? "?")}</span>
                   <div>
@@ -145,6 +169,12 @@ export function Devices() {
                   </div>
                 </div>
                 <div className="status-row" style={{ marginTop: 0 }}>
+                  {ci.quiet && (
+                    <span className="badge quiet-badge">
+                      <AlertTriangle />
+                      Gone quiet
+                    </span>
+                  )}
                   <span className={`badge ${d.pairedAt ? "ok" : "pending"}`}>
                     {d.pairedAt ? <CheckCircle2 /> : <Clock />}
                     {d.pairedAt ? "Paired" : "Waiting for the phone"}

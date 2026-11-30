@@ -528,6 +528,35 @@ input:focus {
   background: var(--warn-wash);
   color: var(--warn);
 }
+.badge.quiet-badge {
+  background: var(--signal-wash);
+  color: var(--signal);
+}
+
+/* "Gone quiet" alert — a paired phone has stopped reaching the server. */
+.quiet-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.85rem 1rem;
+  margin: 0 0 1.2rem;
+  border-radius: var(--r-md, 12px);
+  background: var(--signal-wash);
+  color: var(--signal);
+  border: 1px solid color-mix(in srgb, var(--signal) 32%, transparent);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+.quiet-banner svg {
+  flex: none;
+  margin-top: 0.12rem;
+}
+.quiet-banner strong {
+  font-weight: 700;
+}
+.device-card.quiet {
+  border-color: color-mix(in srgb, var(--signal) 40%, transparent);
+}
 
 /* ---------- Devices list ---------- */
 

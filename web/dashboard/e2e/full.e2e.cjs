@@ -64,6 +64,8 @@ async function noOverflow(page, label) {
   check(page.url().includes('/devices'), 'login: reaches the devices list');
   await page.waitForSelector('.device-card', { timeout: 8000 }).catch(() => {});
   check(await page.locator('.device-card').count() >= 1, 'devices: the paired device card shows');
+  // A freshly-active device must NOT raise the "gone quiet" alert (no false alarms).
+  check(await page.locator('[data-testid=quiet-banner]').count() === 0, 'check-in: active device shows no quiet banner');
 
   // Chats: masthead hidden, list from the top
   await page.goto(BASE + `/devices/${deviceId}?tab=chats`, { waitUntil: 'networkidle' });

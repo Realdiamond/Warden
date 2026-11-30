@@ -36,6 +36,7 @@ import {
   LogOut,
   CircleHelp,
   Smartphone,
+  AlertTriangle,
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "../auth.tsx";
@@ -64,6 +65,7 @@ import {
   metersBetween,
   pluralize,
   presence,
+  checkIn,
   shortTime,
 } from "../lib/format.ts";
 
@@ -711,6 +713,7 @@ export function DeviceDetail() {
   }
 
   const pres = presence(device?.lastSeenAt);
+  const ci = checkIn(device?.lastSeenAt, device?.pairedAt);
 
   // Setup checklist: which phone permissions the device last reported, and whether the capture
   // services are actually running.
@@ -873,6 +876,19 @@ export function DeviceDetail() {
       )}
 
       {error && <p className="error">{error}</p>}
+
+      {ci.quiet && (
+        <div className="quiet-banner" role="alert" data-testid="quiet-banner">
+          <AlertTriangle size={18} />
+          <div>
+            <strong>This phone has gone quiet.</strong> It stopped reaching the server{" "}
+            {ci.sinceLabel} ago. If the phone is on and online, the app was likely paused by the
+            phone — reopen Andsv on it (tap the “Monitoring is on” notice), then set its battery to
+            Unrestricted and allow auto-launch. It will catch up on anything it missed once it
+            reconnects.
+          </div>
+        </div>
+      )}
 
       <div className="device-layout">
         <nav className="device-nav" data-testid="device-nav" aria-label="Device sections">

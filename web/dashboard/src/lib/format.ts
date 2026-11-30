@@ -32,6 +32,31 @@ export function presence(lastSeenAt: string | null | undefined, now = Date.now()
   return { live: false, label: `Last active ${new Date(lastSeenAt).toLocaleDateString()}` };
 }
 
+// A paired phone that hasn't checked in for this long is treated as "gone quiet" and flagged to
+// the parent. A healthy phone checks in at least every ~15 min (its status heartbeat), so 30 min
+// means it has missed two in a row — genuinely worth a look, without false alarms on brief sleeps.
+export const QUIET_AFTER_MIN = 30;
+
+export interface CheckIn {
+  /** true once a paired phone has been silent past the quiet threshold — the alert condition. */
+  quiet: boolean;
+  /** minutes since the last check-in, or null if it has never checked in. */
+  minsAgo: number | null;
+  /** plain-language "how long it's been quiet", e.g. "2 h 10 min". */
+  sinceLabel: string;
+}
+
+/** Decide whether a paired phone has gone quiet (stopped reaching the server). */
+export function checkIn(
+  lastSeenAt: string | null | undefined,
+  pairedAt: string | null | undefined,
+  now = Date.now(),
+): CheckIn {
+  if (!pairedAt || !lastSeenAt) return { quiet: false, minsAgo: null, sinceLabel: "" };
+  const minsAgo = Math.max(0, Math.round((now - new Date(lastSeenAt).getTime()) / 60_000));
+  return { quiet: minsAgo >= QUIET_AFTER_MIN, minsAgo, sinceLabel: formatDuration(minsAgo * 60_000) };
+}
+
 export function initial(name: string): string {
   const c = name.trim()[0];
   return c ? c.toUpperCase() : "?";
