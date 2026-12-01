@@ -23,6 +23,10 @@ interface Env {
   // Flip back to "0" (or remove) before any real user — while on, message text is readable to
   // anyone with database access. Location and call events are always encrypted regardless.
   MESSAGES_PLAINTEXT?: string;
+  // Object storage for captured media (photos, voice notes, call recordings). Optional at the type
+  // level so the Worker still type-checks and runs before the bucket is provisioned; the media
+  // endpoints return 503 when it is absent.
+  MEDIA?: R2Bucket;
 }
 
 /**
@@ -114,8 +118,8 @@ export class StreamRelay implements DurableObject {
   }
 }
 
-const EVENT_KINDS = ["location", "app_usage", "message", "call", "screen", "control", "status", "geofence"];
-const SENSITIVE_KINDS = new Set(["location", "message", "call", "geofence"]);
+const EVENT_KINDS = ["location", "app_usage", "message", "call", "screen", "control", "status", "geofence", "media"];
+const SENSITIVE_KINDS = new Set(["location", "message", "call", "geofence", "media"]);
 const PAIR_CODE_TTL_MS = 15 * 60 * 1000;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -856,6 +860,85 @@ app.delete("/v1/devices/:id/geofences/:zoneId", async (c) => {
     .bind(zoneId, deviceId)
     .run();
   return c.json({ deleted: true });
+});
+
+// --- Media (photos, voice notes, call recordings) --------------------------
+// The phone streams a file in; it is stored in R2 and recorded as a `media` event whose (encrypted)
+// payload holds the object key + metadata. The dashboard streams it back out through the Worker,
+// which checks the parent owns the device. The raw bytes never pass through D1.
+const MEDIA_MAX_BYTES = 25 * 1024 * 1024; // 25 MB per file
+
+app.post("/v1/media", async (c) => {
+  const device = await authDevice(c);
+  if (!device) return c.json({ error: "invalid_device_token" }, 401);
+  if (!device.consent) return c.json({ error: "consent_not_recorded" }, 403);
+  if (!c.env.MEDIA) return c.json({ error: "media_unavailable" }, 503);
+
+  const clientId = c.req.header("x-client-id") || undefined;
+  if (clientId) {
+    const ex = await c.env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND client_id = ?")
+      .bind(device.id, clientId)
+      .first<{ id: string }>();
+    if (ex) return c.json({ id: ex.id, deduped: true }, 200);
+  }
+
+  const buf = await c.req.arrayBuffer();
+  if (buf.byteLength === 0 || buf.byteLength > MEDIA_MAX_BYTES) return c.json({ error: "invalid_body" }, 400);
+
+  const contentType = c.req.header("content-type") || "application/octet-stream";
+  const key = `media/${device.id}/${crypto.randomUUID()}`;
+  await c.env.MEDIA.put(key, buf, { httpMetadata: { contentType } });
+
+  const payload = {
+    key,
+    mediaType: (c.req.header("x-media-type") || "file").slice(0, 24), // photo | voice | call | file
+    contentType,
+    size: buf.byteLength,
+    app: c.req.header("x-app") || undefined,
+    name: c.req.header("x-name") || undefined,
+    durationSec: Number(c.req.header("x-duration-sec") || "") || undefined,
+  };
+  const capturedAt = c.req.header("x-captured-at") || new Date().toISOString();
+  const now = new Date().toISOString();
+  const stored = await encryptJson(payload, c.env.ANDSV_ENCRYPTION_KEY);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare(
+    `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key)
+     VALUES (?, ?, 'media', ?, ?, ?, 1, ?, NULL, NULL)`,
+  )
+    .bind(id, device.id, capturedAt, now, stored, clientId ?? null)
+    .run();
+  await c.env.DB.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").bind(now, device.id).run();
+  return c.json({ id, deduped: false }, 201);
+});
+
+app.get("/v1/devices/:id/media/:mediaId", async (c) => {
+  const deviceId = await ownDeviceId(c);
+  if (!deviceId) return c.json({ error: "not_found" }, 404);
+  if (!c.env.MEDIA) return c.json({ error: "media_unavailable" }, 503);
+  const row = await c.env.DB.prepare(
+    "SELECT payload, encrypted FROM events WHERE id = ? AND device_id = ? AND kind = 'media'",
+  )
+    .bind(c.req.param("mediaId"), deviceId)
+    .first<{ payload: string; encrypted: number }>();
+  if (!row) return c.json({ error: "not_found" }, 404);
+  let meta: Record<string, unknown>;
+  try {
+    meta = (row.encrypted
+      ? await decryptJson(row.payload, c.env.ANDSV_ENCRYPTION_KEY)
+      : JSON.parse(row.payload)) as Record<string, unknown>;
+  } catch {
+    return c.json({ error: "not_found" }, 404);
+  }
+  const key = meta.key;
+  // The key must live under this device's own prefix — never trust it to point elsewhere.
+  if (typeof key !== "string" || !key.startsWith(`media/${deviceId}/`)) return c.json({ error: "not_found" }, 404);
+  const obj = await c.env.MEDIA.get(key);
+  if (!obj) return c.json({ error: "not_found" }, 404);
+  const headers = new Headers();
+  headers.set("content-type", typeof meta.contentType === "string" ? meta.contentType : "application/octet-stream");
+  headers.set("cache-control", "private, max-age=3600");
+  return new Response(obj.body, { headers });
 });
 
 app.get("/v1/devices/:id/watch-matches", async (c) => {

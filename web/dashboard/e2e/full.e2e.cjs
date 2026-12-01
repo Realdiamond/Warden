@@ -53,7 +53,7 @@ async function seed() {
   await post(`/v1/devices/${deviceId}/geofences`, acct, { name: 'School', lat: 6.5244, lon: 3.3792, radiusM: 200 });
   await post('/v1/events', dtok, { kind: 'location', capturedAt: iso(20), clientId: 'gloc_out', payload: { lat: 6.60, lon: 3.35 } });
   await post('/v1/events', dtok, { kind: 'location', capturedAt: iso(2), clientId: 'gloc_in', payload: { lat: 6.5244, lon: 3.3792, place: 'School, Lagos' } });
-  return { email, password, deviceId, acct };
+  return { email, password, deviceId, acct, dtok };
 }
 
 async function noOverflow(page, label) {
@@ -62,7 +62,28 @@ async function noOverflow(page, label) {
 }
 
 (async () => {
-  const { email, password, deviceId, acct } = await seed();
+  const { email, password, deviceId, acct, dtok } = await seed();
+
+  // Media pipeline round-trip: the device uploads a file, the parent streams it back byte-for-byte.
+  const sample = Buffer.from('ANDSV-TEST-AUDIO-BYTES-\u0001\u0002\u0003', 'utf8');
+  const up = await fetch(BASE + '/v1/media', {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream', authorization: 'Bearer ' + dtok, 'x-media-type': 'call', 'x-name': 'Sis Mercy', 'x-app': 'com.whatsapp', 'x-client-id': 'media1' },
+    body: sample,
+  });
+  const upJson = await up.json().catch(() => ({}));
+  check(up.status === 201 && !!upJson.id, 'media: device upload is accepted and stored');
+  const back = await fetch(BASE + `/v1/devices/${deviceId}/media/${upJson.id}`, { headers: { authorization: 'Bearer ' + acct } });
+  const backBuf = Buffer.from(await back.arrayBuffer());
+  check(back.status === 200 && backBuf.equals(sample), 'media: parent streams the exact file back');
+  // A media event shows up in the device event stream (so the dashboard can list it).
+  const mediaEvents = await (await fetch(BASE + `/v1/devices/${deviceId}/events?kind=media`, { headers: { authorization: 'Bearer ' + acct } })).json();
+  check((mediaEvents.events || []).some(e => e.payload.mediaType === 'call' && e.payload.name === 'Sis Mercy'), 'media: a media event is recorded with its metadata');
+  // Another account cannot fetch this device's media.
+  const other = (await post('/v1/accounts', null, { email: `x${Date.now()}@example.com`, password: 'supersecret123' })).json.token;
+  const denied = await fetch(BASE + `/v1/devices/${deviceId}/media/${upJson.id}`, { headers: { authorization: 'Bearer ' + other } });
+  check(denied.status === 404, 'media: another account is denied (404)');
+
   const b = await chromium.launch({ args: ['--no-sandbox'] });
   const page = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   const errs = []; page.on('pageerror', e => errs.push('' + e));
