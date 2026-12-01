@@ -5,6 +5,7 @@ export interface CaptureSettings {
   capturePhotos: boolean;
   captureVoice: boolean;
   captureCalls: boolean;
+  limitMediaSize: boolean;
   maxMediaMb: number;
 }
 
@@ -13,6 +14,7 @@ export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
   capturePhotos: true,
   captureVoice: true,
   captureCalls: true,
+  limitMediaSize: true,
   maxMediaMb: 20,
 };
 

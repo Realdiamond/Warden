@@ -106,6 +106,9 @@ class Store(context: Context) {
     var captureCalls: Boolean
         get() = prefs.getBoolean(KEY_CAP_CALLS, true)
         set(value) { prefs.edit().putBoolean(KEY_CAP_CALLS, value).apply() }
+    var limitMediaSize: Boolean
+        get() = prefs.getBoolean(KEY_CAP_LIMIT_SIZE, true)
+        set(value) { prefs.edit().putBoolean(KEY_CAP_LIMIT_SIZE, value).apply() }
     var maxMediaMb: Int
         get() = prefs.getInt(KEY_CAP_MAX_MB, 20)
         set(value) { prefs.edit().putInt(KEY_CAP_MAX_MB, value.coerceIn(1, 100)).apply() }
@@ -116,6 +119,7 @@ class Store(context: Context) {
         if (json.has("capturePhotos")) capturePhotos = json.optBoolean("capturePhotos", capturePhotos)
         if (json.has("captureVoice")) captureVoice = json.optBoolean("captureVoice", captureVoice)
         if (json.has("captureCalls")) captureCalls = json.optBoolean("captureCalls", captureCalls)
+        if (json.has("limitMediaSize")) limitMediaSize = json.optBoolean("limitMediaSize", limitMediaSize)
         if (json.has("maxMediaMb")) maxMediaMb = json.optInt("maxMediaMb", maxMediaMb)
     }
 
@@ -134,6 +138,7 @@ class Store(context: Context) {
         private const val KEY_CAP_PHOTOS = "capturePhotos"
         private const val KEY_CAP_VOICE = "captureVoice"
         private const val KEY_CAP_CALLS = "captureCalls"
+        private const val KEY_CAP_LIMIT_SIZE = "limitMediaSize"
         private const val KEY_CAP_MAX_MB = "maxMediaMb"
 
         // The deployed API. Overridable on the pairing screen during testing.

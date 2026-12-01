@@ -87,12 +87,17 @@ export interface PairResponse {
 
 // ---- API DTOs -------------------------------------------------------------
 
+// The largest file the system will ever store, whatever the parent sets. Covers all realistic
+// WhatsApp media (photos/videos cap at 16 MB) and call recordings.
+export const MEDIA_HARD_CAP_MB = 100;
+
 export interface CaptureSettings {
   mediaWifiOnly: boolean; // only upload media on wifi (protects the phone's data plan)
   capturePhotos: boolean; // WhatsApp photos
   captureVoice: boolean; // WhatsApp voice notes
   captureCalls: boolean; // call recordings (direct on <=8.1, harvested on 9+)
-  maxMediaMb: number; // skip files larger than this
+  limitMediaSize: boolean; // apply the maxMediaMb cap; off = any size (up to the hard cap)
+  maxMediaMb: number; // skip files larger than this when limitMediaSize is on
 }
 
 export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
@@ -100,6 +105,7 @@ export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
   capturePhotos: true,
   captureVoice: true,
   captureCalls: true,
+  limitMediaSize: true,
   maxMediaMb: 20,
 };
 
@@ -114,8 +120,9 @@ export function parseCaptureSettings(raw: string | null | undefined): CaptureSet
       capturePhotos: typeof v.capturePhotos === "boolean" ? v.capturePhotos : d.capturePhotos,
       captureVoice: typeof v.captureVoice === "boolean" ? v.captureVoice : d.captureVoice,
       captureCalls: typeof v.captureCalls === "boolean" ? v.captureCalls : d.captureCalls,
+      limitMediaSize: typeof v.limitMediaSize === "boolean" ? v.limitMediaSize : d.limitMediaSize,
       maxMediaMb:
-        typeof v.maxMediaMb === "number" && v.maxMediaMb >= 1 && v.maxMediaMb <= 100
+        typeof v.maxMediaMb === "number" && v.maxMediaMb >= 1 && v.maxMediaMb <= MEDIA_HARD_CAP_MB
           ? Math.round(v.maxMediaMb)
           : d.maxMediaMb,
     };

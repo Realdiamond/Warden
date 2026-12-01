@@ -199,14 +199,19 @@ interface CaptureSettings {
   capturePhotos: boolean;
   captureVoice: boolean;
   captureCalls: boolean;
+  limitMediaSize: boolean;
   maxMediaMb: number;
 }
+
+// The largest file stored no matter what the parent sets (covers all realistic WhatsApp media).
+const MEDIA_HARD_CAP_MB = 100;
 
 const DEFAULT_CAPTURE: CaptureSettings = {
   mediaWifiOnly: true,
   capturePhotos: true,
   captureVoice: true,
   captureCalls: true,
+  limitMediaSize: true,
   maxMediaMb: 20,
 };
 
@@ -220,8 +225,10 @@ function parseCapture(raw: string | null): CaptureSettings {
       capturePhotos: typeof v.capturePhotos === "boolean" ? v.capturePhotos : DEFAULT_CAPTURE.capturePhotos,
       captureVoice: typeof v.captureVoice === "boolean" ? v.captureVoice : DEFAULT_CAPTURE.captureVoice,
       captureCalls: typeof v.captureCalls === "boolean" ? v.captureCalls : DEFAULT_CAPTURE.captureCalls,
+      limitMediaSize:
+        typeof v.limitMediaSize === "boolean" ? v.limitMediaSize : DEFAULT_CAPTURE.limitMediaSize,
       maxMediaMb:
-        typeof v.maxMediaMb === "number" && v.maxMediaMb >= 1 && v.maxMediaMb <= 100
+        typeof v.maxMediaMb === "number" && v.maxMediaMb >= 1 && v.maxMediaMb <= MEDIA_HARD_CAP_MB
           ? Math.round(v.maxMediaMb)
           : DEFAULT_CAPTURE.maxMediaMb,
     };
@@ -904,7 +911,7 @@ app.delete("/v1/devices/:id/geofences/:zoneId", async (c) => {
 // The phone streams a file in; it is stored in R2 and recorded as a `media` event whose (encrypted)
 // payload holds the object key + metadata. The dashboard streams it back out through the Worker,
 // which checks the parent owns the device. The raw bytes never pass through D1.
-const MEDIA_MAX_BYTES = 25 * 1024 * 1024; // 25 MB per file
+const MEDIA_MAX_BYTES = MEDIA_HARD_CAP_MB * 1024 * 1024;
 
 app.post("/v1/media", async (c) => {
   const device = await authDevice(c);
@@ -920,18 +927,22 @@ app.post("/v1/media", async (c) => {
     if (ex) return c.json({ id: ex.id, deduped: true }, 200);
   }
 
-  const buf = await c.req.arrayBuffer();
-  if (buf.byteLength === 0 || buf.byteLength > MEDIA_MAX_BYTES) return c.json({ error: "invalid_body" }, 400);
+  // Reject oversize/unknown-length uploads up front (the phone sends a fixed content length), then
+  // stream the body straight into R2 rather than buffering the whole file in Worker memory.
+  const size = Number(c.req.header("content-length") || "0");
+  if (!Number.isFinite(size) || size <= 0 || size > MEDIA_MAX_BYTES || !c.req.raw.body) {
+    return c.json({ error: "invalid_body" }, 400);
+  }
 
   const contentType = c.req.header("content-type") || "application/octet-stream";
   const key = `media/${device.id}/${crypto.randomUUID()}`;
-  await c.env.MEDIA.put(key, buf, { httpMetadata: { contentType } });
+  await c.env.MEDIA.put(key, c.req.raw.body, { httpMetadata: { contentType } });
 
   const payload = {
     key,
     mediaType: (c.req.header("x-media-type") || "file").slice(0, 24), // photo | voice | call | file
     contentType,
-    size: buf.byteLength,
+    size,
     app: c.req.header("x-app") || undefined,
     name: c.req.header("x-name") || undefined,
     durationSec: Number(c.req.header("x-duration-sec") || "") || undefined,

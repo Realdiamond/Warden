@@ -1857,14 +1857,26 @@ export function DeviceDetail() {
                 </li>
                 <li className="toggle-row">
                   <div>
-                    <div className="toggle-title">Skip files larger than {capture.maxMediaMb} MB</div>
-                    <div className="toggle-sub">Keeps big files from using storage and data</div>
+                    <div className="toggle-title">Limit file size</div>
+                    <div className="toggle-sub">Turn off to receive media of any size (up to the 100 MB system limit).</div>
                   </div>
-                  <input type="range" min={1} max={50} step={1} value={capture.maxMediaMb}
-                    onChange={(e) => setCapture({ ...capture, maxMediaMb: Number(e.target.value) })}
-                    onMouseUp={() => saveCapture(capture)} onTouchEnd={() => saveCapture(capture)}
-                    aria-label="Max media size in MB" style={{ maxWidth: 160 }} />
+                  <label className={`switch ${capture.limitMediaSize ? "active" : ""}`}>
+                    <input type="checkbox" checked={capture.limitMediaSize} onChange={(e) => saveCapture({ ...capture, limitMediaSize: e.target.checked })} />
+                    <span className="switch-track" />
+                  </label>
                 </li>
+                {capture.limitMediaSize && (
+                  <li className="toggle-row">
+                    <div>
+                      <div className="toggle-title">Skip files larger than {capture.maxMediaMb} MB</div>
+                      <div className="toggle-sub">Keeps big files from using storage and data</div>
+                    </div>
+                    <input type="range" min={1} max={100} step={1} value={capture.maxMediaMb}
+                      onChange={(e) => setCapture({ ...capture, maxMediaMb: Number(e.target.value) })}
+                      onMouseUp={() => saveCapture(capture)} onTouchEnd={() => saveCapture(capture)}
+                      aria-label="Max media size in MB" style={{ maxWidth: 160 }} />
+                  </li>
+                )}
               </ul>
             </section>
             <section className="panel" data-testid="device-manage">
