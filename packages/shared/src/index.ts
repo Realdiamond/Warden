@@ -87,6 +87,43 @@ export interface PairResponse {
 
 // ---- API DTOs -------------------------------------------------------------
 
+export interface CaptureSettings {
+  mediaWifiOnly: boolean; // only upload media on wifi (protects the phone's data plan)
+  capturePhotos: boolean; // WhatsApp photos
+  captureVoice: boolean; // WhatsApp voice notes
+  captureCalls: boolean; // call recordings (direct on <=8.1, harvested on 9+)
+  maxMediaMb: number; // skip files larger than this
+}
+
+export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
+  mediaWifiOnly: true,
+  capturePhotos: true,
+  captureVoice: true,
+  captureCalls: true,
+  maxMediaMb: 20,
+};
+
+/** Parse stored capture settings JSON, filling any missing field from the defaults. */
+export function parseCaptureSettings(raw: string | null | undefined): CaptureSettings {
+  if (!raw) return { ...DEFAULT_CAPTURE_SETTINGS };
+  try {
+    const v = JSON.parse(raw) as Partial<CaptureSettings>;
+    const d = DEFAULT_CAPTURE_SETTINGS;
+    return {
+      mediaWifiOnly: typeof v.mediaWifiOnly === "boolean" ? v.mediaWifiOnly : d.mediaWifiOnly,
+      capturePhotos: typeof v.capturePhotos === "boolean" ? v.capturePhotos : d.capturePhotos,
+      captureVoice: typeof v.captureVoice === "boolean" ? v.captureVoice : d.captureVoice,
+      captureCalls: typeof v.captureCalls === "boolean" ? v.captureCalls : d.captureCalls,
+      maxMediaMb:
+        typeof v.maxMediaMb === "number" && v.maxMediaMb >= 1 && v.maxMediaMb <= 100
+          ? Math.round(v.maxMediaMb)
+          : d.maxMediaMb,
+    };
+  } catch {
+    return { ...DEFAULT_CAPTURE_SETTINGS };
+  }
+}
+
 export interface DeviceSummary {
   id: string;
   name: string | null;
@@ -95,6 +132,7 @@ export interface DeviceSummary {
   consentAcceptedAt: string | null;
   lastSeenAt: string | null;
   blockedApps?: string[];
+  captureSettings?: CaptureSettings;
 }
 
 export interface EventEnvelope<P = unknown> {

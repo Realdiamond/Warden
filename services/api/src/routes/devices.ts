@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "../db.ts";
 import { requireAccount } from "../auth.ts";
 import { randomPairCode } from "../crypto.ts";
-import { PAIR_CODE_TTL_MS } from "../shared.ts";
+import { PAIR_CODE_TTL_MS, parseCaptureSettings } from "../shared.ts";
 import type { DeviceSummary } from "../shared.ts";
 
 interface DeviceRow {
@@ -15,6 +15,7 @@ interface DeviceRow {
   consent_accepted_at: string | null;
   last_seen_at: string | null;
   blocked_apps: string | null;
+  capture_settings: string | null;
 }
 
 export function parseBlocked(raw: string | null): string[] {
@@ -36,11 +37,12 @@ function toSummary(r: DeviceRow): DeviceSummary {
     consentAcceptedAt: r.consent_accepted_at,
     lastSeenAt: r.last_seen_at,
     blockedApps: parseBlocked(r.blocked_apps),
+    captureSettings: parseCaptureSettings(r.capture_settings),
   };
 }
 
 const SELECT_COLS =
-  "id, name, platform, paired_at, consent_accepted_at, last_seen_at, blocked_apps";
+  "id, name, platform, paired_at, consent_accepted_at, last_seen_at, blocked_apps, capture_settings";
 
 export function registerDeviceRoutes(app: FastifyInstance): void {
   // Parent creates a device slot and gets a pair code to type into the monitored app.
@@ -129,13 +131,27 @@ export function registerDeviceRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const owned = db.prepare("SELECT id FROM devices WHERE id = ? AND account_id = ?").get(id, accountId);
     if (!owned) return reply.code(404).send({ error: "not_found" });
-    const body = z.object({ blockedApps: z.array(z.string()).max(200) }).safeParse(req.body);
+    const body = z
+      .object({
+        blockedApps: z.array(z.string()).max(200).optional(),
+        captureSettings: z.record(z.unknown()).optional(),
+      })
+      .safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: "invalid_body" });
-    db.prepare("UPDATE devices SET blocked_apps = ? WHERE id = ?").run(
-      JSON.stringify(body.data.blockedApps),
-      id,
-    );
-    return reply.send({ blockedApps: body.data.blockedApps });
+    if (body.data.blockedApps) {
+      db.prepare("UPDATE devices SET blocked_apps = ? WHERE id = ?").run(JSON.stringify(body.data.blockedApps), id);
+    }
+    if (body.data.captureSettings) {
+      const merged = parseCaptureSettings(JSON.stringify(body.data.captureSettings));
+      db.prepare("UPDATE devices SET capture_settings = ? WHERE id = ?").run(JSON.stringify(merged), id);
+    }
+    const row = db.prepare("SELECT blocked_apps, capture_settings FROM devices WHERE id = ?").get(id) as
+      | { blocked_apps: string | null; capture_settings: string | null }
+      | undefined;
+    return reply.send({
+      blockedApps: parseBlocked(row?.blocked_apps ?? null),
+      captureSettings: parseCaptureSettings(row?.capture_settings ?? null),
+    });
   });
 
   // Parent enqueues a remote command (lock / unlock) for a device.

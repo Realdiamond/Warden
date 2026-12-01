@@ -1578,6 +1578,34 @@ input:focus {
   font-size: 0.86rem;
 }
 
+/* Capture settings toggles */
+.toggle-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--line);
+}
+.toggle-row:first-child {
+  border-top: none;
+}
+.toggle-title {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+.toggle-sub {
+  color: var(--muted);
+  font-size: 0.82rem;
+  margin-top: 0.15rem;
+  max-width: 34ch;
+}
+
 /* Media gallery */
 .media-grid {
   display: grid;

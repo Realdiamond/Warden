@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "../db.ts";
 import { requireAccount, bearerToken } from "../auth.ts";
 import { hashToken, encryptJson, decryptJson } from "../crypto.ts";
-import { isEventKind, isSensitiveKind } from "../shared.ts";
+import { isEventKind, isSensitiveKind, parseCaptureSettings } from "../shared.ts";
 import type { EventKind } from "../shared.ts";
 import { parseBlocked } from "./devices.ts";
 
@@ -291,10 +291,13 @@ export function registerEventRoutes(app: FastifyInstance): void {
   app.get("/v1/rules", async (req, reply) => {
     const device = authenticateDevice(req);
     if (!device) return reply.code(401).send({ error: "invalid_device_token" });
-    const row = db.prepare("SELECT blocked_apps FROM devices WHERE id = ?").get(device.id) as
-      | { blocked_apps: string | null }
+    const row = db.prepare("SELECT blocked_apps, capture_settings FROM devices WHERE id = ?").get(device.id) as
+      | { blocked_apps: string | null; capture_settings: string | null }
       | undefined;
-    return reply.send({ blockedApps: parseBlocked(row?.blocked_apps ?? null) });
+    return reply.send({
+      blockedApps: parseBlocked(row?.blocked_apps ?? null),
+      captureSettings: parseCaptureSettings(row?.capture_settings ?? null),
+    });
   });
 
   // The monitored device fetches and acknowledges remote commands.

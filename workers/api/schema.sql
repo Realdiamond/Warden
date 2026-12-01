@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS devices (
   consent_accepted_at  TEXT,
   last_seen_at         TEXT,
   blocked_apps         TEXT,
+  -- JSON capture settings the phone reads: wifi-only uploads, which media types, max size.
+  capture_settings     TEXT,
   created_at           TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_devices_account ON devices(account_id);

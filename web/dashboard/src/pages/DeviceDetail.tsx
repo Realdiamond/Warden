@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, useCallback } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -55,6 +55,8 @@ import {
   type Geofence,
   type GeofencePayload,
   type MediaPayload,
+  type CaptureSettings,
+  DEFAULT_CAPTURE_SETTINGS,
 } from "../api.ts";
 import { LocationMap, type Point, type Zone } from "../components/LocationMap.tsx";
 import { LiveScreen } from "../components/LiveScreen.tsx";
@@ -446,6 +448,8 @@ export function DeviceDetail() {
   const [events, setEvents] = useState<EventEnvelope<LocationPayload>[]>([]);
   const [crossings, setCrossings] = useState<EventEnvelope<GeofencePayload>[]>([]);
   const [mediaEvents, setMediaEvents] = useState<EventEnvelope<MediaPayload>[]>([]);
+  const [capture, setCapture] = useState<CaptureSettings>(DEFAULT_CAPTURE_SETTINGS);
+  const captureLoaded = useRef(false);
   // Safe zones (geofences) + the "place a new zone" flow.
   const [zones, setZones] = useState<Geofence[]>([]);
   const [placing, setPlacing] = useState(false);
@@ -633,6 +637,20 @@ export function DeviceDetail() {
     () => zones.map((z) => ({ id: z.id, name: z.name, lat: z.lat, lon: z.lon, radiusM: z.radiusM })),
     [zones],
   );
+
+  // Capture settings come from the device; adopt them once on load, then the toggles own the state
+  // (so the 10s poll can't clobber a change in flight).
+  useEffect(() => {
+    if (!captureLoaded.current && device?.captureSettings) {
+      setCapture(device.captureSettings);
+      captureLoaded.current = true;
+    }
+  }, [device]);
+
+  function saveCapture(next: CaptureSettings) {
+    setCapture(next);
+    api.setCaptureSettings(id, next).catch(() => {});
+  }
   // How many matches landed today, for the Watchlist nav badge. Recomputed, never stored, so it
   // follows the local day without any reset.
   const watchToday = useMemo(() => {
@@ -1795,6 +1813,60 @@ export function DeviceDetail() {
 
           {/* ------------------------------------------------------------- Device */}
           {tab === "device" && (
+            <>
+            <section className="panel" data-testid="capture-settings">
+              <div className="panel-head">
+                <ImageIcon size={18} />
+                <h2>Capture settings</h2>
+              </div>
+              <p className="muted" style={{ marginBottom: "0.9rem" }}>
+                Choose what media the phone collects and when it uploads. These apply to this phone and
+                take effect within a few minutes.
+              </p>
+              <ul className="toggle-list">
+                <li className="toggle-row">
+                  <div>
+                    <div className="toggle-title">Upload media on wifi only</div>
+                    <div className="toggle-sub">Protects the phone's data plan; media waits for wifi. Turn off to upload on mobile data too.</div>
+                  </div>
+                  <label className={`switch ${capture.mediaWifiOnly ? "active" : ""}`}>
+                    <input type="checkbox" checked={capture.mediaWifiOnly} onChange={(e) => saveCapture({ ...capture, mediaWifiOnly: e.target.checked })} />
+                    <span className="switch-track" />
+                  </label>
+                </li>
+                <li className="toggle-row">
+                  <div><div className="toggle-title">Photos</div><div className="toggle-sub">WhatsApp photos</div></div>
+                  <label className={`switch ${capture.capturePhotos ? "active" : ""}`}>
+                    <input type="checkbox" checked={capture.capturePhotos} onChange={(e) => saveCapture({ ...capture, capturePhotos: e.target.checked })} />
+                    <span className="switch-track" />
+                  </label>
+                </li>
+                <li className="toggle-row">
+                  <div><div className="toggle-title">Voice notes</div><div className="toggle-sub">WhatsApp voice notes</div></div>
+                  <label className={`switch ${capture.captureVoice ? "active" : ""}`}>
+                    <input type="checkbox" checked={capture.captureVoice} onChange={(e) => saveCapture({ ...capture, captureVoice: e.target.checked })} />
+                    <span className="switch-track" />
+                  </label>
+                </li>
+                <li className="toggle-row">
+                  <div><div className="toggle-title">Call recordings</div><div className="toggle-sub">Recorded on the phone (needs the phone's call recording turned on)</div></div>
+                  <label className={`switch ${capture.captureCalls ? "active" : ""}`}>
+                    <input type="checkbox" checked={capture.captureCalls} onChange={(e) => saveCapture({ ...capture, captureCalls: e.target.checked })} />
+                    <span className="switch-track" />
+                  </label>
+                </li>
+                <li className="toggle-row">
+                  <div>
+                    <div className="toggle-title">Skip files larger than {capture.maxMediaMb} MB</div>
+                    <div className="toggle-sub">Keeps big files from using storage and data</div>
+                  </div>
+                  <input type="range" min={1} max={50} step={1} value={capture.maxMediaMb}
+                    onChange={(e) => setCapture({ ...capture, maxMediaMb: Number(e.target.value) })}
+                    onMouseUp={() => saveCapture(capture)} onTouchEnd={() => saveCapture(capture)}
+                    aria-label="Max media size in MB" style={{ maxWidth: 160 }} />
+                </li>
+              </ul>
+            </section>
             <section className="panel" data-testid="device-manage">
               <div className="panel-head">
                 <Settings size={18} />
@@ -1838,6 +1910,7 @@ export function DeviceDetail() {
                 </div>
               )}
             </section>
+            </>
           )}
         </div>
       </div>

@@ -172,6 +172,18 @@ async function noOverflow(page, label) {
   check(await page.locator('[data-testid=media-audio]').getByText('Sis Mercy').count() > 0, 'media: the captured call recording is listed');
   await noOverflow(page, 'media');
 
+  // Capture settings: defaults, parent update, and the phone reads them back.
+  const devBefore = await (await fetch(BASE + `/v1/devices/${deviceId}`, { headers: H(acct) })).json();
+  check(devBefore.device?.captureSettings?.mediaWifiOnly === true, 'capture: device has default settings (wifi-only on)');
+  const putJson = await (await fetch(BASE + `/v1/devices/${deviceId}/rules`, { method: 'PUT', headers: H(acct), body: JSON.stringify({ captureSettings: { mediaWifiOnly: false, capturePhotos: true, captureVoice: false, captureCalls: true, maxMediaMb: 10 } }) })).json();
+  check(putJson.captureSettings?.mediaWifiOnly === false && putJson.captureSettings?.maxMediaMb === 10, 'capture: a settings update persists');
+  const rules = await (await fetch(BASE + '/v1/rules', { headers: { authorization: 'Bearer ' + dtok } })).json();
+  check(rules.captureSettings?.captureVoice === false, 'capture: the phone reads updated settings via /v1/rules');
+  await page.goto(BASE + `/devices/${deviceId}?tab=device`, { waitUntil: 'networkidle' });
+  await sleep(600);
+  check(await page.locator('[data-testid=capture-settings]').count() > 0, 'capture: settings panel renders in the Device tab');
+  await noOverflow(page, 'device');
+
   // Today + reload-stays-on-tab
   await page.goto(BASE + `/devices/${deviceId}?tab=today`, { waitUntil: 'networkidle' });
   await sleep(800);

@@ -181,6 +181,7 @@ interface DeviceRow {
   consent_accepted_at: string | null;
   last_seen_at: string | null;
   blocked_apps: string | null;
+  capture_settings: string | null;
 }
 
 function parseBlocked(raw: string | null): string[] {
@@ -193,6 +194,42 @@ function parseBlocked(raw: string | null): string[] {
   }
 }
 
+interface CaptureSettings {
+  mediaWifiOnly: boolean;
+  capturePhotos: boolean;
+  captureVoice: boolean;
+  captureCalls: boolean;
+  maxMediaMb: number;
+}
+
+const DEFAULT_CAPTURE: CaptureSettings = {
+  mediaWifiOnly: true,
+  capturePhotos: true,
+  captureVoice: true,
+  captureCalls: true,
+  maxMediaMb: 20,
+};
+
+/** Parse stored capture settings, filling any missing field from the defaults. */
+function parseCapture(raw: string | null): CaptureSettings {
+  if (!raw) return { ...DEFAULT_CAPTURE };
+  try {
+    const v = JSON.parse(raw) as Partial<CaptureSettings>;
+    return {
+      mediaWifiOnly: typeof v.mediaWifiOnly === "boolean" ? v.mediaWifiOnly : DEFAULT_CAPTURE.mediaWifiOnly,
+      capturePhotos: typeof v.capturePhotos === "boolean" ? v.capturePhotos : DEFAULT_CAPTURE.capturePhotos,
+      captureVoice: typeof v.captureVoice === "boolean" ? v.captureVoice : DEFAULT_CAPTURE.captureVoice,
+      captureCalls: typeof v.captureCalls === "boolean" ? v.captureCalls : DEFAULT_CAPTURE.captureCalls,
+      maxMediaMb:
+        typeof v.maxMediaMb === "number" && v.maxMediaMb >= 1 && v.maxMediaMb <= 100
+          ? Math.round(v.maxMediaMb)
+          : DEFAULT_CAPTURE.maxMediaMb,
+    };
+  } catch {
+    return { ...DEFAULT_CAPTURE };
+  }
+}
+
 function toSummary(r: DeviceRow) {
   return {
     id: r.id,
@@ -202,11 +239,12 @@ function toSummary(r: DeviceRow) {
     consentAcceptedAt: r.consent_accepted_at,
     lastSeenAt: r.last_seen_at,
     blockedApps: parseBlocked(r.blocked_apps),
+    captureSettings: parseCapture(r.capture_settings),
   };
 }
 
 const DEVICE_COLS =
-  "id, name, platform, paired_at, consent_accepted_at, last_seen_at, blocked_apps";
+  "id, name, platform, paired_at, consent_accepted_at, last_seen_at, blocked_apps, capture_settings";
 
 // --- Devices ----------------------------------------------------------------
 
@@ -1022,27 +1060,42 @@ app.put("/v1/devices/:id/rules", async (c) => {
   if (!owned) return c.json({ error: "not_found" }, 404);
 
   const body = await c.req.json().catch(() => null);
-  const list = Array.isArray(body?.blockedApps) ? body.blockedApps : null;
-  if (!list) return c.json({ error: "invalid_body" }, 400);
-  const blocked = list.filter((x: unknown) => typeof x === "string").slice(0, 200);
-
-  await c.env.DB.prepare("UPDATE devices SET blocked_apps = ? WHERE id = ?")
-    .bind(JSON.stringify(blocked), deviceId)
-    .run();
-  return c.json({ blockedApps: blocked });
+  // Blocked apps and capture settings can be updated together or independently.
+  if (Array.isArray(body?.blockedApps)) {
+    const blocked = body.blockedApps.filter((x: unknown) => typeof x === "string").slice(0, 200);
+    await c.env.DB.prepare("UPDATE devices SET blocked_apps = ? WHERE id = ?")
+      .bind(JSON.stringify(blocked), deviceId)
+      .run();
+  }
+  if (body?.captureSettings && typeof body.captureSettings === "object") {
+    const merged = parseCapture(JSON.stringify(body.captureSettings));
+    await c.env.DB.prepare("UPDATE devices SET capture_settings = ? WHERE id = ?")
+      .bind(JSON.stringify(merged), deviceId)
+      .run();
+  }
+  const row = await c.env.DB.prepare("SELECT blocked_apps, capture_settings FROM devices WHERE id = ?")
+    .bind(deviceId)
+    .first<{ blocked_apps: string | null; capture_settings: string | null }>();
+  return c.json({
+    blockedApps: parseBlocked(row?.blocked_apps ?? null),
+    captureSettings: parseCapture(row?.capture_settings ?? null),
+  });
 });
 
-// The monitored device fetches its own block list.
+// The monitored device fetches its own block list + capture settings.
 app.get("/v1/rules", async (c) => {
   const token = bearer(c.req.header("authorization"));
   if (!token) return c.json({ error: "invalid_device_token" }, 401);
   const row = await c.env.DB.prepare(
-    "SELECT blocked_apps FROM devices WHERE device_token_hash = ?",
+    "SELECT blocked_apps, capture_settings FROM devices WHERE device_token_hash = ?",
   )
     .bind(await hashToken(token))
-    .first<{ blocked_apps: string | null }>();
+    .first<{ blocked_apps: string | null; capture_settings: string | null }>();
   if (!row) return c.json({ error: "invalid_device_token" }, 401);
-  return c.json({ blockedApps: parseBlocked(row.blocked_apps) });
+  return c.json({
+    blockedApps: parseBlocked(row.blocked_apps),
+    captureSettings: parseCapture(row.capture_settings),
+  });
 });
 
 // --- Remote commands (lock / unlock) ----------------------------------------

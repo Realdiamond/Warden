@@ -31,6 +31,7 @@ db.exec(`
     consent_accepted_at  TEXT,
     last_seen_at         TEXT,
     blocked_apps         TEXT,
+    capture_settings     TEXT,
     created_at           TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_devices_account ON devices(account_id);
@@ -122,6 +123,12 @@ for (const col of ["source", "dedup_key"]) {
   } catch {
     /* column already present */
   }
+}
+// Back-fill the capture_settings column on a pre-existing dev database.
+try {
+  db.exec("ALTER TABLE devices ADD COLUMN capture_settings TEXT");
+} catch {
+  /* column already present */
 }
 try {
   db.exec(

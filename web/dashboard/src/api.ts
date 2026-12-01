@@ -1,5 +1,21 @@
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
+export interface CaptureSettings {
+  mediaWifiOnly: boolean;
+  capturePhotos: boolean;
+  captureVoice: boolean;
+  captureCalls: boolean;
+  maxMediaMb: number;
+}
+
+export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
+  mediaWifiOnly: true,
+  capturePhotos: true,
+  captureVoice: true,
+  captureCalls: true,
+  maxMediaMb: 20,
+};
+
 export interface DeviceSummary {
   id: string;
   name: string | null;
@@ -8,6 +24,7 @@ export interface DeviceSummary {
   consentAcceptedAt: string | null;
   lastSeenAt: string | null;
   blockedApps?: string[];
+  captureSettings?: CaptureSettings;
 }
 
 export interface LocationPayload {
@@ -188,6 +205,11 @@ export const api = {
     req<{ blockedApps: string[] }>(`/v1/devices/${id}/rules`, {
       method: "PUT",
       body: JSON.stringify({ blockedApps }),
+    }),
+  setCaptureSettings: (id: string, captureSettings: CaptureSettings) =>
+    req<{ captureSettings: CaptureSettings }>(`/v1/devices/${id}/rules`, {
+      method: "PUT",
+      body: JSON.stringify({ captureSettings }),
     }),
   sendCommand: (id: string, type: "lock" | "unlock") =>
     req<{ id: string; type: string }>(`/v1/devices/${id}/commands`, {
