@@ -75,6 +75,7 @@ export interface StatusPayload {
     batteryUnrestricted?: boolean;
     mediaAccess?: boolean;
     allFilesAccess?: boolean;
+    diag?: string[];
   };
   appVersion?: string;
 }

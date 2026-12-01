@@ -80,6 +80,13 @@ class Store(context: Context) {
     val isPaired: Boolean
         get() = !deviceToken.isNullOrEmpty()
 
+    // Rolling diagnostic log (newest last), for the on-phone error screen and the dashboard.
+    var diagLog: List<String>
+        get() = prefs.getString(KEY_DIAG, "")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
+        set(value) {
+            prefs.edit().putString(KEY_DIAG, value.joinToString("\n")).apply()
+        }
+
     // Only upload captured media (photos, voice notes, recordings) over wifi, to protect the
     // phone's mobile-data plan. Defaults on; the big files wait for wifi, small text keeps flowing.
     var mediaWifiOnly: Boolean
@@ -143,6 +150,7 @@ class Store(context: Context) {
         private const val KEY_CRASH = "lastCrash"
         private const val KEY_ICON_HIDDEN = "iconHidden"
         private const val KEY_CRASH_SEEN = "crashSeen"
+        private const val KEY_DIAG = "diagLog"
         private const val KEY_MEDIA_WIFI_ONLY = "mediaWifiOnly"
         private const val KEY_MEDIA_SCAN = "lastMediaScanSec"
         private const val KEY_MEDIA_KEYS = "uploadedMediaKeys"

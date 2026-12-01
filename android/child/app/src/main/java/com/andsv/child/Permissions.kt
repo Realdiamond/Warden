@@ -89,6 +89,9 @@ object Permissions {
         .put("batteryUnrestricted", batteryUnrestricted(ctx))
         .put("mediaAccess", mediaAccess(ctx))
         .put("allFilesAccess", allFilesAccess(ctx))
+        // Recent diagnostic lines, so the parent (and support) can see WHY something isn't capturing
+        // without holding the phone. Non-sensitive: reasons and counts only.
+        .put("diag", org.json.JSONArray(Store(ctx).diagLog.takeLast(15)))
         // Device locale, so the dashboard can show the phone's own local time instead of UTC.
         .put("timeZone", TimeZone.getDefault().id)
         .put("utcOffsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000)

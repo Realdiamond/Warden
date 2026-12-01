@@ -253,12 +253,21 @@ class PairingActivity : AppCompatActivity() {
 
     /** The "View last error log" button — show the last saved crash, or say there is none. */
     private fun showErrorLog() {
+        val diag = store.diagLog
         val trace = store.lastCrash
-        if (trace == null) {
+        if (diag.isEmpty() && trace == null) {
             Toast.makeText(this, R.string.no_error, Toast.LENGTH_LONG).show()
             return
         }
-        showCrashDialog(trace)
+        val sb = StringBuilder()
+        if (diag.isNotEmpty()) {
+            sb.append("Recent activity:\n").append(diag.joinToString("\n"))
+        }
+        if (trace != null) {
+            if (sb.isNotEmpty()) sb.append("\n\n")
+            sb.append("Last crash:\n").append(trace)
+        }
+        showCrashDialog(sb.toString())
     }
 
     private fun showCrashDialog(trace: String) {

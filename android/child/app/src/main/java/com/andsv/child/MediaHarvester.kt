@@ -62,6 +62,9 @@ object MediaHarvester {
         // Never reach back before monitoring started: only media created from the pairing time
         // forward is collected. This skips the phone's whole old backlog, saving data and storage.
         val since = maxOf(store.lastMediaScanSec, pairedFloorSec(store))
+        if (!hasFileAccess(context)) {
+            Diag.log(context, "media", "no all-files access; WhatsApp media hidden from the gallery can't be read")
+        }
         val seen = HashSet(store.uploadedMediaKeys)
         val queueDir = File(context.filesDir, QUEUE_DIR).apply { mkdirs() }
         var watermark = since
@@ -120,11 +123,15 @@ object MediaHarvester {
     private fun drain(context: Context) {
         val store = Store(context)
         val token = store.deviceToken ?: return
-        if (store.mediaWifiOnly && !isUnmetered(context)) return // hold until wifi
         val queueDir = File(context.filesDir, QUEUE_DIR)
         val bins = queueDir.listFiles { f -> f.name.endsWith(".bin") } ?: return
+        if (store.mediaWifiOnly && !isUnmetered(context)) {
+            if (bins.isNotEmpty()) Diag.log(context, "media", "holding ${bins.size} file(s) for wifi")
+            return // hold until wifi
+        }
         val api = Api(store.baseUrl)
-        for (bin in bins.sortedBy { it.lastModified() }) {
+        var uploaded = 0
+        for (bin in bins.sortedByDescending { it.lastModified() }) {
             val base = bin.name.removeSuffix(".bin")
             val metaFile = File(queueDir, "$base.json")
             val meta = try {
@@ -156,10 +163,13 @@ object MediaHarvester {
             if (ok) {
                 bin.delete()
                 metaFile.delete()
+                uploaded += 1
             } else {
+                Diag.log(context, "media", "upload failed; ${bins.size - uploaded} file(s) still queued")
                 break // network trouble — stop, try again next cycle
             }
         }
+        if (uploaded > 0) Diag.log(context, "media", "uploaded $uploaded file(s)")
     }
 
     /** Queue a file we captured ourselves (e.g. a direct call recording), for the same upload path. */

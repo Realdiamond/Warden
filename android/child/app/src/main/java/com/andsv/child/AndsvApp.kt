@@ -20,6 +20,7 @@ class AndsvApp : Application() {
                 val store = Store(this)
                 store.lastCrash = "thread=${thread.name}\n$sw".take(5000)
                 store.crashSeen = false
+                Diag.log(this, "crash", "${throwable.javaClass.simpleName}: ${throwable.message}")
             } catch (_: Throwable) {
                 // never let the crash handler itself throw
             }

@@ -1962,6 +1962,30 @@ export function DeviceDetail() {
                 </div>
               )}
             </section>
+            {(() => {
+              const diag = statusEvt?.payload.permissions?.diag ?? [];
+              return (
+                <section className="panel" data-testid="diagnostics">
+                  <div className="panel-head">
+                    <ListChecks size={18} />
+                    <h2>Diagnostics</h2>
+                  </div>
+                  <p className="muted" style={{ marginBottom: "0.7rem" }}>
+                    Recent notes from the phone — handy for working out why something isn't capturing.
+                    Updated each time the phone checks in.
+                  </p>
+                  {diag.length === 0 ? (
+                    <p className="panel-empty">No recent notes.</p>
+                  ) : (
+                    <ul className="diag-log">
+                      {[...diag].reverse().map((line, i) => (
+                        <li key={i}>{line}</li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              );
+            })()}
             </>
           )}
         </div>

@@ -227,7 +227,16 @@ class ChatReaderService : AccessibilityService() {
                 // the single rule that separated every real message from every piece of junk in the
                 // test data (real messages always had a conversation name; junk never did).
                 chatName = extractTitle(root, pkg) ?: topTitle(lines, winBounds)
-                if (chatName.isNullOrBlank()) return
+                if (chatName.isNullOrBlank()) {
+                    // In a messaging app with visible text but no readable conversation title — the
+                    // symptom of the chat-capture bug. Log it (throttled) so it's diagnosable.
+                    val now = System.currentTimeMillis()
+                    if (lines.size > 3 && now - lastTitleMissMs > 60_000) {
+                        lastTitleMissMs = now
+                        Diag.log(applicationContext, "chat", "in $pkg but no conversation title (${lines.size} lines on screen)")
+                    }
+                    return
+                }
             } finally {
                 try {
                     root.recycle()
@@ -378,6 +387,10 @@ class ChatReaderService : AccessibilityService() {
         // from "stopped".
         @Volatile
         var lastCaptureAtMs = 0L
+
+        // Throttle for the "no conversation title" diagnostic, so it logs at most once a minute.
+        @Volatile
+        private var lastTitleMissMs = 0L
 
         // TESTING ONLY: when true, the reader sends every on-screen text node unfiltered (see the
         // RAW CAPTURE block above) instead of the normal filtered message capture. Set false for

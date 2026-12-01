@@ -85,11 +85,13 @@ class CallRecorder(private val context: Context) {
                 r.start()
                 recorder = r
                 outFile = f
+                Diag.log(context, "call", "recording started (audio source $src)")
                 return
             } catch (_: Throwable) {
                 // try the next source
             }
         }
+        Diag.log(context, "call", "could not start recording (no usable audio source on this phone)")
     }
 
     private fun stopRecording() {
