@@ -85,7 +85,7 @@ object MediaHarvester {
                     .put("mime", it.mime)
                     .put("capturedAt", Instant.ofEpochSecond(if (it.dateAddedSec > 0) it.dateAddedSec else Instant.now().epochSecond).toString())
                     .put("clientId", key)
-                if (it.whatsapp) meta.put("app", "com.whatsapp")
+                if (it.appPkg != null) meta.put("app", it.appPkg)
                 if (it.durationMs > 0) meta.put("durationSec", it.durationMs / 1000)
                 File(queueDir, "$key.json").writeText(meta.toString())
                 seen.add(key)
@@ -185,7 +185,7 @@ object MediaHarvester {
         val durationMs: Long,
         val mime: String,
         val mediaType: String,
-        val whatsapp: Boolean,
+        val appPkg: String?,
         val uri: android.net.Uri,
     )
 
@@ -222,7 +222,7 @@ object MediaHarvester {
                     if (classified == null && !images && lastCallSec > 0 &&
                         added in lastCallSec..(lastCallSec + 120)
                     ) {
-                        classified = "call" to false
+                        classified = "call" to null
                     }
                     if (classified == null) continue
                     val id = c.getLong(idI)
@@ -234,7 +234,7 @@ object MediaHarvester {
                             durationMs = if (durI >= 0) c.getLong(durI) else 0,
                             mime = (if (mimeI >= 0) c.getString(mimeI) else null) ?: "application/octet-stream",
                             mediaType = classified.first,
-                            whatsapp = classified.second,
+                            appPkg = classified.second,
                             uri = android.content.ContentUris.withAppendedId(collection, id),
                         ),
                     )
@@ -246,13 +246,20 @@ object MediaHarvester {
         return out
     }
 
-    /** Returns (mediaType, isWhatsApp) for a file we want, or null to ignore it. */
-    private fun classify(lowerPath: String, isImage: Boolean): Pair<String, Boolean>? {
-        val isWhatsApp = lowerPath.contains("whatsapp")
-        if (isImage) return if (isWhatsApp) "photo" to true else null
-        if (isWhatsApp && (lowerPath.contains("voice note") || lowerPath.endsWith(".opus"))) return "voice" to true
-        if (isCallRecording(lowerPath)) return "call" to false
+    /** Returns (mediaType, appPackage?) for a file we want, or null to ignore it. */
+    private fun classify(lowerPath: String, isImage: Boolean): Pair<String, String?>? {
+        val wa = whatsAppPkg(lowerPath)
+        if (isImage) return if (wa != null) "photo" to wa else null
+        if (wa != null && (lowerPath.contains("voice note") || lowerPath.endsWith(".opus"))) return "voice" to wa
+        if (isCallRecording(lowerPath)) return "call" to null
         return null
+    }
+
+    /** Which WhatsApp a media path belongs to, or null if it isn't WhatsApp media. */
+    private fun whatsAppPkg(lowerPath: String): String? = when {
+        lowerPath.contains("whatsapp business") || lowerPath.contains("com.whatsapp.w4b") -> "com.whatsapp.w4b"
+        lowerPath.contains("whatsapp") -> "com.whatsapp"
+        else -> null
     }
 
     private fun isCallRecording(p: String): Boolean =

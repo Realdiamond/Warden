@@ -1486,7 +1486,7 @@ export function DeviceDetail() {
             <Watchlist deviceId={id} allMatches={watchAll} onTermsChanged={loadWatchAll} />
           )}
 
-          {tab === "media" && <Media deviceId={id} items={mediaEvents} />}
+          {tab === "media" && <Media deviceId={id} items={mediaEvents} callCount={calls.length} />}
 
           {/* ------------------------------------------------------------- Location */}
           {tab === "location" && (

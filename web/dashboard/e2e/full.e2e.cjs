@@ -170,6 +170,7 @@ async function noOverflow(page, label) {
   await sleep(800);
   check(await page.locator('[data-testid=media]').count() > 0, 'media: panel renders');
   check(await page.locator('[data-testid=media-audio]').getByText('Sis Mercy').count() > 0, 'media: the captured call recording is listed');
+  check(await page.locator('[data-testid=recordings-warn]').count() === 0, 'media: no "missing recordings" warning when a recording exists');
   await noOverflow(page, 'media');
 
   // Capture settings: defaults, parent update, and the phone reads them back.

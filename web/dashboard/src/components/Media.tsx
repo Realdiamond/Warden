@@ -106,7 +106,16 @@ function AudioRow({
   );
 }
 
-export function Media({ deviceId, items }: { deviceId: string; items: EventEnvelope<MediaPayload>[] }) {
+export function Media({
+  deviceId,
+  items,
+  callCount = 0,
+}: {
+  deviceId: string;
+  items: EventEnvelope<MediaPayload>[];
+  // How many calls have been logged — used to warn when recordings aren't coming through.
+  callCount?: number;
+}) {
   // Self-contained day filter, defaulting to today (consistent with Chats / Watchlist).
   const [day, setDay] = useState<string>(() => new Date().toDateString());
 
@@ -123,6 +132,10 @@ export function Media({ deviceId, items }: { deviceId: string; items: EventEnvel
   );
   const photos = shown.filter((m) => isImage(m.payload));
   const audios = shown.filter((m) => !isImage(m.payload));
+  // Calls are happening but no recording has ever arrived — the phone's call recorder is probably
+  // off or unsupported. Surfaced so the parent isn't left guessing.
+  const hasAnyRecording = items.some((m) => m.payload.mediaType === "call");
+  const recordingsMissing = callCount > 0 && !hasAnyRecording;
 
   return (
     <section className="panel" data-testid="media">
@@ -147,6 +160,14 @@ export function Media({ deviceId, items }: { deviceId: string; items: EventEnvel
         Photos, voice notes and call recordings captured from the phone. Files upload over wifi to
         keep the phone's data plan low.
       </p>
+
+      {recordingsMissing && (
+        <div className="media-warn" data-testid="recordings-warn">
+          <strong>No call recordings yet</strong> — {callCount} call{callCount === 1 ? "" : "s"} logged but
+          nothing recorded. Turn on call recording in the phone's own dialer settings (Phone app →
+          Settings → Record calls). Some phones (e.g. Pixel) and regions don't support it.
+        </div>
+      )}
 
       {shown.length === 0 ? (
         <p className="panel-empty">
