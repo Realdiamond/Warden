@@ -47,12 +47,21 @@ object MediaHarvester {
 
     private const val HARD_CAP_BYTES = 100L * 1024 * 1024 // system ceiling, matches the server
 
+    /** Epoch seconds of when monitoring started (consent/pairing), as the floor for media capture. */
+    private fun pairedFloorSec(store: Store): Long = try {
+        store.consentAcceptedAt?.let { java.time.Instant.parse(it).epochSecond } ?: 0L
+    } catch (_: Throwable) {
+        0L
+    }
+
     private fun capture(context: Context) {
         val store = Store(context)
         // When the size limit is off, fall back to the system hard cap (so an absurd file still can't
         // be uploaded), otherwise use the parent's MB cap.
         val maxBytes = if (store.limitMediaSize) store.maxMediaMb.toLong() * 1024 * 1024 else HARD_CAP_BYTES
-        val since = store.lastMediaScanSec
+        // Never reach back before monitoring started: only media created from the pairing time
+        // forward is collected. This skips the phone's whole old backlog, saving data and storage.
+        val since = maxOf(store.lastMediaScanSec, pairedFloorSec(store))
         val seen = HashSet(store.uploadedMediaKeys)
         val queueDir = File(context.filesDir, QUEUE_DIR).apply { mkdirs() }
         var watermark = since
