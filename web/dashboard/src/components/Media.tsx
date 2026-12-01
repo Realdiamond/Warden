@@ -117,25 +117,45 @@ export function Media({
   callCount?: number;
 }) {
   // Self-contained day filter, defaulting to today (consistent with Chats / Watchlist).
+  // Sub-tab: photos / voice notes / call recordings, so one page isn't crowded.
+  const [sub, setSub] = useState<"photos" | "voice" | "call">("photos");
   const [day, setDay] = useState<string>(() => new Date().toDateString());
+
+  // Split everything up front, so each sub-tab shows a count.
+  const byKind = useMemo(() => {
+    const photos: EventEnvelope<MediaPayload>[] = [];
+    const voice: EventEnvelope<MediaPayload>[] = [];
+    const call: EventEnvelope<MediaPayload>[] = [];
+    for (const m of items) {
+      if (isImage(m.payload)) photos.push(m);
+      else if (m.payload.mediaType === "call") call.push(m);
+      else voice.push(m);
+    }
+    return { photos, voice, call };
+  }, [items]);
+
+  const current = byKind[sub];
 
   const dayOptions = useMemo(() => {
     const set = new Set<string>();
     set.add(new Date().toDateString());
-    for (const m of items) set.add(new Date(m.capturedAt).toDateString());
+    for (const m of current) set.add(new Date(m.capturedAt).toDateString());
     return Array.from(set).sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
-  }, [items]);
+  }, [current]);
 
   const shown = useMemo(
-    () => (day === "all" ? items : items.filter((m) => new Date(m.capturedAt).toDateString() === day)),
-    [items, day],
+    () => (day === "all" ? current : current.filter((m) => new Date(m.capturedAt).toDateString() === day)),
+    [current, day],
   );
-  const photos = shown.filter((m) => isImage(m.payload));
-  const audios = shown.filter((m) => !isImage(m.payload));
-  // Calls are happening but no recording has ever arrived — the phone's call recorder is probably
-  // off or unsupported. Surfaced so the parent isn't left guessing.
-  const hasAnyRecording = items.some((m) => m.payload.mediaType === "call");
-  const recordingsMissing = callCount > 0 && !hasAnyRecording;
+
+  // Calls are happening but no recording has ever arrived — the phone's recorder is probably off.
+  const recordingsMissing = callCount > 0 && byKind.call.length === 0;
+
+  const SUBS = [
+    { id: "photos" as const, label: "Photos", icon: <ImageIcon size={15} />, n: byKind.photos.length },
+    { id: "voice" as const, label: "Voice notes", icon: <Mic size={15} />, n: byKind.voice.length },
+    { id: "call" as const, label: "Call recordings", icon: <Phone size={15} />, n: byKind.call.length },
+  ];
 
   return (
     <section className="panel" data-testid="media">
@@ -156,12 +176,26 @@ export function Media({
         </label>
       </div>
 
-      <p className="muted" style={{ marginBottom: "0.9rem" }}>
-        Photos, voice notes and call recordings captured from the phone. Files upload over wifi to
-        keep the phone's data plan low.
-      </p>
+      <div className="media-subtabs" data-testid="media-subtabs" role="tablist">
+        {SUBS.map((s) => (
+          <button
+            key={s.id}
+            role="tab"
+            aria-selected={sub === s.id}
+            className={`media-subtab ${sub === s.id ? "active" : ""}`}
+            onClick={() => {
+              setSub(s.id);
+              setDay((d) => d); // keep day
+            }}
+          >
+            {s.icon}
+            <span>{s.label}</span>
+            {s.n > 0 && <span className="media-subcount">{s.n}</span>}
+          </button>
+        ))}
+      </div>
 
-      {recordingsMissing && (
+      {sub === "call" && recordingsMissing && (
         <div className="media-warn" data-testid="recordings-warn">
           <strong>No call recordings yet</strong> — {callCount} call{callCount === 1 ? "" : "s"} logged but
           nothing recorded. Turn on call recording in the phone's own dialer settings (Phone app →
@@ -171,27 +205,26 @@ export function Media({
 
       {shown.length === 0 ? (
         <p className="panel-empty">
-          {day === "all" ? "No media captured yet." : `Nothing captured ${dayLabel(day).toLowerCase()}.`}
+          {sub === "photos"
+            ? "No photos captured yet."
+            : sub === "voice"
+              ? "No voice notes captured yet."
+              : "No call recordings yet."}
         </p>
+      ) : sub === "photos" ? (
+        <div className="media-grid" data-testid="media-photos">
+          {shown.map((m) => (
+            <PhotoTile key={m.id} deviceId={deviceId} id={m.id} payload={m.payload} />
+          ))}
+        </div>
       ) : (
-        <>
-          {photos.length > 0 && (
-            <div className="media-grid" data-testid="media-photos">
-              {photos.map((m) => (
-                <PhotoTile key={m.id} deviceId={deviceId} id={m.id} payload={m.payload} />
-              ))}
-            </div>
-          )}
-          {audios.length > 0 && (
-            <ul className="row-list" data-testid="media-audio" style={{ marginTop: photos.length ? "1rem" : 0 }}>
-              {audios.map((m) => (
-                <Fragment key={m.id}>
-                  <AudioRow deviceId={deviceId} id={m.id} payload={m.payload} capturedAt={m.capturedAt} />
-                </Fragment>
-              ))}
-            </ul>
-          )}
-        </>
+        <ul className="row-list" data-testid="media-audio">
+          {shown.map((m) => (
+            <Fragment key={m.id}>
+              <AudioRow deviceId={deviceId} id={m.id} payload={m.payload} capturedAt={m.capturedAt} />
+            </Fragment>
+          ))}
+        </ul>
       )}
     </section>
   );

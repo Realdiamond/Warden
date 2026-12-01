@@ -1709,6 +1709,47 @@ input:focus {
   line-height: 1.45;
 }
 
+/* Media sub-tabs (Photos / Voice notes / Call recordings). */
+.media-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+.media-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.media-subtab.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-ink);
+}
+.media-subcount {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 0.3rem;
+  border-radius: var(--r-full);
+  background: var(--sunk);
+  color: var(--ink-2);
+  font-size: 0.72rem;
+}
+.media-subtab.active .media-subcount {
+  background: var(--primary-wash);
+  color: var(--primary);
+}
+
 /* Media gallery */
 .media-grid {
   display: grid;

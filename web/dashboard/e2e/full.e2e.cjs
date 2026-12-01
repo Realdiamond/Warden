@@ -172,7 +172,11 @@ async function noOverflow(page, label) {
   await page.goto(BASE + `/devices/${deviceId}?tab=media`, { waitUntil: 'networkidle' });
   await sleep(800);
   check(await page.locator('[data-testid=media]').count() > 0, 'media: panel renders');
-  check(await page.locator('[data-testid=media-audio]').getByText('Sis Mercy').count() > 0, 'media: the captured call recording is listed');
+  check(await page.locator('[data-testid=media-subtabs] .media-subtab').count() === 3, 'media: has Photos / Voice / Call sub-tabs');
+  // The seeded call recording lives under the "Call recordings" sub-tab now.
+  await page.locator('.media-subtab', { hasText: 'Call recordings' }).click();
+  await sleep(400);
+  check(await page.locator('[data-testid=media-audio]').getByText('Sis Mercy').count() > 0, 'media: call recording shows under its own sub-tab');
   check(await page.locator('[data-testid=recordings-warn]').count() === 0, 'media: no "missing recordings" warning when a recording exists');
   await noOverflow(page, 'media');
 
