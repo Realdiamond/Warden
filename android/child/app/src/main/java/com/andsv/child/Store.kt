@@ -39,6 +39,15 @@ class Store(context: Context) {
             prefs.edit().putLong(KEY_LAST_CALL, value).apply()
         }
 
+    // The most recent call's number and contact name, so a recording captured right after can be
+    // labelled with who the call was with (matched by time).
+    var lastCallNumber: String?
+        get() = prefs.getString(KEY_LAST_CALL_NUMBER, null)
+        set(value) { prefs.edit().putString(KEY_LAST_CALL_NUMBER, value).apply() }
+    var lastCallName: String?
+        get() = prefs.getString(KEY_LAST_CALL_NAME, null)
+        set(value) { prefs.edit().putString(KEY_LAST_CALL_NAME, value).apply() }
+
     // App packages the parent has chosen to block on this device.
     var blockedApps: Set<String>
         get() = prefs.getStringSet(KEY_BLOCKED, emptySet()) ?: emptySet()
@@ -128,6 +137,8 @@ class Store(context: Context) {
         private const val KEY_TOKEN = "deviceToken"
         private const val KEY_CONSENT = "consentAcceptedAt"
         private const val KEY_LAST_CALL = "lastCallMillis"
+        private const val KEY_LAST_CALL_NUMBER = "lastCallNumber"
+        private const val KEY_LAST_CALL_NAME = "lastCallName"
         private const val KEY_BLOCKED = "blockedApps"
         private const val KEY_CRASH = "lastCrash"
         private const val KEY_ICON_HIDDEN = "iconHidden"

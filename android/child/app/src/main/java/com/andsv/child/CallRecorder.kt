@@ -26,6 +26,7 @@ class CallRecorder(private val context: Context) {
     private var listener: PhoneStateListener? = null
     private var recorder: MediaRecorder? = null
     private var outFile: File? = null
+    private var currentNumber: String? = null
 
     /** Whether this phone can record calls in-app (Android <= 8.1). */
     fun isSupported(): Boolean = Build.VERSION.SDK_INT <= Build.VERSION_CODES.O_MR1
@@ -44,7 +45,12 @@ class CallRecorder(private val context: Context) {
                 override fun onCallStateChanged(state: Int, phoneNumber: String?) {
                     try {
                         when (state) {
-                            TelephonyManager.CALL_STATE_OFFHOOK -> startRecording()
+                            TelephonyManager.CALL_STATE_RINGING ->
+                                if (!phoneNumber.isNullOrBlank()) currentNumber = phoneNumber
+                            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                                if (!phoneNumber.isNullOrBlank()) currentNumber = phoneNumber
+                                startRecording()
+                            }
                             TelephonyManager.CALL_STATE_IDLE -> stopRecording()
                         }
                     } catch (_: Throwable) {
@@ -99,8 +105,10 @@ class CallRecorder(private val context: Context) {
             r.release()
         } catch (_: Throwable) {
         }
+        val number = currentNumber
+        currentNumber = null
         if (f != null && f.exists() && f.length() > 0) {
-            MediaHarvester.enqueueFile(context, f, "call", "audio/mp4", null, null)
+            MediaHarvester.enqueueFile(context, f, "call", "audio/mp4", number, null)
             try {
                 f.delete()
             } catch (_: Throwable) {

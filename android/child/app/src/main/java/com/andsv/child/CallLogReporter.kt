@@ -39,6 +39,8 @@ class CallLogReporter(private val context: Context, private val store: Store) {
         } ?: return@withContext
 
         var maxDate = since
+        var newestNumber: String? = null
+        var newestName: String? = null
 
         cursor.use { c ->
             val numberIdx = c.getColumnIndex(CallLog.Calls.NUMBER)
@@ -53,7 +55,11 @@ class CallLogReporter(private val context: Context, private val store: Store) {
                 val type = if (typeIdx >= 0) c.getInt(typeIdx) else 0
                 val date = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
                 val duration = if (durationIdx >= 0) c.getLong(durationIdx) else 0L
-                if (date > maxDate) maxDate = date
+                if (date >= maxDate) {
+                    maxDate = date
+                    newestNumber = number
+                    newestName = name
+                }
 
                 val direction = when (type) {
                     CallLog.Calls.INCOMING_TYPE -> "incoming"
@@ -66,6 +72,12 @@ class CallLogReporter(private val context: Context, private val store: Store) {
             }
         }
 
-        if (maxDate > since) store.lastCallMillis = maxDate
+        if (maxDate > since) {
+            store.lastCallMillis = maxDate
+            // Remember who the latest call was with, so a recording saved right after it can be
+            // labelled by the harvester (matched on time).
+            store.lastCallNumber = newestNumber
+            store.lastCallName = newestName
+        }
     }
 }

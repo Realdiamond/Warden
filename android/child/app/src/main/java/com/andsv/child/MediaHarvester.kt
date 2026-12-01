@@ -100,6 +100,10 @@ object MediaHarvester {
                     .put("clientId", key)
                 if (it.appPkg != null) meta.put("app", it.appPkg)
                 if (it.durationMs > 0) meta.put("durationSec", it.durationMs / 1000)
+                // Label a call recording with who the call was with, when it lands right after a call.
+                if (it.mediaType == "call" && lastCallSec > 0 && it.dateAddedSec in lastCallSec..(lastCallSec + 180)) {
+                    (store.lastCallName ?: store.lastCallNumber)?.let { who -> meta.put("name", who) }
+                }
                 File(queueDir, "$key.json").writeText(meta.toString())
                 seen.add(key)
                 count += 1
