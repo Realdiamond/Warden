@@ -130,12 +130,14 @@ class Api(private val baseUrl: String) {
     }
 
     /** Fetches the block list the parent set for this device, or null on failure. */
-    suspend fun getRules(token: String): Set<String>? = withContext(Dispatchers.IO) {
+    suspend fun getRules(token: String): Rules? = withContext(Dispatchers.IO) {
         val (code, text) = get("/v1/rules", token)
         if (code !in 200..299) return@withContext null
         try {
-            val arr = JSONObject(text).optJSONArray("blockedApps") ?: return@withContext emptySet()
-            (0 until arr.length()).map { arr.getString(it) }.toSet()
+            val j = JSONObject(text)
+            val arr = j.optJSONArray("blockedApps")
+            val blocked = if (arr != null) (0 until arr.length()).map { arr.getString(it) }.toSet() else emptySet()
+            Rules(blocked, j.optJSONObject("captureSettings"))
         } catch (e: Exception) {
             null
         }
@@ -260,3 +262,6 @@ sealed class PairResult {
     data class Success(val deviceId: String, val deviceToken: String) : PairResult()
     data class Failure(val httpCode: Int, val error: String) : PairResult()
 }
+
+/** The device's server-side rules: which apps are blocked, and the parent's capture settings. */
+data class Rules(val blockedApps: Set<String>, val captureSettings: JSONObject?)

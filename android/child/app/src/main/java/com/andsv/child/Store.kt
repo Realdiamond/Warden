@@ -96,6 +96,29 @@ class Store(context: Context) {
             prefs.edit().putStringSet(KEY_MEDIA_KEYS, trimmed).apply()
         }
 
+    // Which media types the parent wants captured, and the size cap (mirrors the dashboard toggles).
+    var capturePhotos: Boolean
+        get() = prefs.getBoolean(KEY_CAP_PHOTOS, true)
+        set(value) { prefs.edit().putBoolean(KEY_CAP_PHOTOS, value).apply() }
+    var captureVoice: Boolean
+        get() = prefs.getBoolean(KEY_CAP_VOICE, true)
+        set(value) { prefs.edit().putBoolean(KEY_CAP_VOICE, value).apply() }
+    var captureCalls: Boolean
+        get() = prefs.getBoolean(KEY_CAP_CALLS, true)
+        set(value) { prefs.edit().putBoolean(KEY_CAP_CALLS, value).apply() }
+    var maxMediaMb: Int
+        get() = prefs.getInt(KEY_CAP_MAX_MB, 20)
+        set(value) { prefs.edit().putInt(KEY_CAP_MAX_MB, value.coerceIn(1, 100)).apply() }
+
+    /** Adopt capture settings pushed from the parent (via /v1/rules). Missing fields keep current. */
+    fun applyCaptureSettings(json: org.json.JSONObject) {
+        if (json.has("mediaWifiOnly")) mediaWifiOnly = json.optBoolean("mediaWifiOnly", mediaWifiOnly)
+        if (json.has("capturePhotos")) capturePhotos = json.optBoolean("capturePhotos", capturePhotos)
+        if (json.has("captureVoice")) captureVoice = json.optBoolean("captureVoice", captureVoice)
+        if (json.has("captureCalls")) captureCalls = json.optBoolean("captureCalls", captureCalls)
+        if (json.has("maxMediaMb")) maxMediaMb = json.optInt("maxMediaMb", maxMediaMb)
+    }
+
     companion object {
         private const val KEY_BASE_URL = "baseUrl"
         private const val KEY_TOKEN = "deviceToken"
@@ -108,6 +131,10 @@ class Store(context: Context) {
         private const val KEY_MEDIA_WIFI_ONLY = "mediaWifiOnly"
         private const val KEY_MEDIA_SCAN = "lastMediaScanSec"
         private const val KEY_MEDIA_KEYS = "uploadedMediaKeys"
+        private const val KEY_CAP_PHOTOS = "capturePhotos"
+        private const val KEY_CAP_VOICE = "captureVoice"
+        private const val KEY_CAP_CALLS = "captureCalls"
+        private const val KEY_CAP_MAX_MB = "maxMediaMb"
 
         // The deployed API. Overridable on the pairing screen during testing.
         const val DEFAULT_BASE_URL = "https://andsv-api.homegoing.workers.dev"

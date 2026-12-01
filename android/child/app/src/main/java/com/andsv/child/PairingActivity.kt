@@ -293,6 +293,12 @@ class PairingActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             needed.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
+        // On Android 8.1 and below we can record calls directly, which needs the microphone and
+        // phone state. On 9+ these aren't requested (recording is harvested from the phone's recorder).
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.O_MR1) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+            needed.add(Manifest.permission.READ_PHONE_STATE)
+        }
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
