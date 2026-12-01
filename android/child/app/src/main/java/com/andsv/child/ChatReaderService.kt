@@ -216,16 +216,18 @@ class ChatReaderService : AccessibilityService() {
             val chatName: String?
             val lines = ArrayList<Line>()
             try {
-                chatName = extractTitle(root, pkg)
-                // Only capture when we're inside an open conversation (we found its name). No name
-                // means we're on a chat list, a feed, a profile or settings — not messages. This is
-                // the single rule that separated every real message from every piece of junk in the
-                // test data (real messages always had a conversation name; junk never did).
-                if (chatName.isNullOrBlank()) return
                 val winBounds = Rect()
                 root.getBoundsInScreen(winBounds)
                 val midX = if (winBounds.width() > 0) winBounds.centerX() else 540
                 collectLines(root, midX, lines)
+                // The conversation name: the exact title view-id, else (if the app changed its ids)
+                // the topmost short label on screen, which is the contact name in the toolbar.
+                // Only capture when we're inside an open conversation (we found its name). No name
+                // means we're on a chat list, a feed, a profile or settings — not messages. This is
+                // the single rule that separated every real message from every piece of junk in the
+                // test data (real messages always had a conversation name; junk never did).
+                chatName = extractTitle(root, pkg) ?: topTitle(lines, winBounds)
+                if (chatName.isNullOrBlank()) return
             } finally {
                 try {
                     root.recycle()
@@ -279,6 +281,18 @@ class ChatReaderService : AccessibilityService() {
         if (instance === this) instance = null
         scope.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * Fallback conversation name when the title view-id can't be read: the topmost short text label
+     * on screen (the contact name sits in the toolbar at the very top), excluding time stamps.
+     */
+    private fun topTitle(lines: List<Line>, win: Rect): String? {
+        val cut = win.top + (win.height() * 0.18).toInt()
+        return lines
+            .filter { !it.isTime && it.text.length in 1..40 && it.top <= cut && !NOISE.matches(it.text) }
+            .minByOrNull { it.top }
+            ?.text
     }
 
     private fun extractTitle(root: AccessibilityNodeInfo, pkg: String): String? {
@@ -401,6 +415,7 @@ class ChatReaderService : AccessibilityService() {
         // Chat title (contact/group name) view ids.
         private val TITLE_IDS = listOf(
             "com.whatsapp:id/conversation_contact_name",
+            "com.whatsapp.w4b:id/conversation_contact_name",
             "org.telegram.messenger:id/action_bar_title",
             "com.instagram.android:id/thread_title",
             "org.thoughtcrime.securesms:id/conversation_title",

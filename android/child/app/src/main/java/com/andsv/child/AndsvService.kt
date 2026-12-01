@@ -299,13 +299,17 @@ class AndsvService : Service() {
             if (!Geocoder.isPresent()) return null
             val addresses = Geocoder(this, Locale.getDefault()).getFromLocation(lat, lon, 1)
             val a = addresses?.firstOrNull() ?: return null
-            // Prefer "neighbourhood, city"; fall back to feature/street/admin area as available.
-            val local = a.subLocality ?: a.locality ?: a.featureName ?: a.thoroughfare
-            val area = a.locality ?: a.subAdminArea ?: a.adminArea
-            val parts = listOfNotNull(local, area).distinct()
+            // Build the most specific name available: street/place, then neighbourhood, then city —
+            // so it reads like a searchable address ("Oba Adesida Rd, Akure") rather than just the
+            // city. Fall back to the geocoder's full formatted line, then admin area/country.
+            val street = a.thoroughfare ?: a.featureName
+            val neighbourhood = a.subLocality
+            val city = a.locality ?: a.subAdminArea ?: a.adminArea
+            val parts = listOfNotNull(street, neighbourhood, city).distinct()
             when {
-                parts.isEmpty() -> a.adminArea ?: a.countryName
-                else -> parts.joinToString(", ")
+                parts.isNotEmpty() -> parts.joinToString(", ")
+                a.maxAddressLineIndex >= 0 -> a.getAddressLine(0)
+                else -> a.adminArea ?: a.countryName
             }
         } catch (_: Throwable) {
             null

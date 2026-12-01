@@ -155,6 +155,9 @@ async function noOverflow(page, label) {
   const locText = await page.locator('[data-testid=latest-loc]').innerText().catch(() => '');
   check(/Ikeja, Lagos/.test(locText), 'location: shows the reverse-geocoded place name');
   check(/within 12 m/.test(locText), 'location: shows the accuracy radius');
+  check(await page.locator('[data-testid=latest-loc] .maps-link').count() > 0, 'location: has an Open in Google Maps link');
+  check(await page.locator('.map-expand').count() > 0, 'location: map has a full-screen button');
+  check(await page.locator('[data-testid=loc-history] .loc-hist-main').count() > 0, 'location: history rows are clickable (show on map)');
   // Geofences: detection via API, plus the safe-zones panel and the activity log.
   const gf = await (await fetch(BASE + `/v1/devices/${deviceId}/events?kind=geofence`, { headers: H(acct) })).json();
   check((gf.events || []).some(x => x.payload.transition === 'enter' && x.payload.zoneName === 'School'),

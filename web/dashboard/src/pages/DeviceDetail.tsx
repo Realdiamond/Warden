@@ -464,6 +464,8 @@ export function DeviceDetail() {
   const [pendingCenter, setPendingCenter] = useState<{ lat: number; lon: number } | null>(null);
   const [zoneName, setZoneName] = useState("");
   const [zoneRadius, setZoneRadius] = useState(150);
+  // A location point to center the map on (set when a history row is clicked). nonce forces re-focus.
+  const [mapFocus, setMapFocus] = useState<{ lat: number; lon: number; nonce: number } | null>(null);
   const [usage, setUsage] = useState<UsageRow[]>([]);
   // Chats (on-screen reader) and Alerts (notifications) are loaded as two independent lists from
   // their own source-filtered queries, each loaded in full — never a shared budget, so a flood of
@@ -1513,6 +1515,15 @@ export function DeviceDetail() {
                         : `Latest: ${latest.payload.lat.toFixed(5)}, ${latest.payload.lon.toFixed(5)}`}
                       {latest.payload.accuracyM ? ` · within ${Math.round(latest.payload.accuracyM)} m` : ""} · at{" "}
                       {new Date(latest.capturedAt).toLocaleString()}
+                      {" · "}
+                      <a
+                        className="maps-link"
+                        href={`https://www.google.com/maps/search/?api=1&query=${latest.payload.lat},${latest.payload.lon}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open in Google Maps
+                      </a>
                     </p>
                   </div>
                 ) : (
@@ -1524,6 +1535,7 @@ export function DeviceDetail() {
                   placingRadius={placing ? zoneRadius : null}
                   pendingCenter={pendingCenter}
                   onPick={(lat, lon) => setPendingCenter({ lat, lon })}
+                  focus={mapFocus}
                 />
               </section>
 
@@ -1647,11 +1659,31 @@ export function DeviceDetail() {
                 {events.length === 0 ? (
                   <p className="panel-empty">Nothing yet.</p>
                 ) : (
-                  <ul className="history-list">
+                  <ul className="history-list" data-testid="loc-history">
                     {events.map((e) => (
-                      <li key={e.id}>
-                        {new Date(e.capturedAt).toLocaleString()}:{" "}
-                        {e.payload.place ?? `${e.payload.lat.toFixed(5)}, ${e.payload.lon.toFixed(5)}`}
+                      <li key={e.id} className="loc-hist-row">
+                        <button
+                          className="loc-hist-main"
+                          onClick={() => {
+                            setMapFocus({ lat: e.payload.lat, lon: e.payload.lon, nonce: Date.now() });
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                          title="Show on the map"
+                        >
+                          <span className="loc-hist-place">
+                            {e.payload.place ?? `${e.payload.lat.toFixed(5)}, ${e.payload.lon.toFixed(5)}`}
+                          </span>
+                          <span className="loc-hist-time">{new Date(e.capturedAt).toLocaleString()}</span>
+                        </button>
+                        <a
+                          className="maps-link loc-hist-maps"
+                          href={`https://www.google.com/maps/search/?api=1&query=${e.payload.lat},${e.payload.lon}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Open in Google Maps"
+                        >
+                          <MapPin size={14} />
+                        </a>
                       </li>
                     ))}
                   </ul>
