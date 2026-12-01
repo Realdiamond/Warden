@@ -24,9 +24,9 @@ database_id = "351054b1-7040-496b-906e-a271337eb094"
 #   1. Create the bucket:  wrangler r2 bucket create andsv-media
 #      (needs R2 enabled on the account + "Workers R2 Storage: Edit" on the API token)
 #   2. Uncomment the three lines below and deploy.
-# [[r2_buckets]]
-# binding = "MEDIA"
-# bucket_name = "andsv-media"
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "andsv-media"
 
 # The dashboard is bundled into the Worker script itself (see scripts/bundle-dashboard.mjs,
 # run automatically by `pnpm deploy`), so there is no separate asset upload.
