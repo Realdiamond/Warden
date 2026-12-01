@@ -21,6 +21,7 @@
     <string name="grant_usage">Grant usage access (needed for app-usage monitoring)</string>
     <string name="grant_notifications">Grant notification access (needed for message monitoring)</string>
     <string name="grant_accessibility">Grant accessibility access (read chats as they are opened)</string>
+    <string name="grant_all_files">Grant all-files access (collect WhatsApp photos, voice notes and recordings)</string>
     <string name="accessibility_description">Reads messages from the screen with consent.</string>
     <string name="allow_screen">Allow screen sharing</string>
     <string name="screen_channel">Screen sharing</string>

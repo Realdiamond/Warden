@@ -47,6 +47,21 @@ object Permissions {
         return pm.isIgnoringBatteryOptimizations(ctx.packageName)
     }
 
+    /**
+     * Whether the app can read all files, which is needed to reach WhatsApp media that the gallery
+     * index can't see (WhatsApp hides it with a .nomedia marker by default). On Android 11+ this is
+     * the "All files access" special permission; on older versions, plain storage read covers it.
+     */
+    fun allFilesAccess(ctx: Context): Boolean {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            android.os.Environment.isExternalStorageManager()
+        } else {
+            @Suppress("DEPRECATION")
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     /** Whether media read is granted (needed to harvest photos, voice notes and call recordings). */
     fun mediaAccess(ctx: Context): Boolean {
         val perms = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
@@ -73,6 +88,7 @@ object Permissions {
         .put("notificationsRunning", MessageListener.alive)
         .put("batteryUnrestricted", batteryUnrestricted(ctx))
         .put("mediaAccess", mediaAccess(ctx))
+        .put("allFilesAccess", allFilesAccess(ctx))
         // Device locale, so the dashboard can show the phone's own local time instead of UTC.
         .put("timeZone", TimeZone.getDefault().id)
         .put("utcOffsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000)

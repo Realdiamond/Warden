@@ -62,21 +62,23 @@ object MediaHarvester {
         // audio file right after a call — so we also treat any new audio within ~2 min of the last
         // call as a recording, regardless of its folder.
         val lastCallSec = store.lastCallMillis / 1000
-        val items = (collect(context, true, since, lastCallSec) + collect(context, false, since, lastCallSec))
-            .sortedBy { it.dateAddedSec }
+        // MediaStore finds media the gallery can see; the direct scan also reaches WhatsApp media
+        // hidden from the gallery (.nomedia), when all-files access is granted. Deduped by key.
+        val items = (
+            collect(context, true, since, lastCallSec) +
+                collect(context, false, since, lastCallSec) +
+                collectDirect(context, since, lastCallSec)
+            ).sortedBy { it.dateAddedSec }
+        val keysThisRun = HashSet<String>()
         for (it in items) {
             if (count >= MAX_PER_SCAN) break
             watermark = maxOf(watermark, it.dateAddedSec)
             if (!wantType(store, it.mediaType)) continue
             val key = "m_${it.size}_${sanitize(it.path)}"
-            if (it.size <= 0 || it.size > maxBytes || key in seen) continue
+            if (it.size <= 0 || it.size > maxBytes || key in seen || !keysThisRun.add(key)) continue
             if (queueDir.listFiles()?.size ?: 0 >= QUEUE_MAX_FILES) break
 
-            val bytes = try {
-                context.contentResolver.openInputStream(it.uri)?.use { s -> s.readBytes() }
-            } catch (_: Throwable) {
-                null
-            } ?: continue
+            val bytes = readItemBytes(context, it) ?: continue
 
             try {
                 File(queueDir, "$key.bin").writeBytes(bytes)
@@ -186,8 +188,16 @@ object MediaHarvester {
         val mime: String,
         val mediaType: String,
         val appPkg: String?,
-        val uri: android.net.Uri,
+        val uri: android.net.Uri?, // set for MediaStore items
+        val file: File? = null, // set for direct file-scan items (reaches .nomedia-hidden media)
     )
+
+    private fun readItemBytes(context: Context, it: Item): ByteArray? = try {
+        if (it.file != null) it.file.readBytes()
+        else it.uri?.let { u -> context.contentResolver.openInputStream(u)?.use { s -> s.readBytes() } }
+    } catch (_: Throwable) {
+        null
+    }
 
     private fun collect(context: Context, images: Boolean, since: Long, lastCallSec: Long): List<Item> {
         val out = ArrayList<Item>()
@@ -244,6 +254,103 @@ object MediaHarvester {
             // missing permission or OEM MediaStore quirk
         }
         return out
+    }
+
+    // Folders scanned directly (bypassing the gallery index). Covers WhatsApp/Business media and the
+    // common OEM call-recorder locations. Direct access reaches media WhatsApp hides with .nomedia.
+    private val DIRECT_ROOTS = listOf(
+        "Android/media/com.whatsapp/WhatsApp/Media",
+        "Android/media/com.whatsapp.w4b/WhatsApp Business/Media",
+        "WhatsApp/Media",
+        "WhatsApp Business/Media",
+        "Recordings",
+        "Call",
+        "Sounds",
+        "Record",
+        "Music/Recordings",
+        "MIUI/sound_recorder",
+    )
+
+    /** Can we read files directly? All-files access on 11+, or storage read below that. */
+    private fun hasFileAccess(context: Context): Boolean = try {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            android.os.Environment.isExternalStorageManager()
+        } else {
+            context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** Walk the known media folders directly, catching files the gallery index can't see. */
+    private fun collectDirect(context: Context, since: Long, lastCallSec: Long): List<Item> {
+        val out = ArrayList<Item>()
+        if (!hasFileAccess(context)) return out
+        val base = try {
+            android.os.Environment.getExternalStorageDirectory()
+        } catch (_: Throwable) {
+            null
+        } ?: return out
+        for (rel in DIRECT_ROOTS) {
+            val dir = File(base, rel)
+            if (dir.isDirectory) walk(dir, since, lastCallSec, out, 0)
+            if (out.size > 400) break
+        }
+        return out
+    }
+
+    private fun walk(dir: File, since: Long, lastCallSec: Long, out: MutableList<Item>, depth: Int) {
+        if (depth > 5 || out.size > 400) return
+        val children = dir.listFiles() ?: return
+        for (f in children) {
+            if (out.size > 400) return
+            if (f.isDirectory) {
+                walk(f, since, lastCallSec, out, depth + 1)
+                continue
+            }
+            val modSec = f.lastModified() / 1000
+            if (modSec <= since) continue
+            val lower = f.absolutePath.lowercase()
+            val image = isImageExt(lower)
+            val audio = isAudioExt(lower)
+            if (!image && !audio) continue
+            var classified = classify(lower, image)
+            if (classified == null && audio && lastCallSec > 0 && modSec in lastCallSec..(lastCallSec + 120)) {
+                classified = "call" to null
+            }
+            if (classified == null) continue
+            out.add(
+                Item(
+                    path = f.absolutePath,
+                    size = f.length(),
+                    dateAddedSec = modSec,
+                    durationMs = 0,
+                    mime = mimeOf(lower),
+                    mediaType = classified.first,
+                    appPkg = classified.second,
+                    uri = null,
+                    file = f,
+                ),
+            )
+        }
+    }
+
+    private fun isImageExt(p: String) = p.endsWith(".jpg") || p.endsWith(".jpeg") || p.endsWith(".png") || p.endsWith(".webp")
+    private fun isAudioExt(p: String) =
+        p.endsWith(".opus") || p.endsWith(".ogg") || p.endsWith(".mp3") || p.endsWith(".m4a") ||
+            p.endsWith(".aac") || p.endsWith(".amr") || p.endsWith(".wav") || p.endsWith(".3gp")
+
+    private fun mimeOf(p: String): String = when {
+        p.endsWith(".jpg") || p.endsWith(".jpeg") -> "image/jpeg"
+        p.endsWith(".png") -> "image/png"
+        p.endsWith(".webp") -> "image/webp"
+        p.endsWith(".opus") || p.endsWith(".ogg") -> "audio/ogg"
+        p.endsWith(".mp3") -> "audio/mpeg"
+        p.endsWith(".m4a") || p.endsWith(".aac") -> "audio/mp4"
+        p.endsWith(".amr") -> "audio/amr"
+        p.endsWith(".wav") -> "audio/wav"
+        else -> "application/octet-stream"
     }
 
     /** Returns (mediaType, appPackage?) for a file we want, or null to ignore it. */

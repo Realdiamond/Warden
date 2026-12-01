@@ -113,6 +113,14 @@ class PairingActivity : AppCompatActivity() {
             binding.accessibilityButton.visibility = View.GONE
         }
 
+        // All-files access, so WhatsApp media hidden from the gallery can still be collected.
+        if (paired && !Permissions.allFilesAccess(this)) {
+            binding.allFilesButton.visibility = View.VISIBLE
+            binding.allFilesButton.setOnClickListener { openAllFilesAccess() }
+        } else {
+            binding.allFilesButton.visibility = View.GONE
+        }
+
         if (paired) {
             binding.screenShareButton.visibility = View.VISIBLE
             binding.screenShareButton.setOnClickListener {
@@ -276,6 +284,27 @@ class PairingActivity : AppCompatActivity() {
             StatusTone.NEUTRAL -> R.color.ink_dim
         }
         binding.status.setTextColor(ContextCompat.getColor(this, colorRes))
+    }
+
+    /** Open the "All files access" screen for Andsv (or request storage read on older Android). */
+    private fun openAllFilesAccess() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                        .setData(android.net.Uri.parse("package:$packageName")),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                foregroundPermissions.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
+            }
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            } catch (_: Exception) {
+                // nothing else to try
+            }
+        }
     }
 
     private fun ensureLocationPermissions() {

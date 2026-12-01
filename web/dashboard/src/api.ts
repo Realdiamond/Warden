@@ -73,6 +73,8 @@ export interface StatusPayload {
     accessibilityRunning?: boolean;
     notificationsRunning?: boolean;
     batteryUnrestricted?: boolean;
+    mediaAccess?: boolean;
+    allFilesAccess?: boolean;
   };
   appVersion?: string;
 }

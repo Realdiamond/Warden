@@ -156,6 +156,15 @@
                 android:visibility="gone" />
 
             <Button
+                android:id="@+id/allFilesButton"
+                style="@style/Widget.Andsv.Button.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/grant_all_files"
+                android:visibility="gone" />
+
+            <Button
                 android:id="@+id/screenShareButton"
                 style="@style/Widget.Andsv.Button.Secondary"
                 android:layout_width="match_parent"

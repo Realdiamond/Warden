@@ -363,7 +363,8 @@ type PermKey =
   | "deviceAdmin"
   | "notifications"
   | "accessibility"
-  | "batteryUnrestricted";
+  | "batteryUnrestricted"
+  | "allFilesAccess";
 type RunKey = "accessibilityRunning" | "notificationsRunning";
 
 const STALLED_NOTE =
@@ -399,6 +400,13 @@ const CAPABILITIES: { key: PermKey; runKey?: RunKey; name: string; desc: string;
     desc: "Read chats in WhatsApp, Snapchat, TikTok and similar apps",
     steps:
       "On the phone: Settings → Accessibility → Andsv → turn On. If it’s greyed out: Settings → Apps → Andsv → ⋮ → Allow restricted settings, then try again.",
+  },
+  {
+    key: "allFilesAccess",
+    name: "Media files access",
+    desc: "Collect WhatsApp photos, voice notes and recordings (even when WhatsApp hides them from the gallery)",
+    steps:
+      "On the phone, open Andsv and tap “Grant all-files access”, then turn on “Allow access to manage all files”.",
   },
 ];
 
