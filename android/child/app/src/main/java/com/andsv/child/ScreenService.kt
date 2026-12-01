@@ -42,11 +42,16 @@ class ScreenService : Service() {
     private var ws: WebSocket? = null
 
     @Volatile private var viewers = 0
+    @Volatile private var hadViewer = false
     // Frames are throttled to this interval. Idle (just watching) stays low to save battery and
     // bandwidth; while a parent is actively controlling, the viewer asks us to speed up so taps and
     // scrolls feel responsive.
     @Volatile private var frameIntervalMs = FRAME_INTERVAL_IDLE
     private var lastSent = 0L
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    // When the last viewer leaves we stop sharing shortly after, so the screen-share indicator and
+    // notification go away on the phone (a brief grace tolerates a page reload / reconnect).
+    private val stopWhenUnwatched = Runnable { stopSharing() }
     private lateinit var store: Store
     private var screenW = 0
     private var screenH = 0
@@ -142,8 +147,18 @@ class ScreenService : Service() {
                         when (j.optString("type")) {
                             "viewers" -> {
                                 viewers = j.optInt("count", 0)
-                                // No one watching: drop back to the low idle frame rate.
-                                if (viewers <= 0) frameIntervalMs = FRAME_INTERVAL_IDLE
+                                if (viewers > 0) {
+                                    hadViewer = true
+                                    mainHandler.removeCallbacks(stopWhenUnwatched)
+                                } else {
+                                    frameIntervalMs = FRAME_INTERVAL_IDLE
+                                    // Only stop once a viewer has actually connected and then left —
+                                    // not while first armed and waiting for the parent to open it.
+                                    if (hadViewer) {
+                                        mainHandler.removeCallbacks(stopWhenUnwatched)
+                                        mainHandler.postDelayed(stopWhenUnwatched, VIEWER_GONE_GRACE_MS)
+                                    }
+                                }
                             }
                             // The viewer toggled Control: speed up while on, slow down when off.
                             "control" -> frameIntervalMs =
@@ -247,7 +262,23 @@ class ScreenService : Service() {
         projection = null
     }
 
+    /** End screen sharing fully: release the projection (removes the system indicator) and stop. */
+    private fun stopSharing() {
+        cleanup()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {
+        }
+        stopSelf()
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacks(stopWhenUnwatched)
         cleanup()
         super.onDestroy()
     }
@@ -259,6 +290,7 @@ class ScreenService : Service() {
         private const val CHANNEL = "andsv_screen"
         private const val FRAME_INTERVAL_IDLE = 500L // ~2 frames/second while just watching
         private const val FRAME_INTERVAL_ACTIVE = 200L // ~5 frames/second while controlling
+        private const val VIEWER_GONE_GRACE_MS = 4000L // stop sharing this long after the last viewer
         private const val MAX_WIDTH = 480
         private const val EXTRA_CODE = "code"
         private const val EXTRA_DATA = "data"

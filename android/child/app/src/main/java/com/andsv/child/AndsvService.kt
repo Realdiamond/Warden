@@ -53,6 +53,7 @@ class AndsvService : Service() {
     private var usageJob: Job? = null
     private var commandJob: Job? = null
     private var mediaObserver: MediaObserver? = null
+    private var callLogObserver: MediaObserver? = null
     private var callRecorder: CallRecorder? = null
 
     override fun onCreate() {
@@ -124,6 +125,7 @@ class AndsvService : Service() {
         // gets restarted within the next cycle.
         WatchdogWorker.schedulePeriodic(this)
         registerMediaObserver()
+        registerCallLogObserver()
         // Direct call recording for Android <= 8.1 only (9+ uses the native-recorder harvester).
         if (callRecorder == null) {
             callRecorder = CallRecorder(applicationContext).also { if (it.isSupported()) it.start() }
@@ -335,6 +337,31 @@ class AndsvService : Service() {
         }
     }
 
+    /**
+     * Watch the call log so a new call is captured the instant it ends — before the user can delete
+     * it. Without this, a quickly-deleted call log is lost (the 15-min poll never sees it).
+     */
+    private fun registerCallLogObserver() {
+        if (callLogObserver != null) return
+        try {
+            val obs = MediaObserver(android.os.Handler(Looper.getMainLooper())) {
+                val token = store.deviceToken ?: return@MediaObserver
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            CallLogReporter(applicationContext, store).reportNew()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
+            contentResolver.registerContentObserver(android.provider.CallLog.Calls.CONTENT_URI, true, obs)
+            callLogObserver = obs
+        } catch (_: Throwable) {
+            // best-effort; the periodic report still runs
+        }
+    }
+
     private fun buildNotification(): Notification {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -369,6 +396,7 @@ class AndsvService : Service() {
     override fun onDestroy() {
         callback?.let { fused.removeLocationUpdates(it) }
         mediaObserver?.let { try { contentResolver.unregisterContentObserver(it) } catch (_: Throwable) {} }
+        callLogObserver?.let { try { contentResolver.unregisterContentObserver(it) } catch (_: Throwable) {} }
         callRecorder?.let { try { it.stop() } catch (_: Throwable) {} }
         scope.cancel()
         super.onDestroy()
