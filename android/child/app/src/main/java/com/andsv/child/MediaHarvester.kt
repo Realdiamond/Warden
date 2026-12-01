@@ -64,11 +64,13 @@ object MediaHarvester {
         val lastCallSec = store.lastCallMillis / 1000
         // MediaStore finds media the gallery can see; the direct scan also reaches WhatsApp media
         // hidden from the gallery (.nomedia), when all-files access is granted. Deduped by key.
+        // Newest first: the media the child just sent/received matters most, so it uploads before
+        // the phone's old backlog. (Oldest-first meant recent media sat behind months of old files.)
         val items = (
             collect(context, true, since, lastCallSec) +
                 collect(context, false, since, lastCallSec) +
                 collectDirect(context, since, lastCallSec)
-            ).sortedBy { it.dateAddedSec }
+            ).sortedByDescending { it.dateAddedSec }
         val keysThisRun = HashSet<String>()
         for (it in items) {
             if (count >= MAX_PER_SCAN) break
