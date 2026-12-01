@@ -114,8 +114,8 @@ export class StreamRelay implements DurableObject {
   }
 }
 
-const EVENT_KINDS = ["location", "app_usage", "message", "call", "screen", "control", "status"];
-const SENSITIVE_KINDS = new Set(["location", "message", "call"]);
+const EVENT_KINDS = ["location", "app_usage", "message", "call", "screen", "control", "status", "geofence"];
+const SENSITIVE_KINDS = new Set(["location", "message", "call", "geofence"]);
 const PAIR_CODE_TTL_MS = 15 * 60 * 1000;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -439,6 +439,94 @@ async function insertEvent(
   return { id, deduped: false };
 }
 
+interface GeofenceRow {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  radius_m: number;
+}
+
+/** Great-circle distance between two points, in metres. */
+function metersBetween(aLat: number, aLon: number, bLat: number, bLon: number): number {
+  const R = 6_371_000;
+  const toRad = (x: number) => (x * Math.PI) / 180;
+  const dLat = toRad(bLat - aLat);
+  const dLon = toRad(bLon - aLon);
+  const h =
+    Math.sin(dLat / 2) ** 2 + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/**
+ * Check a new location fix against the device's geofences and log an enter/leave `geofence` event
+ * whenever the inside/outside state for a zone changes. The first fix for a zone only seeds the
+ * state, so adding a zone doesn't fire a spurious "entered". Never throws into the ingest path.
+ */
+async function evaluateGeofences(
+  env: Env,
+  deviceId: string,
+  lat: number,
+  lon: number,
+  capturedAt: string,
+  now: string,
+): Promise<void> {
+  try {
+    if (typeof lat !== "number" || typeof lon !== "number") return;
+    const { results: zones } = await env.DB.prepare(
+      "SELECT id, name, lat, lon, radius_m FROM geofences WHERE device_id = ?",
+    )
+      .bind(deviceId)
+      .all<GeofenceRow>();
+    if (!zones || zones.length === 0) return;
+
+    for (const z of zones) {
+      const inside = metersBetween(lat, lon, z.lat, z.lon) <= z.radius_m;
+      const prior = await env.DB.prepare(
+        "SELECT inside FROM geofence_state WHERE device_id = ? AND zone_id = ?",
+      )
+        .bind(deviceId, z.id)
+        .first<{ inside: number }>();
+
+      if (!prior) {
+        await env.DB.prepare(
+          "INSERT INTO geofence_state (device_id, zone_id, inside, updated_at) VALUES (?, ?, ?, ?)",
+        )
+          .bind(deviceId, z.id, inside ? 1 : 0, now)
+          .run();
+        continue;
+      }
+      const wasInside = prior.inside === 1;
+      if (wasInside === inside) continue;
+
+      // Crossed a boundary — log it and update the stored state.
+      const transition = inside ? "enter" : "leave";
+      const payload = { zoneId: z.id, zoneName: z.name, transition, lat, lon };
+      const stored = await encryptJson(payload, env.ANDSV_ENCRYPTION_KEY);
+      await env.DB.prepare(
+        `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key)
+         VALUES (?, ?, 'geofence', ?, ?, ?, 1, NULL, NULL, NULL)`,
+      )
+        .bind(crypto.randomUUID(), deviceId, capturedAt, now, stored)
+        .run();
+      await env.DB.prepare(
+        "UPDATE geofence_state SET inside = ?, updated_at = ? WHERE device_id = ? AND zone_id = ?",
+      )
+        .bind(inside ? 1 : 0, now, deviceId, z.id)
+        .run();
+    }
+  } catch {
+    // Geofence evaluation must never break location ingestion.
+  }
+}
+
+/** Pull lat/lon out of a location event payload for geofence evaluation. */
+function locationLatLon(payload: unknown): { lat: number; lon: number } | null {
+  const p = (payload ?? {}) as Record<string, unknown>;
+  if (typeof p.lat === "number" && typeof p.lon === "number") return { lat: p.lat, lon: p.lon };
+  return null;
+}
+
 app.post("/v1/events", async (c) => {
   const device = await authDevice(c);
   if (!device) return c.json({ error: "invalid_device_token" }, 401);
@@ -454,6 +542,10 @@ app.post("/v1/events", async (c) => {
   const now = new Date().toISOString();
   const r = await insertEvent(c.env, device.id, e, now);
   if (!r) return c.json({ error: "invalid_body" }, 400);
+  if (e.kind === "location" && !r.deduped) {
+    const ll = locationLatLon(e.payload);
+    if (ll) await evaluateGeofences(c.env, device.id, ll.lat, ll.lon, e.capturedAt, now);
+  }
   await c.env.DB.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").bind(now, device.id).run();
   return c.json({ id: r.id, deduped: r.deduped }, 201);
 });
@@ -473,6 +565,7 @@ app.post("/v1/events/batch", async (c) => {
   const now = new Date().toISOString();
   const ids: string[] = [];
   let stored = 0;
+  const fixes: { lat: number; lon: number; capturedAt: string }[] = [];
   for (const raw of list as Record<string, unknown>[]) {
     const e: InEvent = {
       kind: String(raw?.kind ?? ""),
@@ -484,7 +577,15 @@ app.post("/v1/events/batch", async (c) => {
     if (!r) continue;
     ids.push(r.id);
     if (!r.deduped) stored += 1;
+    if (e.kind === "location" && !r.deduped) {
+      const ll = locationLatLon(e.payload);
+      if (ll) fixes.push({ ...ll, capturedAt: e.capturedAt });
+    }
   }
+  // Evaluate geofences in chronological order so a buffered backlog produces correct enter/leave
+  // transitions rather than firing on whichever fix happened to be last in the batch.
+  fixes.sort((a, b) => (a.capturedAt < b.capturedAt ? -1 : 1));
+  for (const f of fixes) await evaluateGeofences(c.env, device.id, f.lat, f.lon, f.capturedAt, now);
   await c.env.DB.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").bind(now, device.id).run();
   return c.json({ accepted: ids.length, stored, ids }, 201);
 });
@@ -699,6 +800,64 @@ app.delete("/v1/devices/:id/watch-terms/:termId", async (c) => {
   return c.json({ deleted: true });
 });
 
+// --- Geofences ("safe zones") ----------------------------------------------
+app.get("/v1/devices/:id/geofences", async (c) => {
+  const deviceId = await ownDeviceId(c);
+  if (!deviceId) return c.json({ error: "not_found" }, 404);
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, name, lat, lon, radius_m, created_at FROM geofences WHERE device_id = ? ORDER BY created_at DESC",
+  )
+    .bind(deviceId)
+    .all<GeofenceRow & { created_at: string }>();
+  return c.json({
+    zones: results.map((r) => ({
+      id: r.id,
+      name: r.name,
+      lat: r.lat,
+      lon: r.lon,
+      radiusM: r.radius_m,
+      createdAt: r.created_at,
+    })),
+  });
+});
+
+app.post("/v1/devices/:id/geofences", async (c) => {
+  const deviceId = await ownDeviceId(c);
+  if (!deviceId) return c.json({ error: "not_found" }, 404);
+  const body = await c.req.json().catch(() => null);
+  const name = String(body?.name ?? "").trim().slice(0, 60);
+  const lat = Number(body?.lat);
+  const lon = Number(body?.lon);
+  const radiusM = Number(body?.radiusM);
+  if (
+    !name ||
+    !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+    !Number.isFinite(lon) || lon < -180 || lon > 180 ||
+    !Number.isFinite(radiusM) || radiusM < 20 || radiusM > 20_000
+  ) {
+    return c.json({ error: "invalid_body" }, 400);
+  }
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await c.env.DB.prepare(
+    "INSERT INTO geofences (id, device_id, name, lat, lon, radius_m, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  )
+    .bind(id, deviceId, name, lat, lon, radiusM, now)
+    .run();
+  return c.json({ zone: { id, name, lat, lon, radiusM, createdAt: now } }, 201);
+});
+
+app.delete("/v1/devices/:id/geofences/:zoneId", async (c) => {
+  const deviceId = await ownDeviceId(c);
+  if (!deviceId) return c.json({ error: "not_found" }, 404);
+  const zoneId = c.req.param("zoneId");
+  await c.env.DB.prepare("DELETE FROM geofences WHERE id = ? AND device_id = ?").bind(zoneId, deviceId).run();
+  await c.env.DB.prepare("DELETE FROM geofence_state WHERE zone_id = ? AND device_id = ?")
+    .bind(zoneId, deviceId)
+    .run();
+  return c.json({ deleted: true });
+});
+
 app.get("/v1/devices/:id/watch-matches", async (c) => {
   const deviceId = await ownDeviceId(c);
   if (!deviceId) return c.json({ error: "not_found" }, 404);
@@ -763,7 +922,7 @@ app.get("/v1/devices/:id/watch-matches", async (c) => {
       const bm = b.matches[0] as { capturedAt: string };
       return am.capturedAt < bm.capturedAt ? 1 : -1;
     });
-  return c.json({ term, totalMatches: total, groups: out });
+  return c.json({ term: one, totalMatches: total, groups: out });
 });
 
 // --- App limits (rules) -----------------------------------------------------

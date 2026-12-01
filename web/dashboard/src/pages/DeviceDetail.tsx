@@ -51,8 +51,10 @@ import {
   type CallPayload,
   type StatusPayload,
   type WatchGroup,
+  type Geofence,
+  type GeofencePayload,
 } from "../api.ts";
-import { LocationMap, type Point } from "../components/LocationMap.tsx";
+import { LocationMap, type Point, type Zone } from "../components/LocationMap.tsx";
 import { LiveScreen } from "../components/LiveScreen.tsx";
 import { Watchlist } from "../components/Watchlist.tsx";
 import {
@@ -437,6 +439,13 @@ export function DeviceDetail() {
   const [allDevices, setAllDevices] = useState<DeviceSummary[]>([]);
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [events, setEvents] = useState<EventEnvelope<LocationPayload>[]>([]);
+  const [crossings, setCrossings] = useState<EventEnvelope<GeofencePayload>[]>([]);
+  // Safe zones (geofences) + the "place a new zone" flow.
+  const [zones, setZones] = useState<Geofence[]>([]);
+  const [placing, setPlacing] = useState(false);
+  const [pendingCenter, setPendingCenter] = useState<{ lat: number; lon: number } | null>(null);
+  const [zoneName, setZoneName] = useState("");
+  const [zoneRadius, setZoneRadius] = useState(150);
   const [usage, setUsage] = useState<UsageRow[]>([]);
   // Chats (on-screen reader) and Alerts (notifications) are loaded as two independent lists from
   // their own source-filtered queries, each loaded in full — never a shared budget, so a flood of
@@ -493,7 +502,7 @@ export function DeviceDetail() {
   // heavy full load (that runs once, below), so polling can't re-trigger it or drop anything.
   const load = useCallback(async () => {
     try {
-      const [d, e, u, chat, notif, c, s] = await Promise.all([
+      const [d, e, u, chat, notif, c, s, gf] = await Promise.all([
         api.getDevice(id),
         api.getEvents(id, "location", 200),
         api.getEvents(id, "app_usage", 500),
@@ -501,10 +510,12 @@ export function DeviceDetail() {
         api.getEvents(id, "message", MSG_PAGE, { source: "notification" }),
         api.getEvents(id, "call", 100),
         api.getEvents(id, "status", 1),
+        api.getEvents(id, "geofence", 200),
       ]);
       setDevice(d.device);
       setBlocked(d.device.blockedApps ?? []);
       setEvents(e.events as EventEnvelope<LocationPayload>[]);
+      setCrossings(gf.events as EventEnvelope<GeofencePayload>[]);
       setUsage(aggregateUsage(u.events as EventEnvelope<AppUsagePayload>[]));
       setChatMsgs((prev) => mergeMsgs(prev, chat.events as EventEnvelope<MessagePayload>[]));
       setNotifMsgs((prev) => mergeMsgs(prev, notif.events as EventEnvelope<MessagePayload>[]));
@@ -575,6 +586,45 @@ export function DeviceDetail() {
   useEffect(() => {
     loadWatchAll();
   }, [loadWatchAll]);
+
+  // Safe zones: loaded on mount and after any change.
+  const loadZones = useCallback(() => {
+    api
+      .listGeofences(id)
+      .then((r) => setZones(r.zones))
+      .catch(() => {});
+  }, [id]);
+  useEffect(() => {
+    loadZones();
+  }, [loadZones]);
+
+  async function saveZone() {
+    if (!zoneName.trim() || !pendingCenter) return;
+    try {
+      await api.createGeofence(id, {
+        name: zoneName.trim(),
+        lat: pendingCenter.lat,
+        lon: pendingCenter.lon,
+        radiusM: zoneRadius,
+      });
+      setZoneName("");
+      setPendingCenter(null);
+      setPlacing(false);
+      loadZones();
+    } catch {
+      /* surfaced by the empty list staying as-is */
+    }
+  }
+
+  async function removeZone(zoneId: string) {
+    await api.deleteGeofence(id, zoneId).catch(() => undefined);
+    loadZones();
+  }
+
+  const mapZones: Zone[] = useMemo(
+    () => zones.map((z) => ({ id: z.id, name: z.name, lat: z.lat, lon: z.lon, radiusM: z.radiusM })),
+    [zones],
+  );
   // How many matches landed today, for the Watchlist nav badge. Recomputed, never stored, so it
   // follows the local day without any reset.
   const watchToday = useMemo(() => {
@@ -586,6 +636,19 @@ export function DeviceDetail() {
     }
     return n;
   }, [watchAll]);
+
+  // Today's zone enter/leave count (for the Location nav badge).
+  const geoToday = useMemo(() => {
+    const today = new Date().toDateString();
+    return crossings.filter((x) => new Date(x.capturedAt).toDateString() === today).length;
+  }, [crossings]);
+  // The most recent crossing, if it happened within the last 2 hours — surfaced as a banner.
+  const recentCrossing = useMemo(() => {
+    const top = crossings[0];
+    if (!top) return null;
+    const ageMin = (Date.now() - new Date(top.capturedAt).getTime()) / 60_000;
+    return ageMin <= 120 ? top : null;
+  }, [crossings]);
   // Close the drawer whenever the section or the device changes.
   useEffect(() => {
     setDrawerOpen(false);
@@ -762,6 +825,7 @@ export function DeviceDetail() {
     notifications: notifMsgs.length,
     calls: calls.length,
     watchlist: watchToday || undefined,
+    location: geoToday || undefined,
     setup: perms && setupOff > 0 ? setupOff : undefined,
   };
   const moreBadge = MORE_TABS.reduce((n, t) => n + (tabCount[t.id] ?? 0), 0);
@@ -911,6 +975,17 @@ export function DeviceDetail() {
       )}
 
       {error && <p className="error">{error}</p>}
+
+      {recentCrossing && (
+        <div className="zone-banner" role="status" data-testid="zone-banner">
+          <MapPin size={18} />
+          <div>
+            Phone <strong>{recentCrossing.payload.transition === "enter" ? "entered" : "left"}</strong>{" "}
+            <strong>{recentCrossing.payload.zoneName}</strong> ·{" "}
+            {new Date(recentCrossing.capturedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+          </div>
+        </div>
+      )}
 
       {ci.quiet && (
         <div className="quiet-banner" role="alert" data-testid="quiet-banner">
@@ -1406,8 +1481,127 @@ export function DeviceDetail() {
                 ) : (
                   <p className="panel-empty">No location reported yet.</p>
                 )}
-                <LocationMap points={points} />
+                <LocationMap
+                  points={points}
+                  zones={mapZones}
+                  placingRadius={placing ? zoneRadius : null}
+                  pendingCenter={pendingCenter}
+                  onPick={(lat, lon) => setPendingCenter({ lat, lon })}
+                />
               </section>
+
+              {/* Safe zones (geofences) */}
+              <section className="panel" data-testid="safe-zones">
+                <div className="panel-head">
+                  <MapPin size={18} />
+                  <h2>Safe zones</h2>
+                  {zones.length > 0 && <span className="panel-head-meta">{pluralize(zones.length, "zone")}</span>}
+                </div>
+                <p className="muted" style={{ marginBottom: "0.8rem" }}>
+                  Draw a circle around a place like home or school. You'll see a log here whenever the
+                  phone enters or leaves it.
+                </p>
+
+                {!placing ? (
+                  <button className="secondary" onClick={() => setPlacing(true)}>
+                    <MapPin size={15} /> Add a zone
+                  </button>
+                ) : (
+                  <div className="zone-form" data-testid="zone-form">
+                    <input
+                      type="text"
+                      placeholder="Name this place, e.g. School"
+                      aria-label="Zone name"
+                      value={zoneName}
+                      onChange={(e) => setZoneName(e.target.value)}
+                    />
+                    <label className="zone-radius">
+                      <span>Size: {zoneRadius} m</span>
+                      <input
+                        type="range"
+                        min={50}
+                        max={1000}
+                        step={25}
+                        value={zoneRadius}
+                        onChange={(e) => setZoneRadius(Number(e.target.value))}
+                        aria-label="Zone radius in metres"
+                      />
+                    </label>
+                    <p className="muted zone-hint">
+                      {pendingCenter ? "Centre set — adjust the size or save." : "Now tap the map above to place it."}
+                    </p>
+                    <div className="zone-actions">
+                      <button
+                        className="primary"
+                        disabled={!zoneName.trim() || !pendingCenter}
+                        onClick={saveZone}
+                      >
+                        Save zone
+                      </button>
+                      <button
+                        className="secondary"
+                        onClick={() => {
+                          setPlacing(false);
+                          setPendingCenter(null);
+                          setZoneName("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {zones.length > 0 && (
+                  <ul className="zone-list">
+                    {zones.map((z) => (
+                      <li key={z.id} className="zone-item">
+                        <MapPin size={15} />
+                        <span className="zone-name">{z.name}</span>
+                        <span className="zone-meta">{z.radiusM} m</span>
+                        <button
+                          className="zone-del"
+                          aria-label={`Remove ${z.name}`}
+                          onClick={() => removeZone(z.id)}
+                        >
+                          <X size={14} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {/* Zone activity (enter/leave), browsable by day */}
+              <section className="panel" data-testid="zone-activity">
+                <div className="panel-head">
+                  <HistoryIcon size={18} />
+                  <h2>Zone activity</h2>
+                  <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                </div>
+                {(() => {
+                  const list = crossings.filter((x) => onDay(x.capturedAt));
+                  if (list.length === 0) {
+                    return <p className="panel-empty">No enter/leave on the chosen day.</p>;
+                  }
+                  return (
+                    <ul className="row-list" data-testid="crossings">
+                      {list.map((x) => (
+                        <li key={x.id} className="row-item">
+                          <span className={`zone-dir zone-${x.payload.transition}`}>
+                            {x.payload.transition === "enter" ? "Entered" : "Left"}
+                          </span>
+                          <div className="row-main">
+                            <span className="row-title">{x.payload.zoneName}</span>
+                          </div>
+                          <span className="row-time">{new Date(x.capturedAt).toLocaleString()}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  );
+                })()}
+              </section>
+
               <section className="panel">
                 <div className="panel-head">
                   <HistoryIcon size={18} />

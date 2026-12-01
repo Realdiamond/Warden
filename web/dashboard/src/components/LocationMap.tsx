@@ -22,10 +22,37 @@ export interface Point {
   place?: string;
 }
 
-export function LocationMap({ points }: { points: Point[] }) {
+export interface Zone {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  radiusM: number;
+}
+
+export function LocationMap({
+  points,
+  zones = [],
+  placingRadius = null,
+  pendingCenter = null,
+  onPick,
+}: {
+  points: Point[];
+  zones?: Zone[];
+  // When set, the map is in "place a zone" mode: clicking it reports a centre via onPick and shows
+  // a preview circle of this radius (metres).
+  placingRadius?: number | null;
+  pendingCenter?: { lat: number; lon: number } | null;
+  onPick?: (lat: number, lon: number) => void;
+}) {
   const elRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const zoneLayerRef = useRef<L.LayerGroup | null>(null);
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
+  const placingRef = useRef<boolean>(false);
+  placingRef.current = placingRadius != null;
 
   useEffect(() => {
     if (!elRef.current || mapRef.current) return;
@@ -33,6 +60,9 @@ export function LocationMap({ points }: { points: Point[] }) {
       [9.082, 8.6753],
       6,
     ); // Nigeria overview
+    map.on("click", (e: L.LeafletMouseEvent) => {
+      if (placingRef.current) onPickRef.current?.(e.latlng.lat, e.latlng.lng);
+    });
     // Standard OSM tiles, recolored dark via CSS filter (no API key required, unlike hosted dark
     // basemaps such as CartoDB's, which now gate free tiles behind an account).
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -42,12 +72,45 @@ export function LocationMap({ points }: { points: Point[] }) {
     }).addTo(map);
     mapRef.current = map;
     layerRef.current = L.layerGroup().addTo(map);
+    zoneLayerRef.current = L.layerGroup().addTo(map);
     return () => {
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      zoneLayerRef.current = null;
     };
   }, []);
+
+  // Draw the safe zones (and the pending one being placed) on their own layer, so they persist as
+  // the trail/points update.
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = zoneLayerRef.current;
+    if (!map || !layer) return;
+    layer.clearLayers();
+    const warn = getComputedStyle(document.documentElement).getPropertyValue("--warn").trim() || "#e8b15a";
+    for (const z of zones) {
+      L.circle([z.lat, z.lon], { radius: z.radiusM, color: warn, weight: 2, fillColor: warn, fillOpacity: 0.1 })
+        .addTo(layer)
+        .bindTooltip(z.name, { permanent: true, direction: "center", className: "zone-label" });
+    }
+    if (pendingCenter && placingRadius != null) {
+      L.circle([pendingCenter.lat, pendingCenter.lon], {
+        radius: placingRadius,
+        color: warn,
+        weight: 2,
+        dashArray: "6 5",
+        fillColor: warn,
+        fillOpacity: 0.12,
+      }).addTo(layer);
+    }
+  }, [zones, pendingCenter, placingRadius]);
+
+  // While placing, the cursor is a crosshair to signal "tap to drop".
+  useEffect(() => {
+    const el = elRef.current;
+    if (el) el.style.cursor = placingRadius != null ? "crosshair" : "";
+  }, [placingRadius]);
 
   useEffect(() => {
     const map = mapRef.current;

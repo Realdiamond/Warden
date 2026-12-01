@@ -107,6 +107,60 @@ interface EventRow {
   encrypted: number;
 }
 
+/** Great-circle distance between two points, in metres. */
+function metersBetween(aLat: number, aLon: number, bLat: number, bLon: number): number {
+  const R = 6_371_000;
+  const toRad = (x: number) => (x * Math.PI) / 180;
+  const dLat = toRad(bLat - aLat);
+  const dLon = toRad(bLon - aLon);
+  const h =
+    Math.sin(dLat / 2) ** 2 + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/** Check a location fix against the device's geofences and log enter/leave transitions. */
+function evaluateGeofences(deviceId: string, lat: number, lon: number, capturedAt: string, now: string): void {
+  if (typeof lat !== "number" || typeof lon !== "number") return;
+  const zones = db
+    .prepare("SELECT id, name, lat, lon, radius_m FROM geofences WHERE device_id = ?")
+    .all(deviceId) as { id: string; name: string; lat: number; lon: number; radius_m: number }[];
+  if (zones.length === 0) return;
+  for (const z of zones) {
+    const inside = metersBetween(lat, lon, z.lat, z.lon) <= z.radius_m;
+    const prior = db
+      .prepare("SELECT inside FROM geofence_state WHERE device_id = ? AND zone_id = ?")
+      .get(deviceId, z.id) as { inside: number } | undefined;
+    if (!prior) {
+      db.prepare("INSERT INTO geofence_state (device_id, zone_id, inside, updated_at) VALUES (?, ?, ?, ?)").run(
+        deviceId,
+        z.id,
+        inside ? 1 : 0,
+        now,
+      );
+      continue;
+    }
+    if ((prior.inside === 1) === inside) continue;
+    const transition = inside ? "enter" : "leave";
+    const stored = encryptJson({ zoneId: z.id, zoneName: z.name, transition, lat, lon });
+    db.prepare(
+      `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key)
+       VALUES (?, ?, 'geofence', ?, ?, ?, 1, NULL, NULL, NULL)`,
+    ).run(randomUUID(), deviceId, capturedAt, now, stored);
+    db.prepare("UPDATE geofence_state SET inside = ?, updated_at = ? WHERE device_id = ? AND zone_id = ?").run(
+      inside ? 1 : 0,
+      now,
+      deviceId,
+      z.id,
+    );
+  }
+}
+
+function fixFromPayload(payload: unknown): { lat: number; lon: number } | null {
+  const p = (payload ?? {}) as Record<string, unknown>;
+  if (typeof p.lat === "number" && typeof p.lon === "number") return { lat: p.lat, lon: p.lon };
+  return null;
+}
+
 export function registerEventRoutes(app: FastifyInstance): void {
   // The monitored device reports an event.
   app.post("/v1/events", async (req, reply) => {
@@ -122,6 +176,10 @@ export function registerEventRoutes(app: FastifyInstance): void {
     const now = new Date().toISOString();
     const result = insertEvent(device.id, parsed.data, now);
     if (!result) return reply.code(400).send({ error: "unknown_kind" });
+    if (parsed.data.kind === "location" && !result.deduped) {
+      const ll = fixFromPayload(parsed.data.payload);
+      if (ll) evaluateGeofences(device.id, ll.lat, ll.lon, parsed.data.capturedAt, now);
+    }
     db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(now, device.id);
 
     return reply.code(201).send({ id: result.id, deduped: result.deduped });
@@ -140,6 +198,7 @@ export function registerEventRoutes(app: FastifyInstance): void {
     const now = new Date().toISOString();
     const ids: string[] = [];
     let stored = 0;
+    const fixes: { lat: number; lon: number; capturedAt: string }[] = [];
     db.exec("BEGIN");
     try {
       for (const e of parsed.data.events) {
@@ -147,7 +206,14 @@ export function registerEventRoutes(app: FastifyInstance): void {
         if (!r) continue; // skip unknown kinds rather than failing the whole batch
         ids.push(r.id);
         if (!r.deduped) stored += 1;
+        if (e.kind === "location" && !r.deduped) {
+          const ll = fixFromPayload(e.payload);
+          if (ll) fixes.push({ ...ll, capturedAt: e.capturedAt });
+        }
       }
+      // Evaluate geofences chronologically so a buffered backlog yields correct transitions.
+      fixes.sort((a, b) => (a.capturedAt < b.capturedAt ? -1 : 1));
+      for (const f of fixes) evaluateGeofences(device.id, f.lat, f.lon, f.capturedAt, now);
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");

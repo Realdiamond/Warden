@@ -11,7 +11,8 @@ export type EventKind =
   | "call" // call started/ended, number, direction, (optionally) audio ref
   | "screen" // a live-screen session marker
   | "control" // a remote-control session marker
-  | "status"; // heartbeat / battery / app-health
+  | "status" // heartbeat / battery / app-health
+  | "geofence"; // entered/left a safe zone (derived from locations, server-side)
 
 export const EVENT_KINDS: readonly EventKind[] = [
   "location",
@@ -21,6 +22,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "screen",
   "control",
   "status",
+  "geofence",
 ] as const;
 
 export function isEventKind(value: string): value is EventKind {
@@ -35,6 +37,7 @@ const SENSITIVE_KINDS: ReadonlySet<EventKind> = new Set<EventKind>([
   "location",
   "message",
   "call",
+  "geofence",
 ]);
 
 export function isSensitiveKind(kind: EventKind): boolean {

@@ -1577,6 +1577,128 @@ input:focus {
   margin: 0.15rem 0 0;
   font-size: 0.86rem;
 }
+
+/* Safe zones (geofences) */
+.zone-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 0.9rem;
+}
+.zone-form input[type="text"] {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 10px);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.zone-radius {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.86rem;
+  color: var(--ink-2);
+}
+.zone-radius input[type="range"] {
+  width: 100%;
+}
+.zone-hint {
+  margin: 0;
+  font-size: 0.84rem;
+}
+.zone-actions {
+  display: flex;
+  gap: 0.6rem;
+}
+.zone-list {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+}
+.zone-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+}
+.zone-item svg {
+  color: var(--warn);
+  flex: none;
+}
+.zone-name {
+  font-weight: 600;
+}
+.zone-meta {
+  color: var(--muted);
+  font-size: 0.84rem;
+  margin-left: auto;
+}
+.zone-del {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  border-radius: var(--r-full);
+}
+.zone-del:hover {
+  background: var(--sunk);
+  color: var(--signal);
+}
+/* Permanent zone label drawn on the map. */
+.zone-label {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--warn);
+  font-weight: 700;
+  font-size: 0.8rem;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+.zone-label::before {
+  display: none;
+}
+/* Enter/leave chip in the activity log. */
+.zone-dir {
+  font-size: 0.78rem;
+  font-weight: 650;
+  padding: 0.12rem 0.6rem;
+  border-radius: var(--r-full);
+  background: var(--sunk);
+  color: var(--ink-2);
+  flex: none;
+}
+.zone-enter {
+  background: var(--primary-wash);
+  color: var(--primary);
+}
+.zone-leave {
+  background: var(--warn-wash);
+  color: var(--warn);
+}
+/* Recent-crossing banner (informational, warn-tinted). */
+.zone-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.8rem 1rem;
+  margin: 0 0 1.2rem;
+  border-radius: var(--r-md, 12px);
+  background: var(--warn-wash);
+  color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  font-size: 0.92rem;
+}
+.zone-banner svg {
+  flex: none;
+  margin-top: 0.1rem;
+}
 /* The standard OSM tiles are recoloured for dark mode so no hosted dark basemap (or key) is needed. */
 :root[data-theme="dark"] .map-tiles-dark {
   filter: invert(1) hue-rotate(185deg) brightness(0.9) contrast(0.9) saturate(0.5);

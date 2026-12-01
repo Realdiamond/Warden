@@ -47,6 +47,12 @@ async function seed() {
   // Watchlist: a term that matches the "Sis Mercy" conversation (today's chats), so the nav badge
   // and the all-terms browse view have something to show.
   await post(`/v1/devices/${deviceId}/watch-terms`, acct, { term: 'Mercy' });
+
+  // Geofence: a "School" zone, then an outside fix (seeds state) and an inside fix (fires "enter").
+  // Sent as two ordered single POSTs so detection sees outside -> inside.
+  await post(`/v1/devices/${deviceId}/geofences`, acct, { name: 'School', lat: 6.5244, lon: 3.3792, radiusM: 200 });
+  await post('/v1/events', dtok, { kind: 'location', capturedAt: iso(20), clientId: 'gloc_out', payload: { lat: 6.60, lon: 3.35 } });
+  await post('/v1/events', dtok, { kind: 'location', capturedAt: iso(2), clientId: 'gloc_in', payload: { lat: 6.5244, lon: 3.3792, place: 'School, Lagos' } });
   return { email, password, deviceId, acct };
 }
 
@@ -128,6 +134,14 @@ async function noOverflow(page, label) {
   const locText = await page.locator('[data-testid=latest-loc]').innerText().catch(() => '');
   check(/Ikeja, Lagos/.test(locText), 'location: shows the reverse-geocoded place name');
   check(/within 12 m/.test(locText), 'location: shows the accuracy radius');
+  // Geofences: detection via API, plus the safe-zones panel and the activity log.
+  const gf = await (await fetch(BASE + `/v1/devices/${deviceId}/events?kind=geofence`, { headers: H(acct) })).json();
+  check((gf.events || []).some(x => x.payload.transition === 'enter' && x.payload.zoneName === 'School'),
+    'geofence: entering a zone is detected and logged server-side');
+  check(await page.locator('[data-testid=safe-zones]').count() > 0, 'geofence: safe-zones panel renders');
+  check(await page.locator('.zone-item', { hasText: 'School' }).count() > 0, 'geofence: the created zone is listed');
+  check(await page.locator('[data-testid=zone-activity] .zone-enter').count() > 0, 'geofence: activity log shows the enter');
+  check(await page.locator('[data-testid=zone-banner]').count() > 0, 'geofence: a recent crossing shows a banner');
   await noOverflow(page, 'location');
 
   // Today + reload-stays-on-tab

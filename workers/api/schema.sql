@@ -70,6 +70,29 @@ CREATE TABLE IF NOT EXISTS watch_terms (
 CREATE INDEX IF NOT EXISTS idx_watch_device ON watch_terms(device_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_watch_unique ON watch_terms(device_id, term);
 
+-- Geofences ("safe zones"): a named circle (centre + radius) per device. Entering/leaving one is
+-- detected server-side from the location stream and logged as a `geofence` event.
+CREATE TABLE IF NOT EXISTS geofences (
+  id         TEXT PRIMARY KEY,
+  device_id  TEXT NOT NULL REFERENCES devices(id),
+  name       TEXT NOT NULL,
+  lat        REAL NOT NULL,
+  lon        REAL NOT NULL,
+  radius_m   REAL NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_geofences_device ON geofences(device_id);
+
+-- Last known inside/outside state per (device, zone), so a new location fix can tell whether the
+-- phone just crossed a boundary. First fix for a zone only seeds the state (no spurious event).
+CREATE TABLE IF NOT EXISTS geofence_state (
+  device_id   TEXT NOT NULL REFERENCES devices(id),
+  zone_id     TEXT NOT NULL REFERENCES geofences(id),
+  inside      INTEGER NOT NULL,
+  updated_at  TEXT NOT NULL,
+  PRIMARY KEY (device_id, zone_id)
+);
+
 CREATE TABLE IF NOT EXISTS commands (
   id         TEXT PRIMARY KEY,
   device_id  TEXT NOT NULL REFERENCES devices(id),

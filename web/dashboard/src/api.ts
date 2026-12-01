@@ -94,6 +94,24 @@ export interface WatchGroup {
   matches: WatchMatch[];
 }
 
+export interface Geofence {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  radiusM: number;
+  createdAt: string;
+}
+
+// Payload of a `geofence` event: the phone entered or left a safe zone.
+export interface GeofencePayload {
+  zoneId: string;
+  zoneName: string;
+  transition: "enter" | "leave";
+  lat: number;
+  lon: number;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -196,4 +214,9 @@ export const api = {
     req<{ term: string; totalMatches: number; groups: WatchGroup[] }>(
       `/v1/devices/${id}/watch-matches${term ? `?${new URLSearchParams({ term })}` : ""}`,
     ),
+  listGeofences: (id: string) => req<{ zones: Geofence[] }>(`/v1/devices/${id}/geofences`),
+  createGeofence: (id: string, z: { name: string; lat: number; lon: number; radiusM: number }) =>
+    req<{ zone: Geofence }>(`/v1/devices/${id}/geofences`, { method: "POST", body: JSON.stringify(z) }),
+  deleteGeofence: (id: string, zoneId: string) =>
+    req<{ deleted: boolean }>(`/v1/devices/${id}/geofences/${zoneId}`, { method: "DELETE" }),
 };

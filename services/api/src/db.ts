@@ -74,6 +74,26 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_watch_device ON watch_terms(device_id);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_watch_unique ON watch_terms(device_id, term);
 
+  -- Geofences ("safe zones"): a named circle per device; enter/leave is detected from locations.
+  CREATE TABLE IF NOT EXISTS geofences (
+    id         TEXT PRIMARY KEY,
+    device_id  TEXT NOT NULL REFERENCES devices(id),
+    name       TEXT NOT NULL,
+    lat        REAL NOT NULL,
+    lon        REAL NOT NULL,
+    radius_m   REAL NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_geofences_device ON geofences(device_id);
+
+  CREATE TABLE IF NOT EXISTS geofence_state (
+    device_id   TEXT NOT NULL REFERENCES devices(id),
+    zone_id     TEXT NOT NULL REFERENCES geofences(id),
+    inside      INTEGER NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (device_id, zone_id)
+  );
+
   CREATE TABLE IF NOT EXISTS commands (
     id         TEXT PRIMARY KEY,
     device_id  TEXT NOT NULL REFERENCES devices(id),
