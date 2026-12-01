@@ -160,6 +160,8 @@ class ScreenService : Service() {
                                     }
                                 }
                             }
+                            // The viewer pressed Stop: end sharing right away (no grace delay).
+                            "stopshare" -> mainHandler.post { stopSharing() }
                             // The viewer toggled Control: speed up while on, slow down when off.
                             "control" -> frameIntervalMs =
                                 if (j.optBoolean("on")) FRAME_INTERVAL_ACTIVE else FRAME_INTERVAL_IDLE

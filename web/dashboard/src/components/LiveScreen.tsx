@@ -146,6 +146,8 @@ export function LiveScreen({ deviceId }: { deviceId: string }) {
   }
 
   function stop() {
+    // Tell the phone to stop sharing immediately (no grace delay), then close.
+    send({ type: "stopshare" });
     wsRef.current?.close();
     wsRef.current = null;
     setActive(false);
