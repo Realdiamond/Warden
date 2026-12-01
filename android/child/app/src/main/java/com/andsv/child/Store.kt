@@ -71,6 +71,31 @@ class Store(context: Context) {
     val isPaired: Boolean
         get() = !deviceToken.isNullOrEmpty()
 
+    // Only upload captured media (photos, voice notes, recordings) over wifi, to protect the
+    // phone's mobile-data plan. Defaults on; the big files wait for wifi, small text keeps flowing.
+    var mediaWifiOnly: Boolean
+        get() = prefs.getBoolean(KEY_MEDIA_WIFI_ONLY, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_MEDIA_WIFI_ONLY, value).apply()
+        }
+
+    // Epoch seconds of the newest media file the harvester has seen, so each scan only picks up
+    // files added since last time.
+    var lastMediaScanSec: Long
+        get() = prefs.getLong(KEY_MEDIA_SCAN, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_MEDIA_SCAN, value).apply()
+        }
+
+    // Keys of files already uploaded (bounded), so an overlapping scan never re-reads/re-sends them.
+    var uploadedMediaKeys: Set<String>
+        get() = prefs.getStringSet(KEY_MEDIA_KEYS, emptySet()) ?: emptySet()
+        set(value) {
+            // Keep the most recent ~500 to bound the preference size.
+            val trimmed = if (value.size > 500) value.toList().takeLast(500).toSet() else value
+            prefs.edit().putStringSet(KEY_MEDIA_KEYS, trimmed).apply()
+        }
+
     companion object {
         private const val KEY_BASE_URL = "baseUrl"
         private const val KEY_TOKEN = "deviceToken"
@@ -80,6 +105,9 @@ class Store(context: Context) {
         private const val KEY_CRASH = "lastCrash"
         private const val KEY_ICON_HIDDEN = "iconHidden"
         private const val KEY_CRASH_SEEN = "crashSeen"
+        private const val KEY_MEDIA_WIFI_ONLY = "mediaWifiOnly"
+        private const val KEY_MEDIA_SCAN = "lastMediaScanSec"
+        private const val KEY_MEDIA_KEYS = "uploadedMediaKeys"
 
         // The deployed API. Overridable on the pairing screen during testing.
         const val DEFAULT_BASE_URL = "https://andsv-api.homegoing.workers.dev"

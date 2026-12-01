@@ -201,6 +201,53 @@ class Api(private val baseUrl: String) {
         }
     }
 
+    /**
+     * Upload a captured media file (photo, voice note, call recording). The bytes are the body; the
+     * type and metadata ride as headers. Returns true on success (or a server de-dup). Header values
+     * must be ASCII, so a display name is sanitised.
+     */
+    suspend fun uploadMedia(
+        token: String,
+        bytes: ByteArray,
+        contentType: String,
+        mediaType: String,
+        capturedAt: String,
+        clientId: String,
+        name: String? = null,
+        app: String? = null,
+        durationSec: Long? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val connection = URL(baseUrl + "/v1/media").openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.connectTimeout = 20_000
+        connection.readTimeout = 60_000
+        connection.setRequestProperty("Content-Type", contentType)
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("x-media-type", mediaType)
+        connection.setRequestProperty("x-captured-at", capturedAt)
+        connection.setRequestProperty("x-client-id", clientId)
+        asciiHeader(name)?.let { connection.setRequestProperty("x-name", it) }
+        asciiHeader(app)?.let { connection.setRequestProperty("x-app", it) }
+        if (durationSec != null) connection.setRequestProperty("x-duration-sec", durationSec.toString())
+        connection.setFixedLengthStreamingMode(bytes.size)
+        return@withContext try {
+            connection.outputStream.use { it.write(bytes) }
+            connection.responseCode in 200..299
+        } catch (e: Exception) {
+            false
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Strip a header value to printable ASCII (header fields can't carry arbitrary Unicode). */
+    private fun asciiHeader(v: String?): String? {
+        if (v.isNullOrBlank()) return null
+        val cleaned = v.filter { it.code in 32..126 }.trim().take(80)
+        return cleaned.ifBlank { null }
+    }
+
     private fun errorCode(text: String): String =
         try {
             JSONObject(text).optString("error", "request_failed")

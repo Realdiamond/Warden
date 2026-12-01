@@ -47,6 +47,17 @@ object Permissions {
         return pm.isIgnoringBatteryOptimizations(ctx.packageName)
     }
 
+    /** Whether media read is granted (needed to harvest photos, voice notes and call recordings). */
+    fun mediaAccess(ctx: Context): Boolean {
+        val perms = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            @Suppress("DEPRECATION")
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        return perms.any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
+    }
+
     /**
      * All permission states plus whether the capture services are actually running, for the `status`
      * event. `accessibility`/`notifications` report the granted permission; `*Running` report whether
@@ -61,6 +72,7 @@ object Permissions {
         .put("accessibilityRunning", ChatReaderService.instance != null)
         .put("notificationsRunning", MessageListener.alive)
         .put("batteryUnrestricted", batteryUnrestricted(ctx))
+        .put("mediaAccess", mediaAccess(ctx))
         // Device locale, so the dashboard can show the phone's own local time instead of UTC.
         .put("timeZone", TimeZone.getDefault().id)
         .put("utcOffsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000)

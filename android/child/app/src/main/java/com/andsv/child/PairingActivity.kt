@@ -286,6 +286,12 @@ class PairingActivity : AppCompatActivity() {
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS)
+            // Media read (photos, voice notes, recordings) via MediaStore.
+            needed.add(Manifest.permission.READ_MEDIA_IMAGES)
+            needed.add(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            @Suppress("DEPRECATION")
+            needed.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
