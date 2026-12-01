@@ -37,6 +37,7 @@ import {
   CircleHelp,
   Smartphone,
   AlertTriangle,
+  Image as ImageIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "../auth.tsx";
@@ -53,10 +54,12 @@ import {
   type WatchGroup,
   type Geofence,
   type GeofencePayload,
+  type MediaPayload,
 } from "../api.ts";
 import { LocationMap, type Point, type Zone } from "../components/LocationMap.tsx";
 import { LiveScreen } from "../components/LiveScreen.tsx";
 import { Watchlist } from "../components/Watchlist.tsx";
+import { Media } from "../components/Media.tsx";
 import {
   appName,
   avatarHue,
@@ -329,6 +332,7 @@ type TabId =
   | "calls"
   | "watchlist"
   | "location"
+  | "media"
   | "apps"
   | "live"
   | "setup"
@@ -342,6 +346,7 @@ const TABS: { id: TabId; label: string; icon: LucideIcon; primary?: boolean }[] 
   { id: "calls", label: "Calls", icon: Phone, primary: true },
   { id: "location", label: "Location", icon: MapPin, primary: true },
   { id: "watchlist", label: "Watchlist", icon: Eye },
+  { id: "media", label: "Media", icon: ImageIcon },
   { id: "apps", label: "Apps", icon: AppWindow },
   { id: "live", label: "Live", icon: ScreenShare },
   { id: "setup", label: "Setup", icon: ListChecks },
@@ -440,6 +445,7 @@ export function DeviceDetail() {
   const [theme, setThemeState] = useState<Theme>(currentTheme);
   const [events, setEvents] = useState<EventEnvelope<LocationPayload>[]>([]);
   const [crossings, setCrossings] = useState<EventEnvelope<GeofencePayload>[]>([]);
+  const [mediaEvents, setMediaEvents] = useState<EventEnvelope<MediaPayload>[]>([]);
   // Safe zones (geofences) + the "place a new zone" flow.
   const [zones, setZones] = useState<Geofence[]>([]);
   const [placing, setPlacing] = useState(false);
@@ -502,7 +508,7 @@ export function DeviceDetail() {
   // heavy full load (that runs once, below), so polling can't re-trigger it or drop anything.
   const load = useCallback(async () => {
     try {
-      const [d, e, u, chat, notif, c, s, gf] = await Promise.all([
+      const [d, e, u, chat, notif, c, s, gf, md] = await Promise.all([
         api.getDevice(id),
         api.getEvents(id, "location", 200),
         api.getEvents(id, "app_usage", 500),
@@ -511,11 +517,13 @@ export function DeviceDetail() {
         api.getEvents(id, "call", 100),
         api.getEvents(id, "status", 1),
         api.getEvents(id, "geofence", 200),
+        api.getEvents(id, "media", 100),
       ]);
       setDevice(d.device);
       setBlocked(d.device.blockedApps ?? []);
       setEvents(e.events as EventEnvelope<LocationPayload>[]);
       setCrossings(gf.events as EventEnvelope<GeofencePayload>[]);
+      setMediaEvents(md.events as EventEnvelope<MediaPayload>[]);
       setUsage(aggregateUsage(u.events as EventEnvelope<AppUsagePayload>[]));
       setChatMsgs((prev) => mergeMsgs(prev, chat.events as EventEnvelope<MessagePayload>[]));
       setNotifMsgs((prev) => mergeMsgs(prev, notif.events as EventEnvelope<MessagePayload>[]));
@@ -826,6 +834,7 @@ export function DeviceDetail() {
     calls: calls.length,
     watchlist: watchToday || undefined,
     location: geoToday || undefined,
+    media: mediaEvents.length || undefined,
     setup: perms && setupOff > 0 ? setupOff : undefined,
   };
   const moreBadge = MORE_TABS.reduce((n, t) => n + (tabCount[t.id] ?? 0), 0);
@@ -1458,6 +1467,8 @@ export function DeviceDetail() {
           {tab === "watchlist" && (
             <Watchlist deviceId={id} allMatches={watchAll} onTermsChanged={loadWatchAll} />
           )}
+
+          {tab === "media" && <Media deviceId={id} items={mediaEvents} />}
 
           {/* ------------------------------------------------------------- Location */}
           {tab === "location" && (

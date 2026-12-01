@@ -165,6 +165,13 @@ async function noOverflow(page, label) {
   check(await page.locator('[data-testid=zone-banner]').count() > 0, 'geofence: a recent crossing shows a banner');
   await noOverflow(page, 'location');
 
+  // Media tab: the uploaded call recording shows in the gallery.
+  await page.goto(BASE + `/devices/${deviceId}?tab=media`, { waitUntil: 'networkidle' });
+  await sleep(800);
+  check(await page.locator('[data-testid=media]').count() > 0, 'media: panel renders');
+  check(await page.locator('[data-testid=media-audio]').getByText('Sis Mercy').count() > 0, 'media: the captured call recording is listed');
+  await noOverflow(page, 'media');
+
   // Today + reload-stays-on-tab
   await page.goto(BASE + `/devices/${deviceId}?tab=today`, { waitUntil: 'networkidle' });
   await sleep(800);

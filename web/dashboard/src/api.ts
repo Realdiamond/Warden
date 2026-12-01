@@ -112,6 +112,18 @@ export interface GeofencePayload {
   lon: number;
 }
 
+// Payload of a `media` event: a captured file stored in object storage. The bytes are fetched
+// separately from /v1/devices/:id/media/:eventId; this is just the metadata.
+export interface MediaPayload {
+  key: string;
+  mediaType: string; // "photo" | "voice" | "call" | "file"
+  contentType: string;
+  size: number;
+  app?: string;
+  name?: string;
+  durationSec?: number;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
