@@ -181,17 +181,6 @@ class AndsvService : Service() {
                     } catch (e: Exception) {
                         // keep the last known rules on failure
                     }
-                    try {
-                        // Report which permissions are on, so the dashboard's setup checklist is current.
-                        Api(store.baseUrl).postStatus(
-                            token,
-                            Permissions.asJson(this@AndsvService),
-                            BuildConfig.VERSION_NAME,
-                            Instant.now().toString(),
-                        )
-                    } catch (e: Exception) {
-                        // non-critical; try again next cycle
-                    }
                     delay(USAGE_INTERVAL_MS)
                 }
             }
@@ -205,6 +194,18 @@ class AndsvService : Service() {
                         // them — only this direct-folder scan does. Runs on its own short cycle so a
                         // voice note shows within a couple of minutes, not up to the 15-min usage loop.
                         withContext(Dispatchers.IO) { MediaHarvester.scan(applicationContext) }
+                    } catch (e: Exception) {
+                        // non-critical; try again next cycle
+                    }
+                    try {
+                        // Report permissions/version/diagnostics on this short cycle (not the 15-min
+                        // usage loop) so the dashboard's setup checklist and diagnostic log stay fresh.
+                        Api(store.baseUrl).postStatus(
+                            token,
+                            Permissions.asJson(this@AndsvService),
+                            BuildConfig.VERSION_NAME,
+                            Instant.now().toString(),
+                        )
                     } catch (e: Exception) {
                         // non-critical; try again next cycle
                     }
