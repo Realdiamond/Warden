@@ -172,7 +172,7 @@ async function noOverflow(page, label) {
   await page.goto(BASE + `/devices/${deviceId}?tab=media`, { waitUntil: 'networkidle' });
   await sleep(800);
   check(await page.locator('[data-testid=media]').count() > 0, 'media: panel renders');
-  check(await page.locator('[data-testid=media-subtabs] .media-subtab').count() === 3, 'media: has Photos / Voice / Call sub-tabs');
+  check(await page.locator('[data-testid=media-subtabs] .media-subtab').count() === 4, 'media: has Photos / Voice / Call / Documents sub-tabs');
   // The seeded call recording lives under the "Call recordings" sub-tab now.
   await page.locator('.media-subtab', { hasText: 'Call recordings' }).click();
   await sleep(400);
@@ -183,7 +183,7 @@ async function noOverflow(page, label) {
   // Capture settings: defaults, parent update, and the phone reads them back.
   const devBefore = await (await fetch(BASE + `/v1/devices/${deviceId}`, { headers: H(acct) })).json();
   check(devBefore.device?.captureSettings?.mediaWifiOnly === true, 'capture: device has default settings (wifi-only on)');
-  const putJson = await (await fetch(BASE + `/v1/devices/${deviceId}/rules`, { method: 'PUT', headers: H(acct), body: JSON.stringify({ captureSettings: { mediaWifiOnly: false, capturePhotos: true, captureVoice: false, captureCalls: true, maxMediaMb: 10 } }) })).json();
+  const putJson = await (await fetch(BASE + `/v1/devices/${deviceId}/rules`, { method: 'PUT', headers: H(acct), body: JSON.stringify({ captureSettings: { mediaWifiOnly: false, capturePhotos: true, captureVoice: false, captureCalls: true, captureDocuments: true, maxMediaMb: 10 } }) })).json();
   check(putJson.captureSettings?.mediaWifiOnly === false && putJson.captureSettings?.maxMediaMb === 10, 'capture: a settings update persists');
   const rules = await (await fetch(BASE + '/v1/rules', { headers: { authorization: 'Bearer ' + dtok } })).json();
   check(rules.captureSettings?.captureVoice === false, 'capture: the phone reads updated settings via /v1/rules');

@@ -199,6 +199,7 @@ interface CaptureSettings {
   capturePhotos: boolean;
   captureVoice: boolean;
   captureCalls: boolean;
+  captureDocuments: boolean;
   limitMediaSize: boolean;
   maxMediaMb: number;
 }
@@ -211,6 +212,7 @@ const DEFAULT_CAPTURE: CaptureSettings = {
   capturePhotos: true,
   captureVoice: true,
   captureCalls: true,
+  captureDocuments: true,
   limitMediaSize: true,
   maxMediaMb: 20,
 };
@@ -225,6 +227,7 @@ function parseCapture(raw: string | null): CaptureSettings {
       capturePhotos: typeof v.capturePhotos === "boolean" ? v.capturePhotos : DEFAULT_CAPTURE.capturePhotos,
       captureVoice: typeof v.captureVoice === "boolean" ? v.captureVoice : DEFAULT_CAPTURE.captureVoice,
       captureCalls: typeof v.captureCalls === "boolean" ? v.captureCalls : DEFAULT_CAPTURE.captureCalls,
+      captureDocuments: typeof v.captureDocuments === "boolean" ? v.captureDocuments : DEFAULT_CAPTURE.captureDocuments,
       limitMediaSize:
         typeof v.limitMediaSize === "boolean" ? v.limitMediaSize : DEFAULT_CAPTURE.limitMediaSize,
       maxMediaMb:

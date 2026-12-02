@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Image as ImageIcon, Mic, Phone, Play, Download } from "lucide-react";
+import { Image as ImageIcon, Mic, Phone, Play, Download, FileText } from "lucide-react";
 import { getToken, type EventEnvelope, type MediaPayload } from "../api";
 import { appName, dayLabel, shortTime, pluralize } from "../lib/format";
 
@@ -106,6 +106,50 @@ function AudioRow({
   );
 }
 
+function DocumentRow({
+  deviceId,
+  id,
+  payload,
+  capturedAt,
+}: {
+  deviceId: string;
+  id: string;
+  payload: MediaPayload;
+  capturedAt: string;
+}) {
+  const [load, setLoad] = useState(false);
+  const url = useMediaBlob(deviceId, id, load);
+  const name = payload.name ?? "Document";
+  return (
+    <li className="row-item media-audio">
+      <span className="row-icon"><FileText size={16} /></span>
+      <div className="row-main">
+        <span className="row-title">{name}</span>
+        <span className="row-sub">
+          {payload.contentType.split("/").pop()?.toUpperCase() ?? "File"}
+          {payload.app ? ` · ${appName(payload.app)}` : ""}
+          {payload.size ? ` · ${(payload.size / 1024).toFixed(0)} KB` : ""}
+        </span>
+      </div>
+      <a
+        className="media-dl"
+        href={url ?? undefined}
+        download={name}
+        aria-label="Download"
+        onClick={(e) => {
+          if (!url) {
+            e.preventDefault();
+            setLoad(true);
+          }
+        }}
+      >
+        <Download size={15} /> {load && !url ? "Loading…" : "Download"}
+      </a>
+      <span className="row-time">{shortTime(capturedAt)}</span>
+    </li>
+  );
+}
+
 export function Media({
   deviceId,
   items,
@@ -118,7 +162,7 @@ export function Media({
 }) {
   // Self-contained day filter, defaulting to today (consistent with Chats / Watchlist).
   // Sub-tab: photos / voice notes / call recordings, so one page isn't crowded.
-  const [sub, setSub] = useState<"photos" | "voice" | "call">("photos");
+  const [sub, setSub] = useState<"photos" | "voice" | "call" | "docs">("photos");
   const [day, setDay] = useState<string>(() => new Date().toDateString());
 
   // Split everything up front, so each sub-tab shows a count.
@@ -126,12 +170,14 @@ export function Media({
     const photos: EventEnvelope<MediaPayload>[] = [];
     const voice: EventEnvelope<MediaPayload>[] = [];
     const call: EventEnvelope<MediaPayload>[] = [];
+    const docs: EventEnvelope<MediaPayload>[] = [];
     for (const m of items) {
       if (isImage(m.payload)) photos.push(m);
       else if (m.payload.mediaType === "call") call.push(m);
+      else if (m.payload.mediaType === "document") docs.push(m);
       else voice.push(m);
     }
-    return { photos, voice, call };
+    return { photos, voice, call, docs };
   }, [items]);
 
   const current = byKind[sub];
@@ -155,6 +201,7 @@ export function Media({
     { id: "photos" as const, label: "Photos", icon: <ImageIcon size={15} />, n: byKind.photos.length },
     { id: "voice" as const, label: "Voice notes", icon: <Mic size={15} />, n: byKind.voice.length },
     { id: "call" as const, label: "Call recordings", icon: <Phone size={15} />, n: byKind.call.length },
+    { id: "docs" as const, label: "Documents", icon: <FileText size={15} />, n: byKind.docs.length },
   ];
 
   return (
@@ -209,7 +256,9 @@ export function Media({
             ? "No photos captured yet."
             : sub === "voice"
               ? "No voice notes captured yet."
-              : "No call recordings yet."}
+              : sub === "docs"
+                ? "No documents captured yet."
+                : "No call recordings yet."}
         </p>
       ) : sub === "photos" ? (
         <div className="media-grid" data-testid="media-photos">
@@ -217,6 +266,14 @@ export function Media({
             <PhotoTile key={m.id} deviceId={deviceId} id={m.id} payload={m.payload} />
           ))}
         </div>
+      ) : sub === "docs" ? (
+        <ul className="row-list" data-testid="media-docs">
+          {shown.map((m) => (
+            <Fragment key={m.id}>
+              <DocumentRow deviceId={deviceId} id={m.id} payload={m.payload} capturedAt={m.capturedAt} />
+            </Fragment>
+          ))}
+        </ul>
       ) : (
         <ul className="row-list" data-testid="media-audio">
           {shown.map((m) => (

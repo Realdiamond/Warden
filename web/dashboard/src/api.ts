@@ -5,6 +5,7 @@ export interface CaptureSettings {
   capturePhotos: boolean;
   captureVoice: boolean;
   captureCalls: boolean;
+  captureDocuments: boolean;
   limitMediaSize: boolean;
   maxMediaMb: number;
 }
@@ -14,6 +15,7 @@ export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
   capturePhotos: true,
   captureVoice: true,
   captureCalls: true,
+  captureDocuments: true,
   limitMediaSize: true,
   maxMediaMb: 20,
 };
@@ -138,7 +140,7 @@ export interface GeofencePayload {
 // separately from /v1/devices/:id/media/:eventId; this is just the metadata.
 export interface MediaPayload {
   key: string;
-  mediaType: string; // "photo" | "voice" | "call" | "file"
+  mediaType: string; // "photo" | "voice" | "call" | "document" | "file"
   contentType: string;
   size: number;
   app?: string;

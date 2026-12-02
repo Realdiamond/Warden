@@ -1896,6 +1896,13 @@ export function DeviceDetail() {
                   </label>
                 </li>
                 <li className="toggle-row">
+                  <div><div className="toggle-title">Documents</div><div className="toggle-sub">WhatsApp documents (PDFs, Word, Excel, etc.)</div></div>
+                  <label className={`switch ${capture.captureDocuments ? "active" : ""}`}>
+                    <input type="checkbox" checked={capture.captureDocuments} onChange={(e) => saveCapture({ ...capture, captureDocuments: e.target.checked })} />
+                    <span className="switch-track" />
+                  </label>
+                </li>
+                <li className="toggle-row">
                   <div>
                     <div className="toggle-title">Limit file size</div>
                     <div className="toggle-sub">Turn off to receive media of any size (up to the 100 MB system limit).</div>

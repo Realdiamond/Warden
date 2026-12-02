@@ -96,6 +96,7 @@ export interface CaptureSettings {
   capturePhotos: boolean; // WhatsApp photos
   captureVoice: boolean; // WhatsApp voice notes
   captureCalls: boolean; // call recordings (direct on <=8.1, harvested on 9+)
+  captureDocuments: boolean; // WhatsApp documents (PDFs, Word, etc.)
   limitMediaSize: boolean; // apply the maxMediaMb cap; off = any size (up to the hard cap)
   maxMediaMb: number; // skip files larger than this when limitMediaSize is on
 }
@@ -105,6 +106,7 @@ export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
   capturePhotos: true,
   captureVoice: true,
   captureCalls: true,
+  captureDocuments: true,
   limitMediaSize: true,
   maxMediaMb: 20,
 };
@@ -120,6 +122,7 @@ export function parseCaptureSettings(raw: string | null | undefined): CaptureSet
       capturePhotos: typeof v.capturePhotos === "boolean" ? v.capturePhotos : d.capturePhotos,
       captureVoice: typeof v.captureVoice === "boolean" ? v.captureVoice : d.captureVoice,
       captureCalls: typeof v.captureCalls === "boolean" ? v.captureCalls : d.captureCalls,
+      captureDocuments: typeof v.captureDocuments === "boolean" ? v.captureDocuments : d.captureDocuments,
       limitMediaSize: typeof v.limitMediaSize === "boolean" ? v.limitMediaSize : d.limitMediaSize,
       maxMediaMb:
         typeof v.maxMediaMb === "number" && v.maxMediaMb >= 1 && v.maxMediaMb <= MEDIA_HARD_CAP_MB
