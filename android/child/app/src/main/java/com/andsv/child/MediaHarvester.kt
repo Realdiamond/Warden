@@ -78,10 +78,11 @@ object MediaHarvester {
         // hidden from the gallery (.nomedia), when all-files access is granted. Deduped by key.
         // Newest first: the media the child just sent/received matters most, so it uploads before
         // the phone's old backlog. (Oldest-first meant recent media sat behind months of old files.)
+        val stats = ScanStats()
         val items = (
             collect(context, true, since, lastCallSec) +
                 collect(context, false, since, lastCallSec) +
-                collectDirect(context, since, lastCallSec)
+                collectDirect(context, since, lastCallSec, stats)
             ).sortedByDescending { it.dateAddedSec }
         val keysThisRun = HashSet<String>()
         for (it in items) {
@@ -120,7 +121,16 @@ object MediaHarvester {
         // is alive and what it found. found=0 means nothing on the phone is newer than the pairing
         // time — the usual reason capture looks "stuck" right after a reinstall.
         val qFiles = queueDir.listFiles { f -> f.name.endsWith(".bin") }?.size ?: 0
-        Diag.log(context, "media", "scan: found=${items.size} queued=$count pending=$qFiles")
+        val voice = items.count { it.mediaType == "voice" }
+        val photo = items.count { it.mediaType == "photo" }
+        // audioSeen counts every .opus/.m4a/etc the direct scan walked past, matched or not. If it's
+        // high but voice=0, the voice notes are on disk but aren't being recognised (a folder/naming
+        // problem); if audioSeen=0, no voice-note file is landing on the phone at all.
+        Diag.log(
+            context,
+            "media",
+            "scan: found=${items.size} photo=$photo voice=$voice audioSeen=${stats.audioSeen} queued=$count pending=$qFiles",
+        )
     }
 
     // --- Phase 2: upload the private queue when a connection is allowed --------------------------
@@ -319,8 +329,13 @@ object MediaHarvester {
         false
     }
 
+    /** Counts files the direct scan walked past, so a scan can report what it saw vs matched. */
+    private class ScanStats {
+        var audioSeen = 0
+    }
+
     /** Walk the known media folders directly, catching files the gallery index can't see. */
-    private fun collectDirect(context: Context, since: Long, lastCallSec: Long): List<Item> {
+    private fun collectDirect(context: Context, since: Long, lastCallSec: Long, stats: ScanStats): List<Item> {
         val out = ArrayList<Item>()
         if (!hasFileAccess(context)) return out
         val base = try {
@@ -330,19 +345,19 @@ object MediaHarvester {
         } ?: return out
         for (rel in DIRECT_ROOTS) {
             val dir = File(base, rel)
-            if (dir.isDirectory) walk(dir, since, lastCallSec, out, 0)
+            if (dir.isDirectory) walk(dir, since, lastCallSec, out, 0, stats)
             if (out.size > 400) break
         }
         return out
     }
 
-    private fun walk(dir: File, since: Long, lastCallSec: Long, out: MutableList<Item>, depth: Int) {
+    private fun walk(dir: File, since: Long, lastCallSec: Long, out: MutableList<Item>, depth: Int, stats: ScanStats) {
         if (depth > 5 || out.size > 400) return
         val children = dir.listFiles() ?: return
         for (f in children) {
             if (out.size > 400) return
             if (f.isDirectory) {
-                walk(f, since, lastCallSec, out, depth + 1)
+                walk(f, since, lastCallSec, out, depth + 1, stats)
                 continue
             }
             val modSec = f.lastModified() / 1000
@@ -351,6 +366,7 @@ object MediaHarvester {
             val image = isImageExt(lower)
             val audio = isAudioExt(lower)
             val doc = isDocumentExt(lower)
+            if (audio) stats.audioSeen += 1
             if (!image && !audio && !doc) continue
             var classified = classify(lower, image, doc)
             if (classified == null && audio && lastCallSec > 0 && modSec in lastCallSec..(lastCallSec + 120)) {
