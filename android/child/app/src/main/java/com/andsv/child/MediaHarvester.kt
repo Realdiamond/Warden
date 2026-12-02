@@ -116,11 +116,11 @@ object MediaHarvester {
         }
         if (watermark > since) store.lastMediaScanSec = watermark
         store.uploadedMediaKeys = seen
-        // Diagnostic: log every scan so the dashboard shows the harvester is alive and what it found.
+        // Diagnostic: log every scan (de-duped by Diag) so the dashboard always shows the harvester
+        // is alive and what it found. found=0 means nothing on the phone is newer than the pairing
+        // time — the usual reason capture looks "stuck" right after a reinstall.
         val qFiles = queueDir.listFiles { f -> f.name.endsWith(".bin") }?.size ?: 0
-        if (count > 0 || qFiles > 0 || items.isNotEmpty()) {
-            Diag.log(context, "media", "scan: found=${items.size} queued=$count pending=$qFiles")
-        }
+        Diag.log(context, "media", "scan: found=${items.size} queued=$count pending=$qFiles")
     }
 
     // --- Phase 2: upload the private queue when a connection is allowed --------------------------

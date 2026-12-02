@@ -24,8 +24,14 @@ object Diag {
         try {
             synchronized(lock) {
                 val store = Store(context)
-                val line = "${fmt.format(Instant.now())} $tag: ${msg.take(160)}"
+                val body = msg.take(160)
+                val line = "${fmt.format(Instant.now())} $tag: $body"
                 val cur = store.diagLog.toMutableList()
+                // Collapse an identical earlier line (same tag + text) into this fresh one, so a
+                // repeating heartbeat (e.g. "scan: found=0 …" every cycle) just refreshes its time
+                // instead of filling the log with copies.
+                val suffix = "$tag: $body"
+                cur.removeAll { it.substringAfter(' ') == suffix }
                 cur.add(line)
                 // Evict oldest entries of THIS tag first when it's over its per-tag cap, keeping
                 // diversity — a chatty tag (e.g. "chat: no title") no longer drowns media/crash lines.
