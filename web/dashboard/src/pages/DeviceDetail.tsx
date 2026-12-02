@@ -38,6 +38,7 @@ import {
   Smartphone,
   AlertTriangle,
   Image as ImageIcon,
+  ChevronsDown,
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "../auth.tsx";
@@ -799,6 +800,28 @@ export function DeviceDetail() {
   });
 
   const openMessages = openConv ? openConv.messages.filter((m) => onDay(m.at)) : [];
+
+  // Scroll-to-bottom for the chat thread (like WhatsApp's down-arrow button).
+  const threadBodyRef = useRef<HTMLDivElement>(null);
+  const [showScrollBtn, setShowScrollBtn] = useState(false);
+  // Auto-scroll to the bottom when a conversation is opened or the day filter changes.
+  useEffect(() => {
+    const el = threadBodyRef.current;
+    if (el && openConv) {
+      requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    }
+  }, [openConv, dayFilter]);
+  function onThreadScroll() {
+    const el = threadBodyRef.current;
+    if (!el) return;
+    // Show the button when scrolled more than 120px from the bottom.
+    setShowScrollBtn(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
+  }
+  function scrollToBottom() {
+    const el = threadBodyRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }
+
   const chatListQuery = chatListSearch.trim().toLowerCase();
   const filteredAppConvs = chatListQuery
     ? appConvs.filter((c) => c.name.toLowerCase().includes(chatListQuery))
@@ -1276,25 +1299,32 @@ export function DeviceDetail() {
                       <div className="thread-app">{appName(openConv.app)}</div>
                     </div>
                   </div>
-                  <div className="thread-body">
-                    {openMessages.length === 0 && (
-                      <p className="panel-empty">No messages in this chat on the chosen day.</p>
-                    )}
-                    {openMessages.map((m, i) => {
-                      const prev = openMessages[i - 1];
-                      const showDay = !prev || new Date(prev.at).toDateString() !== new Date(m.at).toDateString();
-                      return (
-                        <Fragment key={m.id}>
-                          {showDay && <div className="day-chip">{dayLabel(m.at)}</div>}
-                          <div className={`bubble-row ${m.direction}`}>
-                            <div className={`bubble ${m.direction}`}>
-                              <span className="bubble-text">{m.text}</span>
-                              <span className="bubble-time">{shortTime(m.at)}</span>
+                  <div className="thread-body-wrap">
+                    <div className="thread-body" ref={threadBodyRef} onScroll={onThreadScroll}>
+                      {openMessages.length === 0 && (
+                        <p className="panel-empty">No messages in this chat on the chosen day.</p>
+                      )}
+                      {openMessages.map((m, i) => {
+                        const prev = openMessages[i - 1];
+                        const showDay = !prev || new Date(prev.at).toDateString() !== new Date(m.at).toDateString();
+                        return (
+                          <Fragment key={m.id}>
+                            {showDay && <div className="day-chip">{dayLabel(m.at)}</div>}
+                            <div className={`bubble-row ${m.direction}`}>
+                              <div className={`bubble ${m.direction}`}>
+                                <span className="bubble-text">{m.text}</span>
+                                <span className="bubble-time">{shortTime(m.at)}</span>
+                              </div>
                             </div>
-                          </div>
-                        </Fragment>
-                      );
-                    })}
+                          </Fragment>
+                        );
+                      })}
+                    </div>
+                    {showScrollBtn && (
+                      <button className="scroll-bottom-btn" onClick={scrollToBottom} aria-label="Scroll to latest message" title="Jump to latest">
+                        <ChevronsDown size={20} />
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (

@@ -1298,14 +1298,43 @@ input:focus {
   font-size: 0.8rem;
   color: var(--muted);
 }
-.thread-body {
+.thread-body-wrap {
+  position: relative;
   flex: 1;
+  min-height: 0;
+}
+.thread-body {
   overflow-y: auto;
   max-height: 480px;
+  height: 100%;
   padding: 1rem 1.1rem 1.3rem;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+}
+/* Floating scroll-to-bottom button — like WhatsApp's down-arrow */
+.scroll-bottom-btn {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 2px 8px rgba(0,0,0,.15);
+  cursor: pointer;
+  z-index: 10;
+  transition: opacity .15s, transform .15s;
+  opacity: .92;
+}
+.scroll-bottom-btn:hover {
+  opacity: 1;
+  transform: scale(1.08);
+  background: var(--surface-2);
 }
 .day-chip {
   align-self: center;
