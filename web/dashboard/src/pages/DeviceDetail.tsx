@@ -804,13 +804,15 @@ export function DeviceDetail() {
   // Scroll-to-bottom for the chat thread (like WhatsApp's down-arrow button).
   const threadBodyRef = useRef<HTMLDivElement>(null);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
-  // Auto-scroll to the bottom when a conversation is opened or the day filter changes.
+  // Auto-scroll to the bottom only when a different conversation is opened or the day filter
+  // changes — keyed on the conversation's stable id, NOT the openConv object (which is rebuilt on
+  // every background refresh, which would otherwise yank the view back down while you scroll up).
   useEffect(() => {
     const el = threadBodyRef.current;
-    if (el && openConv) {
+    if (el && selectedConv) {
       requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
     }
-  }, [openConv, dayFilter]);
+  }, [selectedConv, dayFilter]);
   function onThreadScroll() {
     const el = threadBodyRef.current;
     if (!el) return;
