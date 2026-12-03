@@ -519,27 +519,22 @@ export function DeviceDetail() {
   const [kindFilter, setKindFilter] = useState<Kind | "all">("all");
   const [visible, setVisible] = useState(PAGE);
 
-  // The recurring poll: device facts + the NEWEST page of each list, merged in. It never does the
-  // heavy full load (that runs once, below), so polling can't re-trigger it or drop anything.
-  const load = useCallback(async () => {
+  // Fast poll: device facts + the live-ish lists (chats, notifications, calls, media, status). These
+  // change moment-to-moment, so they refresh often. It never does the heavy full load (that runs
+  // once, below), so polling can't re-trigger it or drop anything.
+  const loadFast = useCallback(async () => {
     try {
-      const [d, e, u, chat, notif, c, s, gf, md] = await Promise.all([
+      const [d, chat, notif, c, s, md] = await Promise.all([
         api.getDevice(id),
-        api.getEvents(id, "location", 200),
-        api.getEvents(id, "app_usage", 500),
         api.getEvents(id, "message", MSG_PAGE, { source: "chat" }),
         api.getEvents(id, "message", MSG_PAGE, { source: "notification" }),
         api.getEvents(id, "call", 100),
         api.getEvents(id, "status", 1),
-        api.getEvents(id, "geofence", 200),
         api.getEvents(id, "media", 100),
       ]);
       setDevice(d.device);
       setBlocked(d.device.blockedApps ?? []);
-      setEvents(e.events as EventEnvelope<LocationPayload>[]);
-      setCrossings(gf.events as EventEnvelope<GeofencePayload>[]);
       setMediaEvents(md.events as EventEnvelope<MediaPayload>[]);
-      setUsage(aggregateUsage(u.events as EventEnvelope<AppUsagePayload>[]));
       setChatMsgs((prev) => mergeMsgs(prev, chat.events as EventEnvelope<MessagePayload>[]));
       setNotifMsgs((prev) => mergeMsgs(prev, notif.events as EventEnvelope<MessagePayload>[]));
       setCalls(c.events as EventEnvelope<CallPayload>[]);
@@ -550,11 +545,34 @@ export function DeviceDetail() {
     }
   }, [id]);
 
+  // Slow poll: location, app-usage and geofence crossings. These are read-heavy (hundreds of rows
+  // each) but change slowly, so refreshing them once a minute instead of every few seconds cuts the
+  // database read volume dramatically without the parent noticing any lag.
+  const loadSlow = useCallback(async () => {
+    try {
+      const [e, u, gf] = await Promise.all([
+        api.getEvents(id, "location", 200),
+        api.getEvents(id, "app_usage", 500),
+        api.getEvents(id, "geofence", 200),
+      ]);
+      setEvents(e.events as EventEnvelope<LocationPayload>[]);
+      setUsage(aggregateUsage(u.events as EventEnvelope<AppUsagePayload>[]));
+      setCrossings(gf.events as EventEnvelope<GeofencePayload>[]);
+    } catch {
+      // keep the last known location/usage on a failed refresh
+    }
+  }, [id]);
+
   useEffect(() => {
-    load();
-    const t = setInterval(load, 10_000);
-    return () => clearInterval(t);
-  }, [load]);
+    loadFast();
+    loadSlow();
+    const fast = setInterval(loadFast, 20_000);
+    const slow = setInterval(loadSlow, 60_000);
+    return () => {
+      clearInterval(fast);
+      clearInterval(slow);
+    };
+  }, [loadFast, loadSlow]);
 
   // One-time, per device: page through the ENTIRE chat and alert history, merging each page as it
   // arrives so conversations fill in progressively (no "load older" button, scroll like WhatsApp).
@@ -706,7 +724,7 @@ export function DeviceDetail() {
     try {
       const r = await api.relinkDevice(id);
       setPairCode(r.pairCode);
-      await load();
+      await loadFast();
     } catch {
       setError("Could not generate a pairing code. Try again.");
     } finally {
