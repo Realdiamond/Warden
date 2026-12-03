@@ -1200,11 +1200,33 @@ function relayFetch(env: Env, deviceId: string, role: string, req: Request): Pro
 }
 
 // Everything that isn't an API route is served from the bundled dashboard.
-// A path with no matching file falls back to index.html so the single-page app can route it.
+// Static assets + SPA fallback.
+// - Hashed files under assets/ are immutable: their name changes when content changes, so they can
+//   be cached forever.
+// - index.html (and any client route that falls back to it) must NOT be cached, or a browser keeps
+//   an old page that points at a JS bundle that no longer exists after a deploy — which then gets
+//   served the HTML fallback as JavaScript and renders a blank page.
+// - A missing file under assets/ returns a real 404 instead of the HTML fallback, so a stale asset
+//   request fails cleanly rather than being handed HTML with the wrong content-type.
 app.all("*", (c) => {
   const path = new URL(c.req.url).pathname.replace(/^\/+/, "") || "index.html";
-  const asset = ASSETS[path] ?? ASSETS["index.html"];
-  return new Response(asset.body, { headers: { "content-type": asset.type } });
+  const direct = ASSETS[path];
+  if (direct) {
+    const immutable = path.startsWith("assets/");
+    return new Response(direct.body, {
+      headers: {
+        "content-type": direct.type,
+        "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
+      },
+    });
+  }
+  if (path.startsWith("assets/")) {
+    return new Response("not found", { status: 404, headers: { "content-type": "text/plain" } });
+  }
+  const index = ASSETS["index.html"];
+  return new Response(index.body, {
+    headers: { "content-type": index.type, "cache-control": "no-cache" },
+  });
 });
 
 export default app;
