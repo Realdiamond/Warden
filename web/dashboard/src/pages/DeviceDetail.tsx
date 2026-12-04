@@ -122,8 +122,18 @@ function convKeyOf(app: string, name: string): string {
   return `${app}|${name}`;
 }
 
-/** Newest-first page the 10s poll pulls to keep the live view fresh (full history loads on open). */
+/** Newest-first page the fast poll pulls to keep the live view fresh. */
 const MSG_PAGE = 40;
+
+// History is loaded in bounded batches to keep database row-reads low. On open we pull the most
+// recent INITIAL_HISTORY_PAGES pages per source; "Load older messages" pulls OLDER_HISTORY_PAGES
+// more each tap. 4 * 500 = the newest ~2,000 messages per source up front.
+const HISTORY_PAGE_SIZE = 500;
+const INITIAL_HISTORY_PAGES = 4;
+const OLDER_HISTORY_PAGES = 4;
+
+type MsgSource = "chat" | "notification";
+type Cursor = { before: string | null; beforeId: string | null };
 
 /**
  * Union two message lists by id (so a poll for the newest and a "load older" page both merge
@@ -574,36 +584,79 @@ export function DeviceDetail() {
     };
   }, [loadFast, loadSlow]);
 
-  // One-time, per device: page through the ENTIRE chat and alert history, merging each page as it
-  // arrives so conversations fill in progressively (no "load older" button, scroll like WhatsApp).
-  // Runs once per id, independent of the poll, so it never overlaps itself.
+  // Chat/alert history is loaded in bounded batches — NOT the whole history at once. Loading every
+  // message on each open re-read tens of thousands of rows per visit and blew through the database's
+  // daily read budget. Instead we load the most recent HISTORY_PAGE_SIZE * INITIAL_HISTORY_PAGES
+  // messages per source up front, remember where we stopped, and fetch older ones only when the
+  // parent taps "Load older messages".
+  const [histCursor, setHistCursor] = useState<Record<MsgSource, Cursor | null>>({
+    chat: null,
+    notification: null,
+  });
+  const [histDone, setHistDone] = useState<Record<MsgSource, boolean>>({
+    chat: false,
+    notification: false,
+  });
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  // Load up to `pages` older pages for one source, starting from `start` (null = newest). Returns
+  // the cursor to continue from next time, and whether the history is now fully loaded.
+  const loadHistoryPages = useCallback(
+    async (source: MsgSource, start: Cursor | null, pages: number): Promise<{ cursor: Cursor | null; done: boolean }> => {
+      let before = start?.before;
+      let beforeId = start?.beforeId;
+      for (let i = 0; i < pages; i++) {
+        let r;
+        try {
+          r = await api.getEvents(id, "message", HISTORY_PAGE_SIZE, { source, before, beforeId });
+        } catch {
+          return { cursor: before ? { before, beforeId: beforeId ?? null } : start, done: false };
+        }
+        const page = r.events as EventEnvelope<MessagePayload>[];
+        if (source === "chat") setChatMsgs((prev) => mergeMsgs(prev, page));
+        else setNotifMsgs((prev) => mergeMsgs(prev, page));
+        if (!r.nextBefore) return { cursor: null, done: true };
+        before = r.nextBefore;
+        beforeId = r.nextBeforeId;
+      }
+      return { cursor: { before: before ?? null, beforeId: beforeId ?? null }, done: false };
+    },
+    [id],
+  );
+
+  // Initial bounded load, once per device.
   useEffect(() => {
     let cancelled = false;
+    setHistCursor({ chat: null, notification: null });
+    setHistDone({ chat: false, notification: false });
     (async () => {
       for (const source of ["chat", "notification"] as const) {
-        let before: string | null | undefined;
-        let beforeId: string | null | undefined;
-        for (let i = 0; i < 80 && !cancelled; i++) {
-          let r;
-          try {
-            r = await api.getEvents(id, "message", 500, { source, before, beforeId });
-          } catch {
-            break;
-          }
-          if (cancelled) return;
-          const page = r.events as EventEnvelope<MessagePayload>[];
-          if (source === "chat") setChatMsgs((prev) => mergeMsgs(prev, page));
-          else setNotifMsgs((prev) => mergeMsgs(prev, page));
-          if (!r.nextBefore) break;
-          before = r.nextBefore;
-          beforeId = r.nextBeforeId;
-        }
+        const { cursor, done } = await loadHistoryPages(source, null, INITIAL_HISTORY_PAGES);
+        if (cancelled) return;
+        setHistCursor((prev) => ({ ...prev, [source]: cursor }));
+        setHistDone((prev) => ({ ...prev, [source]: done }));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, loadHistoryPages]);
+
+  const moreHistory = !histDone.chat || !histDone.notification;
+  const loadOlderHistory = useCallback(async () => {
+    if (loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      for (const source of ["chat", "notification"] as const) {
+        if (histDone[source]) continue;
+        const { cursor, done } = await loadHistoryPages(source, histCursor[source], OLDER_HISTORY_PAGES);
+        setHistCursor((prev) => ({ ...prev, [source]: cursor }));
+        setHistDone((prev) => ({ ...prev, [source]: done }));
+      }
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [loadingOlder, histDone, histCursor, loadHistoryPages]);
 
   // Device list for the drawer's switcher.
   useEffect(() => {
@@ -1321,6 +1374,11 @@ export function DeviceDetail() {
                   </div>
                   <div className="thread-body-wrap">
                     <div className="thread-body" ref={threadBodyRef} onScroll={onThreadScroll}>
+                      {moreHistory && (
+                        <button className="load-older" onClick={loadOlderHistory} disabled={loadingOlder}>
+                          {loadingOlder ? "Loading older messages…" : "Load older messages"}
+                        </button>
+                      )}
                       {openMessages.length === 0 && (
                         <p className="panel-empty">No messages in this chat on the chosen day.</p>
                       )}
@@ -1393,6 +1451,11 @@ export function DeviceDetail() {
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {moreHistory && (
+                    <button className="load-older" onClick={loadOlderHistory} disabled={loadingOlder}>
+                      {loadingOlder ? "Loading older messages…" : "Load older messages"}
+                    </button>
                   )}
                 </>
               )}
