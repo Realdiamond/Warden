@@ -122,6 +122,29 @@ function convKeyOf(app: string, name: string): string {
   return `${app}|${name}`;
 }
 
+/** Midnight (local) of the given date, in ms — so day comparisons ignore the time of day. */
+function startOfDayMs(at: string | Date): number {
+  const d = new Date(at);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/**
+ * Label for a day-filter option. The filter means "from this day onwards", so past days read as
+ * "Since …" to make the range obvious; today reads plainly ("from today" is just today).
+ */
+function sinceDayLabel(d: string): string {
+  const label = dayLabel(d);
+  if (label === "Today") return "Today";
+  if (label === "Yesterday") return "Since yesterday";
+  return `Since ${label}`;
+}
+
+/** Lowercase only the first letter — for dropping a label into mid-sentence prose. */
+function lowerFirst(s: string): string {
+  return s ? s[0].toLowerCase() + s.slice(1) : s;
+}
+
 /** Newest-first page the fast poll pulls to keep the live view fresh. */
 const MSG_PAGE = 40;
 
@@ -447,7 +470,7 @@ function DaySelect({ value, onChange, days }: { value: string; onChange: (v: str
         <option value="all">All days</option>
         {days.map((d) => (
           <option key={d} value={d}>
-            {dayLabel(d)}
+            {sinceDayLabel(d)}
           </option>
         ))}
       </select>
@@ -864,8 +887,11 @@ export function DeviceDetail() {
     for (const c of calls) set.add(new Date(c.capturedAt).toDateString());
     return [...set].sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
   }, [messages, calls]);
+  // The day filter is a FROM-this-day-onwards range, not a single day: picking a date shows
+  // everything from that date up to now ("All days" = no lower bound). So "Dec 1" on a Snapchat
+  // chat shows every Snapchat message from Dec 1 to today, not only Dec 1.
   const onDay = useCallback(
-    (iso: string) => dayFilter === "all" || new Date(iso).toDateString() === dayFilter,
+    (iso: string) => dayFilter === "all" || startOfDayMs(iso) >= startOfDayMs(dayFilter),
     [dayFilter],
   );
 
@@ -953,8 +979,8 @@ export function DeviceDetail() {
   const chatListQuery = chatListSearch.trim().toLowerCase();
   const filteredAppConvs = appConvs.filter((c) => {
     if (chatListQuery && !c.name.toLowerCase().includes(chatListQuery)) return false;
-    // When a specific day is chosen, show only chats that had a message that day.
-    if (dayFilter !== "all" && !c.messages.some((m) => new Date(m.at).toDateString() === dayFilter)) return false;
+    // With a start day chosen, keep chats that had any message on or after that day.
+    if (dayFilter !== "all" && !c.messages.some((m) => onDay(m.at))) return false;
     return true;
   });
 
@@ -1439,7 +1465,7 @@ export function DeviceDetail() {
                         </button>
                       )}
                       {openMessages.length === 0 && (
-                        <p className="panel-empty">No messages in this chat on the chosen day.</p>
+                        <p className="panel-empty">No messages in this chat since the chosen day.</p>
                       )}
                       {openMessages.map((m, i) => {
                         const prev = openMessages[i - 1];
@@ -1499,7 +1525,7 @@ export function DeviceDetail() {
                     ) : (
                       <p className="panel-empty">
                         {dayFilter !== "all"
-                          ? `No chats in ${appName(activeApp ?? "")} ${dayLabel(dayFilter).toLowerCase()}. Try another day or "All days".`
+                          ? `No chats in ${appName(activeApp ?? "")} ${lowerFirst(sinceDayLabel(dayFilter))}. Try an earlier day or "All days".`
                           : `No chats captured in ${appName(activeApp ?? "")} yet.`}
                       </p>
                     )
@@ -1570,7 +1596,7 @@ export function DeviceDetail() {
                   </div>
                   {notifFiltered.length === 0 ? (
                     <p className="panel-empty">
-                      {notifSearch ? `No alerts match "${notifSearch}".` : "No alerts on the chosen day."}
+                      {notifSearch ? `No alerts match "${notifSearch}".` : "No alerts since the chosen day."}
                     </p>
                   ) : (
                     <ul className="messages-list" data-testid="notif-list">
@@ -1633,7 +1659,7 @@ export function DeviceDetail() {
                   </div>
                   {callsFiltered.length === 0 ? (
                     <p className="panel-empty">
-                      {callSearch ? `No calls match "${callSearch}".` : "No calls on the chosen day."}
+                      {callSearch ? `No calls match "${callSearch}".` : "No calls since the chosen day."}
                     </p>
                   ) : (
                     <ul className="row-list" data-testid="calls">
@@ -1818,7 +1844,7 @@ export function DeviceDetail() {
                 {(() => {
                   const list = crossings.filter((x) => onDay(x.capturedAt));
                   if (list.length === 0) {
-                    return <p className="panel-empty">No enter/leave on the chosen day.</p>;
+                    return <p className="panel-empty">No enter/leave since the chosen day.</p>;
                   }
                   return (
                     <ul className="row-list" data-testid="crossings">
