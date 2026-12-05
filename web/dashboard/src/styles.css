@@ -943,6 +943,12 @@ input:focus {
 .panel-empty strong {
   color: var(--ink);
 }
+/* An inline text button inside an empty state (e.g. "Go to Alerts →"). */
+.link-btn {
+  margin-top: 0.5rem; padding: 0; background: none; border: 0; cursor: pointer;
+  color: var(--primary); font-weight: 700; font-size: 0.92rem;
+}
+.link-btn:hover { text-decoration: underline; }
 
 /* "Load older" pagination control at the foot of the chats / alerts lists. */
 .load-older {

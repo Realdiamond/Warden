@@ -814,19 +814,36 @@ export function DeviceDetail() {
   const latest = events[0];
 
   const conversations = useMemo(() => buildConversations(chatMsgs), [chatMsgs]);
-  // Chats are browsed per app: choose an app, then a conversation.
+  // Chats are browsed per app: choose an app, then a conversation. The app picker lists every app
+  // we have ANY captured data for — on-screen chats AND alert-only apps (ones the child got a
+  // notification from but whose chat was never opened on screen, so no conversation exists). This
+  // means an app the child actually uses always shows in the picker, not only the chatty ones, and
+  // it costs nothing extra: these alerts are already loaded for the Alerts tab. It is not day-
+  // filtered — picking a day narrows the conversation list, never the app list.
   const chatApps = useMemo(() => {
     const latest = new Map<string, number>();
     for (const c of conversations) {
       const t = new Date(c.last.at).getTime();
       latest.set(c.app, Math.max(latest.get(c.app) ?? 0, t));
     }
+    for (const m of notifMsgs) {
+      const app = m.payload.app;
+      if (!app) continue;
+      const t = new Date(m.capturedAt).getTime();
+      latest.set(app, Math.max(latest.get(app) ?? 0, t));
+    }
     return [...latest.entries()].sort((a, b) => b[1] - a[1]).map(([app]) => app);
-  }, [conversations]);
+  }, [conversations, notifMsgs]);
   const activeApp = chatApp && chatApps.includes(chatApp) ? chatApp : chatApps[0] ?? null;
   const appConvs = useMemo(
     () => conversations.filter((c) => c.app === activeApp),
     [conversations, activeApp],
+  );
+  // Does the chosen app have alerts (notifications)? If it has no on-screen chats, we point the
+  // parent to the Alerts tab instead of showing a bare "nothing here".
+  const activeAppHasAlerts = useMemo(
+    () => !!activeApp && notifMsgs.some((m) => m.payload.app === activeApp),
+    [notifMsgs, activeApp],
   );
   const openConv = selectedConv ? conversations.find((c) => c.key === selectedConv) ?? null : null;
   // When a conversation is opened (e.g. from the Today timeline), switch the app selector to match.
@@ -1393,7 +1410,7 @@ export function DeviceDetail() {
                 )}
               </div>
 
-              {conversations.length === 0 ? (
+              {chatApps.length === 0 ? (
                 <p className="panel-empty">
                   Chats appear here when the phone's screen reader sees a conversation open in WhatsApp,
                   Snapchat, TikTok, Telegram and similar apps. On the phone, turn on{" "}
@@ -1466,13 +1483,26 @@ export function DeviceDetail() {
                     )}
                   </div>
                   {filteredAppConvs.length === 0 ? (
-                    <p className="panel-empty">
-                      {chatListSearch
-                        ? `No chats match "${chatListSearch}".`
-                        : dayFilter !== "all"
+                    chatListSearch ? (
+                      <p className="panel-empty">{`No chats match "${chatListSearch}".`}</p>
+                    ) : appConvs.length === 0 && activeAppHasAlerts ? (
+                      // The app has only alerts (no on-screen chat was ever read) — send them to Alerts.
+                      <div className="panel-empty">
+                        <p>
+                          No on-screen chats captured in <strong>{appName(activeApp ?? "")}</strong> — only
+                          notifications. Open a chat on the phone to capture its messages here.
+                        </p>
+                        <button className="link-btn" onClick={() => setTab("notifications")}>
+                          Go to Alerts →
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="panel-empty">
+                        {dayFilter !== "all"
                           ? `No chats in ${appName(activeApp ?? "")} ${dayLabel(dayFilter).toLowerCase()}. Try another day or "All days".`
                           : `No chats captured in ${appName(activeApp ?? "")} yet.`}
-                    </p>
+                      </p>
+                    )
                   ) : (
                     <ul className="conv-list" data-testid="conv-list">
                       {filteredAppConvs.map((c) => (
