@@ -895,10 +895,51 @@ export function DeviceDetail() {
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }
 
+  // Remember where the conversation LIST was scrolled to when a chat is opened, and put it back when
+  // the parent taps Back — so they return to exactly where they were, not the top of the list.
+  // (The list scrolls on the window; .content has no vertical scroll of its own.)
+  const listScrollRef = useRef(0);
+  const openConversation = useCallback(
+    (key: string) => {
+      listScrollRef.current = window.scrollY;
+      setSelectedConv(key);
+    },
+    [setSelectedConv],
+  );
+  useEffect(() => {
+    if (selectedConv === null && tab === "chats") {
+      const y = listScrollRef.current;
+      requestAnimationFrame(() => window.scrollTo(0, y));
+    }
+  }, [selectedConv, tab]);
+
+  // Jump from a Watchlist match to where it actually came from: the chat thread, the Alerts tab, or
+  // the Calls tab, with the day filter set to that match's day.
+  const jumpToMatch = useCallback(
+    (t: { kind: string; app?: string; title: string; source?: string; capturedAt: string }) => {
+      setDayFilter(new Date(t.capturedAt).toDateString());
+      if (t.kind === "call") {
+        setTab("calls");
+        return;
+      }
+      if (t.source === "notification") {
+        setTab("notifications");
+        return;
+      }
+      if (t.app) setChatApp(t.app);
+      setSelectedConv(convKeyOf(t.app ?? "App", t.title));
+      setTab("chats");
+    },
+    [setTab, setSelectedConv],
+  );
+
   const chatListQuery = chatListSearch.trim().toLowerCase();
-  const filteredAppConvs = chatListQuery
-    ? appConvs.filter((c) => c.name.toLowerCase().includes(chatListQuery))
-    : appConvs;
+  const filteredAppConvs = appConvs.filter((c) => {
+    if (chatListQuery && !c.name.toLowerCase().includes(chatListQuery)) return false;
+    // When a specific day is chosen, show only chats that had a message that day.
+    if (dayFilter !== "all" && !c.messages.some((m) => new Date(m.at).toDateString() === dayFilter)) return false;
+    return true;
+  });
 
   const knownApps = Array.from(new Set([...usage.map((u) => u.packageName), ...blocked])).sort();
   async function toggleBlock(pkg: string) {
@@ -1325,9 +1366,10 @@ export function DeviceDetail() {
                 <h2>Chats</h2>
                 {chatApps.length > 0 && (
                   <div className="panel-head-right">
-                    {openConv ? (
-                      <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
-                    ) : (
+                    {/* The day filter is always visible — on the list (to see a given day's chats)
+                        and inside a thread — so it no longer only appears after opening a chat. */}
+                    <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                    {!openConv && (
                       <label className="day-select">
                         <span className="day-select-label">App</span>
                         <select
@@ -1427,13 +1469,15 @@ export function DeviceDetail() {
                     <p className="panel-empty">
                       {chatListSearch
                         ? `No chats match "${chatListSearch}".`
-                        : `No chats captured in ${appName(activeApp ?? "")} yet.`}
+                        : dayFilter !== "all"
+                          ? `No chats in ${appName(activeApp ?? "")} ${dayLabel(dayFilter).toLowerCase()}. Try another day or "All days".`
+                          : `No chats captured in ${appName(activeApp ?? "")} yet.`}
                     </p>
                   ) : (
                     <ul className="conv-list" data-testid="conv-list">
                       {filteredAppConvs.map((c) => (
                         <li key={c.key}>
-                          <button className="conv-row" onClick={() => setSelectedConv(c.key)}>
+                          <button className="conv-row" onClick={() => openConversation(c.key)}>
                             <span className="conv-avatar" style={{ background: `hsl(${avatarHue(c.name)} 48% 40%)` }}>
                               {initial(c.name)}
                             </span>
@@ -1606,7 +1650,7 @@ export function DeviceDetail() {
 
           {/* ------------------------------------------------------------- Watchlist */}
           {tab === "watchlist" && (
-            <Watchlist deviceId={id} allMatches={watchAll} onTermsChanged={loadWatchAll} />
+            <Watchlist deviceId={id} allMatches={watchAll} onTermsChanged={loadWatchAll} onJump={jumpToMatch} />
           )}
 
           {tab === "media" && <Media deviceId={id} items={mediaEvents} callCount={calls.length} />}

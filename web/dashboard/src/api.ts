@@ -102,6 +102,7 @@ export interface WatchMatch {
   capturedAt: string;
   kind: "message" | "call";
   term?: string; // which watch term this match hit (set in the all-terms view)
+  source?: string; // "chat" | "notification" — where a message match came from (chat vs alert)
   direction?: string;
   text?: string;
   number?: string;

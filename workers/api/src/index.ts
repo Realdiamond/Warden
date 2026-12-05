@@ -649,6 +649,7 @@ interface EventRow {
   received_at: string;
   payload: string;
   encrypted: number;
+  source?: string;
 }
 
 app.get("/v1/devices/:id/events", async (c) => {
@@ -1012,7 +1013,7 @@ app.get("/v1/devices/:id/watch-matches", async (c) => {
   if (terms.length === 0) return c.json({ term: one, totalMatches: 0, groups: [] });
 
   const { results } = await c.env.DB.prepare(
-    `SELECT id, kind, captured_at, payload, encrypted FROM events
+    `SELECT id, kind, captured_at, source, payload, encrypted FROM events
        WHERE device_id = ? AND kind IN ('message','call')
        ORDER BY captured_at DESC LIMIT 5000`,
   )
@@ -1043,6 +1044,8 @@ app.get("/v1/devices/:id/watch-matches", async (c) => {
       capturedAt: r.captured_at,
       kind: r.kind,
       term: matched,
+      // Where it came from, so the dashboard can label it (chat vs alert) and jump to it.
+      source: typeof r.source === "string" ? r.source : undefined,
       direction: typeof payload.direction === "string" ? payload.direction : undefined,
       text: typeof payload.text === "string" ? payload.text : undefined,
       number: typeof payload.number === "string" ? payload.number : undefined,

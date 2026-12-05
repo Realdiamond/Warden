@@ -43,12 +43,15 @@ export function Watchlist({
   deviceId,
   allMatches,
   onTermsChanged,
+  onJump,
 }: {
   deviceId: string;
   // All-terms matches, loaded once by the parent (shared with the nav badge). null while loading.
   allMatches: { groups: WatchGroup[]; total: number } | null;
   // Called after a term is added or removed, so the parent re-loads the all-terms set + badge.
   onTermsChanged: () => void;
+  // Jump to where a match came from (chat thread, Alerts or Calls tab, on that match's day).
+  onJump?: (t: { kind: string; app?: string; title: string; source?: string; capturedAt: string }) => void;
 }) {
   const [terms, setTerms] = useState<WatchTerm[]>([]);
   // null = the "All" view (every term, from the shared allMatches prop); otherwise a single term.
@@ -256,11 +259,38 @@ export function Watchlist({
                         (!prev || new Date(prev.capturedAt).toDateString() !== new Date(m.capturedAt).toDateString());
                       // In the All view, highlight by the term this row actually matched.
                       const hl = selected ?? m.term ?? "";
+                      // Where this match came from, shown as a small badge and used as the jump hint.
+                      const srcLabel = m.kind === "call" ? "Call" : m.source === "notification" ? "Alert" : "Chat";
+                      const doJump = onJump
+                        ? () =>
+                            onJump({
+                              kind: m.kind,
+                              app: m.app ?? g.app,
+                              title: g.title,
+                              source: m.source,
+                              capturedAt: m.capturedAt,
+                            })
+                        : undefined;
+                      const jumpProps = doJump
+                        ? {
+                            role: "button" as const,
+                            tabIndex: 0,
+                            title: `Open in ${srcLabel === "Call" ? "Calls" : srcLabel === "Alert" ? "Alerts" : "this chat"}`,
+                            onClick: doJump,
+                            onKeyDown: (e: React.KeyboardEvent) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                doJump();
+                              }
+                            },
+                          }
+                        : {};
                       return (
                         <Fragment key={m.id}>
                           {showDay && <div className="wl-day">{dayLabel(m.capturedAt)}</div>}
                           {m.kind === "call" ? (
-                            <div className="wl-call">
+                            <div className={`wl-call${doJump ? " wl-clickable" : ""}`} {...jumpProps}>
+                              <span className="wl-src-tag call">{srcLabel}</span>
                               <span className="wl-call-main">
                                 {highlight(m.name ?? m.number ?? "Unknown", hl)}
                                 {m.number && m.name ? <span className="wl-call-num"> · {highlight(m.number, hl)}</span> : null}
@@ -269,8 +299,12 @@ export function Watchlist({
                               <span className="wl-time">{shortTime(m.capturedAt)}</span>
                             </div>
                           ) : (
-                            <div className={`wl-msg-row ${m.direction === "out" ? "out" : "in"}`}>
+                            <div
+                              className={`wl-msg-row ${m.direction === "out" ? "out" : "in"}${doJump ? " wl-clickable" : ""}`}
+                              {...jumpProps}
+                            >
                               <div className={`wl-bubble ${m.direction === "out" ? "out" : "in"}`}>
+                                <span className={`wl-src-tag ${m.source === "notification" ? "alert" : "chat"}`}>{srcLabel}</span>
                                 {selected === null && m.term ? <span className="wl-term-tag">{m.term}</span> : null}
                                 <span className="wl-text">{highlight(m.text, hl)}</span>
                                 <span className="wl-time">{shortTime(m.capturedAt)}</span>

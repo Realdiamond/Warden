@@ -2272,6 +2272,23 @@ input:focus {
   padding: 0.16rem 0.4rem; margin-bottom: 0.25rem; border-radius: var(--r-full);
   background: var(--primary-wash); color: var(--primary); align-self: flex-start;
 }
+/* Small badge showing where a match came from: a chat message, a phone alert, or a call. */
+.wl-src-tag {
+  display: inline-block; font-size: 0.6rem; font-weight: 800; line-height: 1;
+  letter-spacing: 0.04em; text-transform: uppercase; vertical-align: middle;
+  padding: 0.15rem 0.38rem; margin-right: 0.35rem; border-radius: var(--r-full);
+}
+.wl-src-tag.chat { background: var(--primary-wash); color: var(--primary); }
+.wl-src-tag.alert { background: #ffe3c2; color: #8a4b00; }
+.wl-src-tag.call { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+:root[data-theme="dark"] .wl-src-tag.alert,
+:root:not([data-theme="light"]) .wl-src-tag.alert { background: #5a3200; color: #ffcf9a; }
+.wl-bubble.out .wl-src-tag.chat { background: rgba(255,255,255,0.22); color: #fff; }
+/* A match you can click to jump to where it was captured. */
+.wl-clickable { cursor: pointer; border-radius: 10px; transition: background 0.12s; }
+.wl-clickable:hover, .wl-clickable:focus-visible { background: var(--primary-wash); outline: none; }
+.wl-clickable:focus-visible { box-shadow: 0 0 0 2px var(--primary); }
+
 .wl-group {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);
   margin-bottom: 0.9rem; overflow: hidden;
