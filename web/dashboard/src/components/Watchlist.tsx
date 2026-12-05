@@ -290,7 +290,7 @@ export function Watchlist({
                           {showDay && <div className="wl-day">{dayLabel(m.capturedAt)}</div>}
                           {m.kind === "call" ? (
                             <div className={`wl-call${doJump ? " wl-clickable" : ""}`} {...jumpProps}>
-                              <span className="wl-src-tag call">{srcLabel}</span>
+                              <span className="wl-src-tag wl-src-call">{srcLabel}</span>
                               <span className="wl-call-main">
                                 {highlight(m.name ?? m.number ?? "Unknown", hl)}
                                 {m.number && m.name ? <span className="wl-call-num"> · {highlight(m.number, hl)}</span> : null}
@@ -304,7 +304,7 @@ export function Watchlist({
                               {...jumpProps}
                             >
                               <div className={`wl-bubble ${m.direction === "out" ? "out" : "in"}`}>
-                                <span className={`wl-src-tag ${m.source === "notification" ? "alert" : "chat"}`}>{srcLabel}</span>
+                                <span className={`wl-src-tag ${m.source === "notification" ? "wl-src-alert" : "wl-src-chat"}`}>{srcLabel}</span>
                                 {selected === null && m.term ? <span className="wl-term-tag">{m.term}</span> : null}
                                 <span className="wl-text">{highlight(m.text, hl)}</span>
                                 <span className="wl-time">{shortTime(m.capturedAt)}</span>
