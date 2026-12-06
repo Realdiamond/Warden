@@ -5,6 +5,9 @@ import { db } from "../db.ts";
 import { requireAccount } from "../auth.ts";
 import { randomPairCode } from "../crypto.ts";
 import { PAIR_CODE_TTL_MS, parseCaptureSettings } from "../shared.ts";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { MEDIA_DIR } from "./media.ts";
 import type { DeviceSummary } from "../shared.ts";
 
 interface DeviceRow {
@@ -117,10 +120,23 @@ export function registerDeviceRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const owned = db.prepare("SELECT id FROM devices WHERE id = ? AND account_id = ?").get(id, accountId);
     if (!owned) return reply.code(404).send({ error: "not_found" });
-    db.prepare("DELETE FROM events WHERE device_id = ?").run(id);
-    db.prepare("DELETE FROM commands WHERE device_id = ?").run(id);
-    db.prepare("DELETE FROM watch_terms WHERE device_id = ?").run(id);
-    db.prepare("DELETE FROM devices WHERE id = ?").run(id);
+    // Children before parents (foreign keys are on): geofence state references both
+    // the device and the zone, so it must go first or the delete fails.
+    db.exec("BEGIN");
+    try {
+      db.prepare("DELETE FROM geofence_state WHERE device_id = ?").run(id);
+      db.prepare("DELETE FROM geofences WHERE device_id = ?").run(id);
+      db.prepare("DELETE FROM events WHERE device_id = ?").run(id);
+      db.prepare("DELETE FROM commands WHERE device_id = ?").run(id);
+      db.prepare("DELETE FROM watch_terms WHERE device_id = ?").run(id);
+      db.prepare("DELETE FROM devices WHERE id = ?").run(id);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    // Remove the device's uploaded media files too, so they are not orphaned.
+    rmSync(join(MEDIA_DIR, "media", id), { recursive: true, force: true });
     return reply.send({ deleted: true });
   });
 
@@ -129,7 +145,9 @@ export function registerDeviceRoutes(app: FastifyInstance): void {
     const accountId = await requireAccount(req, reply);
     if (!accountId) return;
     const { id } = req.params as { id: string };
-    const owned = db.prepare("SELECT id FROM devices WHERE id = ? AND account_id = ?").get(id, accountId);
+    const owned = db
+      .prepare("SELECT id, capture_settings FROM devices WHERE id = ? AND account_id = ?")
+      .get(id, accountId) as { id: string; capture_settings: string | null } | undefined;
     if (!owned) return reply.code(404).send({ error: "not_found" });
     const body = z
       .object({
@@ -142,7 +160,12 @@ export function registerDeviceRoutes(app: FastifyInstance): void {
       db.prepare("UPDATE devices SET blocked_apps = ? WHERE id = ?").run(JSON.stringify(body.data.blockedApps), id);
     }
     if (body.data.captureSettings) {
-      const merged = parseCaptureSettings(JSON.stringify(body.data.captureSettings));
+      // Partial update: merge over the stored settings so omitted fields keep
+      // their current values instead of resetting to defaults.
+      const merged = parseCaptureSettings(
+        JSON.stringify(body.data.captureSettings),
+        parseCaptureSettings(owned.capture_settings),
+      );
       db.prepare("UPDATE devices SET capture_settings = ? WHERE id = ?").run(JSON.stringify(merged), id);
     }
     const row = db.prepare("SELECT blocked_apps, capture_settings FROM devices WHERE id = ?").get(id) as

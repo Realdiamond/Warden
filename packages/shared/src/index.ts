@@ -111,12 +111,19 @@ export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
   maxMediaMb: 20,
 };
 
-/** Parse stored capture settings JSON, filling any missing field from the defaults. */
-export function parseCaptureSettings(raw: string | null | undefined): CaptureSettings {
-  if (!raw) return { ...DEFAULT_CAPTURE_SETTINGS };
+/**
+ * Parse capture settings JSON, filling any missing or invalid field from `base`
+ * (the defaults, or the currently stored settings when applying a partial update,
+ * so omitted fields keep their current values instead of resetting to defaults).
+ */
+export function parseCaptureSettings(
+  raw: string | null | undefined,
+  base: CaptureSettings = DEFAULT_CAPTURE_SETTINGS,
+): CaptureSettings {
+  if (!raw) return { ...base };
   try {
     const v = JSON.parse(raw) as Partial<CaptureSettings>;
-    const d = DEFAULT_CAPTURE_SETTINGS;
+    const d = base;
     return {
       mediaWifiOnly: typeof v.mediaWifiOnly === "boolean" ? v.mediaWifiOnly : d.mediaWifiOnly,
       capturePhotos: typeof v.capturePhotos === "boolean" ? v.capturePhotos : d.capturePhotos,
@@ -130,7 +137,7 @@ export function parseCaptureSettings(raw: string | null | undefined): CaptureSet
           : d.maxMediaMb,
     };
   } catch {
-    return { ...DEFAULT_CAPTURE_SETTINGS };
+    return { ...base };
   }
 }
 

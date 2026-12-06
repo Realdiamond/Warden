@@ -9,7 +9,7 @@ import { hashToken, encryptJson, decryptJson } from "../crypto.ts";
 
 // Dev-server stand-in for the Worker's R2 bucket: media files are written under a temp directory.
 // Production uses R2; this keeps the upload/download pipeline exercisable in local tests.
-const MEDIA_DIR = join(tmpdir(), "andsv-media-dev");
+export const MEDIA_DIR = join(tmpdir(), "andsv-media-dev");
 const MEDIA_MAX_BYTES = 100 * 1024 * 1024;
 const BINARY_TYPES = [
   "application/octet-stream",

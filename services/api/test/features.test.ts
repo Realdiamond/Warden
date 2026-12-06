@@ -284,3 +284,77 @@ test("load-older pagination walks the whole history without skips or repeats", a
   }
   assert.equal(seen.size, 10); // every line reached, exactly once
 });
+
+test("partial capture-settings update keeps other stored values", async () => {
+  const { accountToken, deviceId } = await setup();
+  const put = (captureSettings: Record<string, unknown>) =>
+    app.inject({
+      method: "PUT",
+      url: `/v1/devices/${deviceId}/rules`,
+      headers: { authorization: `Bearer ${accountToken}` },
+      payload: { captureSettings },
+    });
+  // Turn several captures off and set a custom size cap.
+  const full = await put({ mediaWifiOnly: false, capturePhotos: false, captureVoice: false, maxMediaMb: 5 });
+  assert.equal(full.statusCode, 200);
+  // Partial update touching only one field must not reset the rest to defaults.
+  const partial = await put({ captureCalls: false });
+  assert.equal(partial.statusCode, 200);
+  assert.deepEqual(partial.json().captureSettings, {
+    mediaWifiOnly: false,
+    capturePhotos: false,
+    captureVoice: false,
+    captureCalls: false,
+    captureDocuments: true,
+    limitMediaSize: true,
+    maxMediaMb: 5,
+  });
+});
+
+test("deleting a geofence with tracked state succeeds", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const zone = await app.inject({
+    method: "POST", url: `/v1/devices/${deviceId}/geofences`,
+    headers: { authorization: `Bearer ${accountToken}` },
+    payload: { name: "School", lat: 6.5244, lon: 3.3792, radiusM: 200 },
+  });
+  assert.equal(zone.statusCode, 201);
+  const zoneId = zone.json().zone.id as string;
+  // Seed geofence_state via a location fix inside the zone.
+  await ev(deviceToken, { kind: "location", capturedAt: new Date().toISOString(), payload: { lat: 6.5244, lon: 3.3792 } });
+  const del = await app.inject({
+    method: "DELETE", url: `/v1/devices/${deviceId}/geofences/${zoneId}`,
+    headers: { authorization: `Bearer ${accountToken}` },
+  });
+  assert.equal(del.statusCode, 200);
+});
+
+test("deleting a device with geofences, state, watch terms and media succeeds", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  await app.inject({
+    method: "POST", url: `/v1/devices/${deviceId}/geofences`,
+    headers: { authorization: `Bearer ${accountToken}` },
+    payload: { name: "School", lat: 6.5244, lon: 3.3792, radiusM: 200 },
+  });
+  await ev(deviceToken, { kind: "location", capturedAt: new Date().toISOString(), payload: { lat: 6.5244, lon: 3.3792 } });
+  await app.inject({
+    method: "POST", url: `/v1/devices/${deviceId}/watch-terms`,
+    headers: { authorization: `Bearer ${accountToken}` }, payload: { term: "Mercy" },
+  });
+  const up = await app.inject({
+    method: "POST", url: "/v1/media",
+    headers: { authorization: `Bearer ${deviceToken}`, "content-type": "image/jpeg", "x-media-type": "photo" },
+    payload: Buffer.from("fake-jpeg"),
+  });
+  assert.equal(up.statusCode, 201);
+  const del = await app.inject({
+    method: "DELETE", url: `/v1/devices/${deviceId}`,
+    headers: { authorization: `Bearer ${accountToken}` },
+  });
+  assert.equal(del.statusCode, 200);
+  const gone = await app.inject({
+    method: "GET", url: `/v1/devices/${deviceId}`,
+    headers: { authorization: `Bearer ${accountToken}` },
+  });
+  assert.equal(gone.statusCode, 404);
+});

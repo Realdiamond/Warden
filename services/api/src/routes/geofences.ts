@@ -69,8 +69,9 @@ export function registerGeofenceRoutes(app: FastifyInstance): void {
   app.delete("/v1/devices/:id/geofences/:zoneId", async (req, reply) => {
     const { id, zoneId } = req.params as { id: string; zoneId: string };
     if (!(await ownDevice(req, reply, id))) return;
-    db.prepare("DELETE FROM geofences WHERE id = ? AND device_id = ?").run(zoneId, id);
+    // State references the zone, so delete it first or the zone delete fails on the FK.
     db.prepare("DELETE FROM geofence_state WHERE zone_id = ? AND device_id = ?").run(zoneId, id);
+    db.prepare("DELETE FROM geofences WHERE id = ? AND device_id = ?").run(zoneId, id);
     return reply.send({ deleted: true });
   });
 }

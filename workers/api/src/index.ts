@@ -217,26 +217,29 @@ const DEFAULT_CAPTURE: CaptureSettings = {
   maxMediaMb: 20,
 };
 
-/** Parse stored capture settings, filling any missing field from the defaults. */
-function parseCapture(raw: string | null): CaptureSettings {
-  if (!raw) return { ...DEFAULT_CAPTURE };
+/**
+ * Parse capture settings, filling any missing or invalid field from `base`
+ * (the defaults, or the currently stored settings when applying a partial
+ * update, so omitted fields keep their current values).
+ */
+function parseCapture(raw: string | null, base: CaptureSettings = DEFAULT_CAPTURE): CaptureSettings {
+  if (!raw) return { ...base };
   try {
     const v = JSON.parse(raw) as Partial<CaptureSettings>;
     return {
-      mediaWifiOnly: typeof v.mediaWifiOnly === "boolean" ? v.mediaWifiOnly : DEFAULT_CAPTURE.mediaWifiOnly,
-      capturePhotos: typeof v.capturePhotos === "boolean" ? v.capturePhotos : DEFAULT_CAPTURE.capturePhotos,
-      captureVoice: typeof v.captureVoice === "boolean" ? v.captureVoice : DEFAULT_CAPTURE.captureVoice,
-      captureCalls: typeof v.captureCalls === "boolean" ? v.captureCalls : DEFAULT_CAPTURE.captureCalls,
-      captureDocuments: typeof v.captureDocuments === "boolean" ? v.captureDocuments : DEFAULT_CAPTURE.captureDocuments,
-      limitMediaSize:
-        typeof v.limitMediaSize === "boolean" ? v.limitMediaSize : DEFAULT_CAPTURE.limitMediaSize,
+      mediaWifiOnly: typeof v.mediaWifiOnly === "boolean" ? v.mediaWifiOnly : base.mediaWifiOnly,
+      capturePhotos: typeof v.capturePhotos === "boolean" ? v.capturePhotos : base.capturePhotos,
+      captureVoice: typeof v.captureVoice === "boolean" ? v.captureVoice : base.captureVoice,
+      captureCalls: typeof v.captureCalls === "boolean" ? v.captureCalls : base.captureCalls,
+      captureDocuments: typeof v.captureDocuments === "boolean" ? v.captureDocuments : base.captureDocuments,
+      limitMediaSize: typeof v.limitMediaSize === "boolean" ? v.limitMediaSize : base.limitMediaSize,
       maxMediaMb:
         typeof v.maxMediaMb === "number" && v.maxMediaMb >= 1 && v.maxMediaMb <= MEDIA_HARD_CAP_MB
           ? Math.round(v.maxMediaMb)
-          : DEFAULT_CAPTURE.maxMediaMb,
+          : base.maxMediaMb,
     };
   } catch {
-    return { ...DEFAULT_CAPTURE };
+    return { ...base };
   }
 }
 
@@ -331,12 +334,25 @@ app.delete("/v1/devices/:id", async (c) => {
     .bind(id, accountId)
     .first();
   if (!owned) return c.json({ error: "not_found" }, 404);
+  // Children before parents (foreign keys): geofence state references both the
+  // device and the zone, so it must go first or the delete fails.
   await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM geofence_state WHERE device_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM geofences WHERE device_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM events WHERE device_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM commands WHERE device_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM watch_terms WHERE device_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(id),
   ]);
+  // Remove the device's uploaded media from R2 too, so files are not orphaned.
+  if (c.env.MEDIA) {
+    let cursor: string | undefined;
+    do {
+      const listed = await c.env.MEDIA.list({ prefix: `media/${id}/`, cursor });
+      if (listed.objects.length) await c.env.MEDIA.delete(listed.objects.map((o) => o.key));
+      cursor = listed.truncated ? listed.cursor : undefined;
+    } while (cursor);
+  }
   return c.json({ deleted: true });
 });
 
@@ -904,10 +920,11 @@ app.delete("/v1/devices/:id/geofences/:zoneId", async (c) => {
   const deviceId = await ownDeviceId(c);
   if (!deviceId) return c.json({ error: "not_found" }, 404);
   const zoneId = c.req.param("zoneId");
-  await c.env.DB.prepare("DELETE FROM geofences WHERE id = ? AND device_id = ?").bind(zoneId, deviceId).run();
+  // State references the zone, so delete it first or the zone delete fails on the FK.
   await c.env.DB.prepare("DELETE FROM geofence_state WHERE zone_id = ? AND device_id = ?")
     .bind(zoneId, deviceId)
     .run();
+  await c.env.DB.prepare("DELETE FROM geofences WHERE id = ? AND device_id = ?").bind(zoneId, deviceId).run();
   return c.json({ deleted: true });
 });
 
@@ -1071,9 +1088,11 @@ app.put("/v1/devices/:id/rules", async (c) => {
   if (!accountId) return c.json({ error: "unauthorized" }, 401);
   const deviceId = c.req.param("id");
 
-  const owned = await c.env.DB.prepare("SELECT id FROM devices WHERE id = ? AND account_id = ?")
+  const owned = await c.env.DB.prepare(
+    "SELECT id, capture_settings FROM devices WHERE id = ? AND account_id = ?",
+  )
     .bind(deviceId, accountId)
-    .first();
+    .first<{ id: string; capture_settings: string | null }>();
   if (!owned) return c.json({ error: "not_found" }, 404);
 
   const body = await c.req.json().catch(() => null);
@@ -1085,7 +1104,9 @@ app.put("/v1/devices/:id/rules", async (c) => {
       .run();
   }
   if (body?.captureSettings && typeof body.captureSettings === "object") {
-    const merged = parseCapture(JSON.stringify(body.captureSettings));
+    // Partial update: merge over the stored settings so omitted fields keep
+    // their current values instead of resetting to defaults.
+    const merged = parseCapture(JSON.stringify(body.captureSettings), parseCapture(owned.capture_settings));
     await c.env.DB.prepare("UPDATE devices SET capture_settings = ? WHERE id = ?")
       .bind(JSON.stringify(merged), deviceId)
       .run();

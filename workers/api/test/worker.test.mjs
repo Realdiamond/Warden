@@ -1,0 +1,167 @@
+// Worker test suite: runs the real Worker in Miniflare with local D1 + R2,
+// so the deployed code path (not just the Node mirror) is exercised.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { Miniflare } from "miniflare";
+
+const here = dirname(fileURLToPath(import.meta.url));
+let mf;
+
+before(async () => {
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")],
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    conditions: ["worker", "browser"],
+    external: ["node:*"],
+    outfile: out,
+    logLevel: "silent",
+  });
+  mf = new Miniflare({
+    script: readFileSync(out, "utf8"),
+    modules: true,
+    compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"],
+    r2Buckets: ["MEDIA"],
+    durableObjects: { RELAY: "StreamRelay" },
+    bindings: {
+      ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+      ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      MESSAGES_PLAINTEXT: "0",
+    },
+  });
+  const db = await mf.getD1Database("DB");
+  const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+  await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+});
+
+after(async () => { await mf?.dispose(); });
+
+async function req(path, { method = "GET", token, body, headers = {} } = {}) {
+  const res = await mf.dispatchFetch(`http://localhost${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+    body: body !== undefined ? (typeof body === "string" || body instanceof Uint8Array ? body : JSON.stringify(body)) : undefined,
+  });
+  return res;
+}
+const json = async (res) => JSON.parse(await res.text());
+
+async function setup() {
+  const email = `w${Math.random().toString(36).slice(2)}@example.com`;
+  const signup = await req("/v1/accounts", { method: "POST", body: { email, password: "supersecret" } });
+  assert.equal(signup.status, 201);
+  const accountToken = (await json(signup)).token;
+  const created = await req("/v1/devices", { method: "POST", token: accountToken, body: { name: "Kid phone" } });
+  assert.equal(created.status, 201);
+  const { deviceId, pairCode } = await json(created);
+  const paired = await req("/v1/pairing", {
+    method: "POST",
+    body: { pairCode, deviceName: "Kid phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() },
+  });
+  assert.equal(paired.status, 201);
+  const deviceToken = (await json(paired)).deviceToken;
+  return { accountToken, deviceId, deviceToken };
+}
+
+test("health", async () => {
+  const res = await req("/health");
+  assert.equal(res.status, 200);
+  assert.deepEqual(await json(res), { ok: true });
+});
+
+test("full flow: signup -> pair -> location event -> parent reads it back", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const reported = await req("/v1/events", {
+    method: "POST", token: deviceToken,
+    body: { kind: "location", capturedAt: new Date().toISOString(), payload: { lat: 6.5244, lon: 3.3792, accuracyM: 12 } },
+  });
+  assert.equal(reported.status, 201);
+  const read = await req(`/v1/devices/${deviceId}/events?kind=location`, { token: accountToken });
+  assert.equal(read.status, 200);
+  const { events } = await json(read);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].payload.lat, 6.5244);
+});
+
+test("partial capture-settings update keeps other stored values", async () => {
+  const { accountToken, deviceId } = await setup();
+  const put = (captureSettings) => req(`/v1/devices/${deviceId}/rules`, { method: "PUT", token: accountToken, body: { captureSettings } });
+  assert.equal((await put({ mediaWifiOnly: false, capturePhotos: false, captureVoice: false, maxMediaMb: 5 })).status, 200);
+  const partial = await put({ captureCalls: false });
+  assert.equal(partial.status, 200);
+  assert.deepEqual((await json(partial)).captureSettings, {
+    mediaWifiOnly: false, capturePhotos: false, captureVoice: false,
+    captureCalls: false, captureDocuments: true, limitMediaSize: true, maxMediaMb: 5,
+  });
+});
+
+test("media upload is stored in R2 and streamed back to the parent", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const bytes = new TextEncoder().encode("fake-jpeg-bytes");
+  const up = await req("/v1/media", {
+    method: "POST", token: deviceToken, body: bytes,
+    headers: { "content-type": "image/jpeg", "x-media-type": "photo", "content-length": String(bytes.length), "x-captured-at": new Date().toISOString() },
+  });
+  assert.equal(up.status, 201);
+  const { id } = await json(up);
+  const down = await req(`/v1/devices/${deviceId}/media/${id}`, { token: accountToken });
+  assert.equal(down.status, 200);
+  assert.equal(await down.text(), "fake-jpeg-bytes");
+});
+
+test("unauthenticated and wrong-account access is denied", async () => {
+  const { deviceId } = await setup();
+  assert.equal((await req(`/v1/devices/${deviceId}/events`)).status, 401);
+  const other = await setup();
+  assert.equal((await req(`/v1/devices/${deviceId}/events`, { token: other.accountToken })).status, 404);
+});
+
+test("deleting a device with geofences and media removes rows and R2 objects", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const zone = await req(`/v1/devices/${deviceId}/geofences`, {
+    method: "POST", token: accountToken, body: { name: "School", lat: 6.5244, lon: 3.3792, radiusM: 200 },
+  });
+  assert.equal(zone.status, 201);
+  await req("/v1/events", {
+    method: "POST", token: deviceToken,
+    body: { kind: "location", capturedAt: new Date().toISOString(), payload: { lat: 6.5244, lon: 3.3792 } },
+  });
+  const bytes = new TextEncoder().encode("fake-jpeg-bytes");
+  const up = await req("/v1/media", {
+    method: "POST", token: deviceToken, body: bytes,
+    headers: { "content-type": "image/jpeg", "x-media-type": "photo", "content-length": String(bytes.length) },
+  });
+  assert.equal(up.status, 201);
+  const del = await req(`/v1/devices/${deviceId}`, { method: "DELETE", token: accountToken });
+  assert.equal(del.status, 200);
+  assert.equal((await req(`/v1/devices/${deviceId}`, { token: accountToken })).status, 404);
+  const bucket = await mf.getR2Bucket("MEDIA");
+  const listed = await bucket.list({ prefix: `media/${deviceId}/` });
+  assert.equal(listed.objects.length, 0);
+});
+
+test("deleting a geofence with tracked state succeeds", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const zone = await req(`/v1/devices/${deviceId}/geofences`, {
+    method: "POST", token: accountToken, body: { name: "School", lat: 6.5244, lon: 3.3792, radiusM: 200 },
+  });
+  const zoneId = (await json(zone)).zone.id;
+  await req("/v1/events", {
+    method: "POST", token: deviceToken,
+    body: { kind: "location", capturedAt: new Date().toISOString(), payload: { lat: 6.5244, lon: 3.3792 } },
+  });
+  const del = await req(`/v1/devices/${deviceId}/geofences/${zoneId}`, { method: "DELETE", token: accountToken });
+  assert.equal(del.status, 200);
+});
