@@ -1,2 +1,1 @@
-
-aws: [ERROR]: An error occurred (AccessDenied) when calling the ListDistributions operation: User: arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions is not authorized to perform: cloudfront:ListDistributions because no identity-based policy allows the cloudfront:ListDistributions action
+existing: null
