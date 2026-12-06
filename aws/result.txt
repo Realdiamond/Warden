@@ -1,5 +1,7 @@
 existing: null
 origin dns: ec2-13-53-132-232.eu-north-1.compute.amazonaws.com
-
-aws: [ERROR]: An error occurred (NoSuchCachePolicy) when calling the CreateDistribution operation: The specified cache policy does not exist.
-EXIT:254
+{
+    "Id": "E7HT5ZP8MNTLO",
+    "Domain": "d1yiq28wlvp26a.cloudfront.net",
+    "Status": "InProgress"
+}
