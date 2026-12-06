@@ -1,21 +1,37 @@
-denied us-east-1
-denied us-east-2
-denied us-west-1
-denied us-west-2
-denied ca-central-1
-denied eu-west-1
-denied eu-central-1
-denied ap-south-1
-denied ap-southeast-2
-denied ap-northeast-1
-denied sa-east-1
+== region probe ==
+EC2 allowed in eu-north-1
+== bucket ==
 {
-    "accountId": "469465348824",
-    "accountPlanType": "FREE",
-    "accountPlanStatus": "ACTIVE",
-    "accountPlanRemainingCredits": {
-        "amount": 139.979839,
-        "unit": "USD"
-    },
-    "accountPlanExpirationDate": "2027-05-12T16:16:42.877000+00:00"
+    "Location": "http://andsv-backup-469465348824.s3.amazonaws.com/",
+    "BucketArn": "arn:aws:s3:::andsv-backup-469465348824"
 }
+bucket created
+== instance ==
+{
+    "Return": true,
+    "SecurityGroupRules": [
+        {
+            "SecurityGroupRuleId": "sgr-0107564cff275f726",
+            "GroupId": "sg-0d483d7eb84b7b2dd",
+            "GroupOwnerId": "469465348824",
+            "IsEgress": false,
+            "IpProtocol": "tcp",
+            "FromPort": 4000,
+            "ToPort": 4000,
+            "CidrIpv4": "0.0.0.0/0",
+            "SecurityGroupRuleArn": "arn:aws:ec2:eu-north-1:469465348824:security-group-rule/sgr-0107564cff275f726"
+        }
+    ]
+}
+security group: sg-0d483d7eb84b7b2dd
+ami: ami-0b6335bb357d682d5
+instance created: i-08b3690e102705963
+[
+    {
+        "Id": "i-08b3690e102705963",
+        "Type": "t4g.micro",
+        "State": "running",
+        "PublicIp": "13.53.132.232"
+    }
+]
+API installs on first boot; health: http://<PublicIp>:4000/health
