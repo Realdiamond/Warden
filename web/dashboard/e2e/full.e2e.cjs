@@ -261,6 +261,17 @@ async function noOverflow(page, label) {
   check(await wlItem.locator('.nav-count').count() > 0, 'watchlist: nav badge shows today\'s match count');
   await page.keyboard.press('Escape').catch(() => {});
 
+  // Cache guard: a failed seed checkpoint must not persist an empty snapshot.
+  await page.evaluate(() => new Promise((res) => { const r = indexedDB.deleteDatabase('andsv-dashboard-cache'); r.onsuccess = r.onerror = r.onblocked = () => res(); }));
+  await page.route('**/sync?checkpoint=1*', (route) => route.abort());
+  await page.goto(BASE + `/devices/${deviceId}?tab=device`, { waitUntil: 'networkidle' });
+  await sleep(2500);
+  check(await page.locator('[data-testid=local-cache]').getByText('Saved in this browser').count() === 0, 'cache: failed seed is not saved as a valid cache');
+  await page.unroute('**/sync?checkpoint=1*');
+  await page.reload({ waitUntil: 'networkidle' });
+  await sleep(2500);
+  check(await page.locator('[data-testid=local-cache]').getByText('Saved in this browser').count() > 0, 'cache: re-seeds and saves after checkpoint recovers');
+
   check(errs.length === 0, 'no uncaught page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await b.close();
   console.log('\n' + (failed ? `=== FULL E2E FAILED (${failed}) ===` : '=== FULL E2E PASSED ==='));

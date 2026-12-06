@@ -89,7 +89,15 @@ export async function loadSnapshot(deviceId: string): Promise<DeviceSnapshot | n
   if (!cacheEnabled() || typeof indexedDB === "undefined") return null;
   try {
     const snap = await tx<DeviceSnapshot | undefined>("readonly", (s) => s.get(deviceId));
-    return snap && snap.version === 1 && snap.deviceId === deviceId ? snap : null;
+    if (!snap || snap.version !== 1 || snap.deviceId !== deviceId) return null;
+    // Guard: an empty snapshot with no sync cursor is a failed seed (e.g. opened while the
+    // database was unavailable), not a valid cache. Treat it as a miss so it re-seeds recent
+    // history instead of paging through oldest events first.
+    const empty =
+      !snap.chatMsgs.length && !snap.notifMsgs.length && !snap.calls.length &&
+      !snap.mediaEvents.length && !snap.locations.length && !snap.crossings.length;
+    if (!snap.cursorAfter && empty) return null;
+    return snap;
   } catch {
     return null;
   }
@@ -97,6 +105,11 @@ export async function loadSnapshot(deviceId: string): Promise<DeviceSnapshot | n
 
 export async function saveSnapshot(snap: DeviceSnapshot): Promise<void> {
   if (!cacheEnabled() || typeof indexedDB === "undefined") return;
+  // Never persist a failed/empty seed as a valid cache.
+  const empty =
+    !snap.chatMsgs.length && !snap.notifMsgs.length && !snap.calls.length &&
+    !snap.mediaEvents.length && !snap.locations.length && !snap.crossings.length;
+  if (!snap.cursorAfter && empty) return;
   try {
     await tx("readwrite", (s) => s.put(snap, snap.deviceId));
   } catch {

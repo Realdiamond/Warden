@@ -585,6 +585,7 @@ export function DeviceDetail() {
   const [watchTerms, setWatchTerms] = useState<WatchTerm[] | null>(null);
   const cursorRef = useRef<{ after: string | null; afterId: string | null }>({ after: null, afterId: null });
   const bootedRef = useRef(false);
+  const seedOkRef = useRef(false);
   const [chatApp, setChatApp] = useState<string | null>(null);
   const [chatListSearch, setChatListSearch] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
@@ -896,12 +897,14 @@ export function DeviceDetail() {
         setHistCursor(snap.histCursor);
         setHistDone(snap.histDone);
         bootedRef.current = true;
+        seedOkRef.current = true;
         setCacheState("hit");
       } else {
         try {
           const cp = await api.syncDevice(id, null, null, true);
           if (cancelled) return;
           cursorRef.current = { after: cp.nextAfter, afterId: cp.nextAfterId };
+          seedOkRef.current = true;
           setDevice(cp.device);
           setBlocked(cp.device.blockedApps ?? []);
         } catch {
@@ -920,7 +923,7 @@ export function DeviceDetail() {
 
   // Persist the snapshot (debounced) whenever displayed data changes.
   useEffect(() => {
-    if (!cacheOn || cacheClearedRef.current || !bootedRef.current) return;
+    if (!cacheOn || cacheClearedRef.current || !bootedRef.current || !seedOkRef.current) return;
     if (cacheState !== "hit" && cacheState !== "miss") return;
     const t = setTimeout(() => {
       const savedAt = new Date().toISOString();
@@ -943,6 +946,7 @@ export function DeviceDetail() {
     setCacheOn(on);
     cacheClearedRef.current = false;
     bootedRef.current = false;
+    seedOkRef.current = false;
     if (!on) {
       await clearSnapshot(id);
       setCacheSavedAt(null);
@@ -957,6 +961,7 @@ export function DeviceDetail() {
     await clearSnapshot(id);
     cacheClearedRef.current = false;
     bootedRef.current = false;
+    seedOkRef.current = false;
     setChatMsgs([]); setNotifMsgs([]); setCalls([]); setMediaEvents([]);
     setEvents([]); setCrossings([]); setUsage([]); setStatusEvt(null); setWatchAll(null);
     setCacheNotice(null);
