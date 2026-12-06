@@ -1,1 +1,4 @@
 existing: null
+
+aws: [ERROR]: An error occurred (InvalidArgument) when calling the CreateDistribution operation: The parameter origin name cannot be an IP address.
+EXIT:254
