@@ -1,4 +1,14 @@
-== plan ==
+denied us-east-1
+denied us-east-2
+denied us-west-1
+denied us-west-2
+denied ca-central-1
+denied eu-west-1
+denied eu-central-1
+denied ap-south-1
+denied ap-southeast-2
+denied ap-northeast-1
+denied sa-east-1
 {
     "accountId": "469465348824",
     "accountPlanType": "FREE",
@@ -9,8 +19,3 @@
     },
     "accountPlanExpirationDate": "2027-05-12T16:16:42.877000+00:00"
 }
-== bucket == skipped: SCP denied CreateBucket; media stays on instance disk for test
-== instance ==
-
-aws: [ERROR]: An error occurred (UnauthorizedOperation) when calling the DescribeInstances operation: You are not authorized to perform this operation. User: arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions is not authorized to perform: ec2:DescribeInstances with an explicit deny in a service control policy: arn:aws:organizations::153665474425:policy/o-hbt2sle0sj/service_control_policy/p-npk1ixso
-EXIT:254
