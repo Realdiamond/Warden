@@ -1,10 +1,2 @@
-[
-    {
-        "State": "running",
-        "PublicIp": "13.53.132.232",
-        "Type": "t4g.micro"
-    }
-]
-attempt 1 16:46:56
-{"ok":true}
-HTTP:200
+
+aws: [ERROR]: An error occurred (AccessDenied) when calling the ListDistributions operation: User: arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions is not authorized to perform: cloudfront:ListDistributions because no identity-based policy allows the cloudfront:ListDistributions action
