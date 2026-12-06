@@ -1475,10 +1475,29 @@ export function DeviceDetail() {
           </Link>
 
           <header className="masthead">
-            <h1>{device?.name ?? "Device"}</h1>
-            <div className={`presence ${pres.live ? "live" : ""}`}>
-              <span className="presence-dot" />
-              {pres.label}
+            <div className="masthead-main">
+              <span className="masthead-avatar">{initial(device?.name ?? "?")}</span>
+              <div className="masthead-id">
+                <h1>{device?.name ?? "Device"}</h1>
+                <div className={`presence ${pres.live ? "live" : ""}`}>
+                  <span className="presence-dot" />
+                  {pres.label}
+                </div>
+              </div>
+              <div className="masthead-stats">
+                <div className="masthead-stat">
+                  <span className="masthead-stat-num">
+                    {typeof perms?.outboxCount === "number" ? perms.outboxCount : "–"}
+                  </span>
+                  <span className="masthead-stat-label">waiting on phone</span>
+                </div>
+                <div className="masthead-stat">
+                  <span className="masthead-stat-num">
+                    {perms ? `${setupOn}/${setupRows.length}` : "–"}
+                  </span>
+                  <span className="masthead-stat-label">setup done</span>
+                </div>
+              </div>
             </div>
             <div className="status-row">
               <span className={`badge ${device?.pairedAt ? "ok" : "pending"}`}>
@@ -1489,6 +1508,18 @@ export function DeviceDetail() {
                 <KeyRound />
                 {device?.consentAcceptedAt ? "Consent recorded" : "No consent yet"}
               </span>
+              {typeof perms?.outboxCount === "number" && perms.outboxCount > 0 && (
+                <span className="badge quiet-badge">
+                  <AlertTriangle />
+                  {perms.outboxCount} event{perms.outboxCount === 1 ? "" : "s"} still on the phone
+                </span>
+              )}
+              {perms && setupOff > 0 && (
+                <span className="badge setup-chip">
+                  <ListChecks />
+                  Setup {setupOn}/{setupRows.length}
+                </span>
+              )}
             </div>
           </header>
         </>
