@@ -217,6 +217,11 @@ async function noOverflow(page, label) {
   await page.goto(BASE + `/devices/${deviceId}?tab=device`, { waitUntil: 'networkidle' });
   await sleep(600);
   check(await page.locator('[data-testid=capture-settings]').count() > 0, 'capture: settings panel renders in the Device tab');
+  check(await page.locator('[data-testid=local-cache]').count() > 0, 'cache: local cache panel renders (on by default)');
+  await sleep(1500);
+  await page.reload({ waitUntil: 'networkidle' });
+  await sleep(800);
+  check(await page.locator('[data-testid=local-cache]').getByText('Saved in this browser').count() > 0, 'cache: snapshot saved and restored after reload');
   await noOverflow(page, 'device');
 
   // Today + reload-stays-on-tab

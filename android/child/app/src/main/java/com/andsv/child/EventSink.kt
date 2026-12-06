@@ -11,10 +11,10 @@ import java.util.UUID
  */
 object EventSink {
 
-    private fun enqueue(context: Context, kind: String, capturedAt: String, payload: JSONObject) {
+    private fun enqueue(context: Context, kind: String, capturedAt: String, payload: JSONObject, clientId: String? = null) {
         // Only buffer once the phone is paired — i.e. consent has been recorded. Nothing before that.
         if (!Store(context).isPaired) return
-        Outbox.get(context).enqueue(UUID.randomUUID().toString(), kind, capturedAt, payload.toString())
+        Outbox.get(context).enqueue(clientId ?: UUID.randomUUID().toString(), kind, capturedAt, payload.toString())
         SyncWorker.scheduleNow(context)
     }
 
@@ -74,13 +74,14 @@ object EventSink {
         durationSec: Long,
         capturedAt: String,
         app: String? = null,
+        clientId: String? = null,
     ) {
         val p = JSONObject().put("direction", direction).put("durationSec", durationSec)
         if (number != null) p.put("number", number)
         if (name != null) p.put("name", name)
         // The app the call happened in (e.g. "com.whatsapp"); absent for a normal cellular call.
         if (app != null) p.put("app", app)
-        enqueue(context, "call", capturedAt, p)
+        enqueue(context, "call", capturedAt, p, clientId)
     }
 
     fun location(

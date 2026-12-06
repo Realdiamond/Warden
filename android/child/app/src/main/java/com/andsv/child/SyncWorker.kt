@@ -38,7 +38,8 @@ class SyncWorker(appContext: Context, params: WorkerParameters) :
                 val payload = try {
                     JSONObject(r.payload)
                 } catch (_: Exception) {
-                    JSONObject()
+                    // Never replace a captured payload with {}: preserve the raw text for the server.
+                    JSONObject().put("_rawPayload", r.payload)
                 }
                 events.put(
                     JSONObject()
@@ -49,14 +50,26 @@ class SyncWorker(appContext: Context, params: WorkerParameters) :
                 )
             }
 
-            val code = api.postBatch(token, events)
-            if (code in 200..299) {
-                outbox.delete(rows.map { it.id })
+            val result = api.postBatch(token, events)
+            val accepted = result.acceptedClientIds
+            if (result.code in 200..299 && accepted != null) {
+                val done = rows.filter { it.clientId in accepted }
+                outbox.delete(done.map { it.id })
+                store.confirmCallUploads(accepted)
+                if (done.size < rows.size) {
+                    Diag.log(applicationContext, "sync", "server accepted ${done.size}/${rows.size} event(s); rest kept queued")
+                    return Result.retry()
+                }
                 if (rows.size < BATCH) return Result.success() // drained
                 // else there may be more — loop again
             } else {
                 // Network down, server error, or auth not ready: keep the data and try again later.
-                Diag.log(applicationContext, "sync", "upload failed (code $code); ${outbox.count()} event(s) still queued")
+                val why = when (result.error) {
+                    "invalid_device_token" -> "device token rejected; re-pairing needed"
+                    "consent_not_recorded" -> "consent not recorded on server"
+                    else -> "code ${result.code}${result.error?.let { " $it" } ?: ""}"
+                }
+                Diag.log(applicationContext, "sync", "upload failed ($why); ${outbox.count()} event(s) still queued")
                 return Result.retry()
             }
         }

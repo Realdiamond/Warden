@@ -252,7 +252,8 @@ class AndsvService : Service() {
                 val payload = try {
                     JSONObject(r.payload)
                 } catch (_: Exception) {
-                    JSONObject()
+                    // Never replace a captured payload with {}: preserve the raw text for the server.
+                    JSONObject().put("_rawPayload", r.payload)
                 }
                 events.put(
                     JSONObject()
@@ -262,12 +263,24 @@ class AndsvService : Service() {
                         .put("payload", payload),
                 )
             }
-            val code = api.postBatch(token, events)
-            if (code in 200..299) {
-                outbox.delete(rows.map { it.id })
+            val result = api.postBatch(token, events)
+            val accepted = result.acceptedClientIds
+            if (result.code in 200..299 && accepted != null) {
+                val done = rows.filter { it.clientId in accepted }
+                outbox.delete(done.map { it.id })
+                store.confirmCallUploads(accepted)
+                if (done.size < rows.size) {
+                    Diag.log(this, "sync", "server accepted ${done.size}/${rows.size} event(s); rest kept queued")
+                    return
+                }
                 if (rows.size < 100) return
             } else {
-                Diag.log(this, "sync", "upload failed (code $code); ${outbox.count()} event(s) still queued")
+                val why = when (result.error) {
+                    "invalid_device_token" -> "device token rejected; re-pairing needed"
+                    "consent_not_recorded" -> "consent not recorded on server"
+                    else -> "code ${result.code}${result.error?.let { " $it" } ?: ""}"
+                }
+                Diag.log(this, "sync", "upload failed ($why); ${outbox.count()} event(s) still queued")
                 return // keep the data; try again next cycle
             }
         }

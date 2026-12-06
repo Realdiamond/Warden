@@ -31,7 +31,7 @@ export function parseBlocked(raw: string | null): string[] {
   }
 }
 
-function toSummary(r: DeviceRow): DeviceSummary {
+export function toSummary(r: DeviceRow): DeviceSummary {
   return {
     id: r.id,
     name: r.name,
@@ -44,7 +44,7 @@ function toSummary(r: DeviceRow): DeviceSummary {
   };
 }
 
-const SELECT_COLS =
+export const SELECT_COLS =
   "id, name, platform, paired_at, consent_accepted_at, last_seen_at, blocked_apps, capture_settings";
 
 export function registerDeviceRoutes(app: FastifyInstance): void {

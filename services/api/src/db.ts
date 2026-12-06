@@ -62,7 +62,9 @@ db.exec(`
     ON events(device_id, client_id) WHERE client_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_events_device_kind_source_time
     ON events(device_id, kind, source, captured_at DESC);
-  CREATE INDEX IF NOT EXISTS idx_events_dedup
+  CREATE INDEX IF NOT EXISTS idx_events_device_received
+  ON events(device_id, received_at, id);
+CREATE INDEX IF NOT EXISTS idx_events_dedup
     ON events(device_id, dedup_key) WHERE dedup_key IS NOT NULL;
 
   -- Watchlist: per-device names / numbers / keywords the parent wants collected.

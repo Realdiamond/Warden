@@ -67,4 +67,18 @@ class StoreTest {
         store.uploadedMediaKeys = (1..600).map { "key-$it" }.toSet()
         assertEquals(500, store.uploadedMediaKeys.size)
     }
+
+    @Test
+    fun callMarkerOnlyAdvancesAfterServerConfirmation() {
+        store.lastCallMillis = 1000L
+        store.addPendingCalls(listOf("calllog:1:2000", "calllog:2:3000"), 3000L)
+        assertEquals(1000L, store.lastCallMillis)
+        store.confirmCallUploads(listOf("calllog:1:2000"))
+        assertEquals(1000L, store.lastCallMillis)
+        assertEquals(setOf("calllog:2:3000"), store.pendingCallIds())
+        store.confirmCallUploads(listOf("calllog:2:3000"))
+        assertEquals(3000L, store.lastCallMillis)
+        assertTrue(store.pendingCallIds().isEmpty())
+        assertTrue("calllog:2:3000" in store.confirmedCallIds())
+    }
 }

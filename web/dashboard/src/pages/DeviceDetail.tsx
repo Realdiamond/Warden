@@ -58,7 +58,16 @@ import {
   type MediaPayload,
   type CaptureSettings,
   DEFAULT_CAPTURE_SETTINGS,
+  type WatchTerm,
 } from "../api.ts";
+import {
+  cacheEnabled,
+  setCacheEnabled,
+  loadSnapshot,
+  saveSnapshot,
+  clearSnapshot,
+  type DeviceSnapshot,
+} from "../cache.ts";
 import { LocationMap, type Point, type Zone } from "../components/LocationMap.tsx";
 import { LiveScreen } from "../components/LiveScreen.tsx";
 import { Watchlist } from "../components/Watchlist.tsx";
@@ -171,6 +180,60 @@ function mergeMsgs(
   return [...byId.values()].sort((a, b) =>
     a.capturedAt < b.capturedAt ? 1 : a.capturedAt > b.capturedAt ? -1 : a.id < b.id ? 1 : -1,
   );
+}
+
+
+function mergeEvents<P>(prev: EventEnvelope<P>[], incoming: EventEnvelope<P>[], cap: number): EventEnvelope<P>[] {
+  const byId = new Map(prev.map((e) => [e.id, e]));
+  for (const e of incoming) byId.set(e.id, e);
+  return [...byId.values()]
+    .sort((a, b) => (a.capturedAt < b.capturedAt ? 1 : a.capturedAt > b.capturedAt ? -1 : a.id < b.id ? 1 : -1))
+    .slice(0, cap);
+}
+
+/** Watchlist matching over cached events, mirroring the server rules without a D1 scan. */
+function computeWatch(
+  terms: WatchTerm[],
+  chat: EventEnvelope<MessagePayload>[],
+  notif: EventEnvelope<MessagePayload>[],
+  calls: EventEnvelope<CallPayload>[],
+): { groups: WatchGroup[]; total: number } {
+  const groups = new Map<string, WatchGroup>();
+  let total = 0;
+  const digits = (s: string) => s.replace(/\D/g, "");
+  const add = (key: string, title: string, app: string, kind: "message" | "call", match: WatchGroup["matches"][number]) => {
+    let g = groups.get(key);
+    if (!g) { g = { key, title, app, kind, count: 0, matches: [] }; groups.set(key, g); }
+    g.matches.push(match); g.count = g.matches.length; total += 1;
+  };
+  for (const e of [...chat, ...notif]) {
+    const p = e.payload;
+    const term = terms.find((t) => [p.text, p.sender, p.conversation, p.app]
+      .some((x) => typeof x === "string" && x.toLowerCase().includes(t.term.trim().toLowerCase())));
+    if (!term) continue;
+    const title = p.conversation || p.sender || p.app;
+    add(`msg:${p.app}:${title}`, title, p.app, "message", {
+      id: e.id, capturedAt: e.capturedAt, kind: "message", term: term.term,
+      source: p.source, direction: p.direction, text: p.text, app: p.app,
+    });
+  }
+  for (const e of calls) {
+    const p = e.payload;
+    const term = terms.find((t) => {
+      const lower = t.term.trim().toLowerCase();
+      const d = digits(t.term);
+      return (p.name?.toLowerCase().includes(lower) ?? false) ||
+        (d.length >= 3 && !!p.number && digits(p.number).includes(d));
+    });
+    if (!term) continue;
+    const title = p.name || p.number || "Unknown";
+    add(`call:${title}`, title, "Calls", "call", {
+      id: e.id, capturedAt: e.capturedAt, kind: "call", term: term.term,
+      number: p.number, name: p.name, app: p.app,
+    });
+  }
+  for (const g of groups.values()) g.matches.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt));
+  return { groups: [...groups.values()], total };
 }
 
 /** Group on-screen captures into conversation threads, most recent thread first. */
@@ -511,6 +574,17 @@ export function DeviceDetail() {
   const [statusEvt, setStatusEvt] = useState<EventEnvelope<StatusPayload> | null>(null);
   const [cmdStatus, setCmdStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Local cache (IndexedDB), ON by default. D1 stays source of truth.
+  const [cacheOn, setCacheOn] = useState(() => cacheEnabled());
+  const [cacheState, setCacheState] = useState<"checking" | "hit" | "miss" | "off">(() =>
+    cacheEnabled() ? "checking" : "off",
+  );
+  const [cacheSavedAt, setCacheSavedAt] = useState<string | null>(null);
+  const [cacheNotice, setCacheNotice] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [watchTerms, setWatchTerms] = useState<WatchTerm[] | null>(null);
+  const cursorRef = useRef<{ after: string | null; afterId: string | null }>({ after: null, afterId: null });
+  const bootedRef = useRef(false);
   const [chatApp, setChatApp] = useState<string | null>(null);
   const [chatListSearch, setChatListSearch] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
@@ -598,16 +672,79 @@ export function DeviceDetail() {
     }
   }, [id]);
 
+
+  const syncingRef = useRef(false);
+  const savedAtRef = useRef<string | null>(null);
+  const cacheClearedRef = useRef(false);
+  const syncNow = useCallback(async () => {
+    if (!cacheOn || syncingRef.current) return;
+    syncingRef.current = true;
+    setSyncing(true);
+    try {
+      for (let page = 0; page < 20; page++) {
+        const r = await api.syncDevice(id, cursorRef.current.after, cursorRef.current.afterId);
+        setDevice(r.device);
+        setBlocked(r.device.blockedApps ?? []);
+        const evs = r.events;
+        if (evs.length) {
+          const by = (kind: string) => evs.filter((e) => e.kind === kind);
+          const msgs = by("message") as EventEnvelope<MessagePayload>[];
+          setChatMsgs((prev) => mergeMsgs(prev, msgs.filter((e) => (e.source ?? e.payload.source) === "chat")));
+          setNotifMsgs((prev) => mergeMsgs(prev, msgs.filter((e) => (e.source ?? e.payload.source) !== "chat" && (e.source ?? e.payload.source) !== "raw")));
+          setCalls((prev) => mergeEvents(prev, by("call") as EventEnvelope<CallPayload>[], 100));
+          setMediaEvents((prev) => mergeEvents(prev, by("media") as EventEnvelope<MediaPayload>[], 100));
+          setEvents((prev) => mergeEvents(prev, by("location") as EventEnvelope<LocationPayload>[], 200));
+          setCrossings((prev) => mergeEvents(prev, by("geofence") as EventEnvelope<GeofencePayload>[], 200));
+          const usageEvs = by("app_usage") as EventEnvelope<AppUsagePayload>[];
+          if (usageEvs.length) setUsage((prev) => {
+            const map = new Map(prev.map((u) => [u.packageName, u.foregroundMs]));
+            for (const e of usageEvs) map.set(e.payload.packageName, e.payload.foregroundMs);
+            return [...map.entries()].map(([packageName, foregroundMs]) => ({ packageName, foregroundMs }))
+              .sort((a, b) => b.foregroundMs - a.foregroundMs);
+          });
+          const status = by("status") as EventEnvelope<StatusPayload>[];
+          if (status.length) setStatusEvt(status[status.length - 1]);
+          const last = evs[evs.length - 1];
+          cursorRef.current = { after: last.receivedAt, afterId: last.id };
+        }
+        if (!r.nextAfter) break;
+        cursorRef.current = { after: r.nextAfter, afterId: r.nextAfterId };
+      }
+      const [terms, zonesR, devicesR] = await Promise.all([
+        api.listWatchTerms(id), api.listGeofences(id), api.listDevices(),
+      ]);
+      setWatchTerms(terms.terms);
+      setZones(zonesR.zones);
+      setAllDevices(devicesR.devices);
+      setCacheNotice(null);
+      setError(null);
+    } catch {
+      setCacheNotice(
+        savedAtRef.current
+          ? `Showing saved data from ${new Date(savedAtRef.current).toLocaleString()} — could not sync with the database.`
+          : "Could not sync with the database.",
+      );
+    } finally {
+      syncingRef.current = false;
+      setSyncing(false);
+    }
+  }, [id, cacheOn]);
+
   useEffect(() => {
+    if (cacheState !== "miss" && cacheState !== "off") return;
     loadFast();
     loadSlow();
-    const fast = setInterval(loadFast, 20_000);
-    const slow = setInterval(loadSlow, 60_000);
+    if (cacheOn) {
+      const t = setInterval(() => { if (!document.hidden) void syncNow(); }, 5 * 60_000);
+      return () => clearInterval(t);
+    }
+    const fast = setInterval(() => { if (!document.hidden) void loadFast(); }, 60_000);
+    const slow = setInterval(() => { if (!document.hidden) void loadSlow(); }, 5 * 60_000);
     return () => {
       clearInterval(fast);
       clearInterval(slow);
     };
-  }, [loadFast, loadSlow]);
+  }, [loadFast, loadSlow, cacheState, cacheOn, syncNow]);
 
   // Chat/alert history is loaded in bounded batches — NOT the whole history at once. Loading every
   // message on each open re-read tens of thousands of rows per visit and blew through the database's
@@ -649,8 +786,9 @@ export function DeviceDetail() {
     [id],
   );
 
-  // Initial bounded load, once per device.
+  // Initial bounded load, once per device (seed only; cache hits hydrate instead).
   useEffect(() => {
+    if (cacheState !== "miss" && cacheState !== "off") return;
     let cancelled = false;
     setHistCursor({ chat: null, notification: null });
     setHistDone({ chat: false, notification: false });
@@ -661,11 +799,12 @@ export function DeviceDetail() {
         setHistCursor((prev) => ({ ...prev, [source]: cursor }));
         setHistDone((prev) => ({ ...prev, [source]: done }));
       }
+      if (!cancelled) bootedRef.current = true;
     })();
     return () => {
       cancelled = true;
     };
-  }, [id, loadHistoryPages]);
+  }, [id, loadHistoryPages, cacheState]);
 
   const moreHistory = !histDone.chat || !histDone.notification;
   const loadOlderHistory = useCallback(async () => {
@@ -683,13 +822,14 @@ export function DeviceDetail() {
     }
   }, [loadingOlder, histDone, histCursor, loadHistoryPages]);
 
-  // Device list for the drawer's switcher.
+  // Device list for the drawer's switcher (seed/off only; sync refreshes it when cached).
   useEffect(() => {
+    if (cacheState === "hit" || cacheState === "checking") return;
     api
       .listDevices()
       .then((r) => setAllDevices(r.devices))
       .catch(() => {});
-  }, []);
+  }, [cacheState]);
 
   // Watchlist matches across ALL terms — the source for the Watchlist "All" browse view and the
   // nav badge (today's count). This scans+decrypts on the server, so it is fetched sparingly:
@@ -697,14 +837,23 @@ export function DeviceDetail() {
   // 10s poll.
   const [watchAll, setWatchAll] = useState<{ groups: WatchGroup[]; total: number } | null>(null);
   const loadWatchAll = useCallback(() => {
+    if (cacheOn) {
+      // Terms are tiny; matches are computed locally from cached events (no D1 scan).
+      api.listWatchTerms(id).then((r) => setWatchTerms(r.terms)).catch(() => {});
+      return;
+    }
     api
       .getWatchMatches(id)
       .then((r) => setWatchAll({ groups: r.groups, total: r.totalMatches }))
       .catch(() => {});
-  }, [id]);
+  }, [id, cacheOn]);
   useEffect(() => {
+    if (cacheState === "checking") return;
     loadWatchAll();
-  }, [loadWatchAll]);
+  }, [loadWatchAll, cacheState]);
+  useEffect(() => {
+    if (cacheOn && watchTerms) setWatchAll(computeWatch(watchTerms, chatMsgs, notifMsgs, calls));
+  }, [cacheOn, watchTerms, chatMsgs, notifMsgs, calls]);
 
   // Safe zones: loaded on mount and after any change.
   const loadZones = useCallback(() => {
@@ -714,8 +863,113 @@ export function DeviceDetail() {
       .catch(() => {});
   }, [id]);
   useEffect(() => {
+    if (cacheState === "hit" || cacheState === "checking") return;
     loadZones();
-  }, [loadZones]);
+  }, [loadZones, cacheState]);
+
+
+  // Cache boot: hydrate from IndexedDB when present; otherwise take a sync checkpoint BEFORE
+  // seeding, so events arriving during the seed are fetched by the next incremental sync.
+  useEffect(() => {
+    if (cacheState !== "checking") return;
+    let cancelled = false;
+    (async () => {
+      const snap = await loadSnapshot(id);
+      if (cancelled) return;
+      if (snap) {
+        cursorRef.current = { after: snap.cursorAfter, afterId: snap.cursorAfterId };
+        savedAtRef.current = snap.savedAt;
+        setCacheSavedAt(snap.savedAt);
+        setDevice(snap.device);
+        setBlocked(snap.device?.blockedApps ?? []);
+        setAllDevices(snap.allDevices);
+        setChatMsgs(snap.chatMsgs);
+        setNotifMsgs(snap.notifMsgs);
+        setCalls(snap.calls);
+        setMediaEvents(snap.mediaEvents);
+        setEvents(snap.locations);
+        setCrossings(snap.crossings);
+        setUsage(snap.usage);
+        setStatusEvt(snap.statusEvt);
+        setWatchAll(snap.watchAll);
+        setZones(snap.zones);
+        setHistCursor(snap.histCursor);
+        setHistDone(snap.histDone);
+        bootedRef.current = true;
+        setCacheState("hit");
+      } else {
+        try {
+          const cp = await api.syncDevice(id, null, null, true);
+          if (cancelled) return;
+          cursorRef.current = { after: cp.nextAfter, afterId: cp.nextAfterId };
+          setDevice(cp.device);
+          setBlocked(cp.device.blockedApps ?? []);
+        } catch {
+          // Seed loads below will surface the error; cursor stays null and sync retries later.
+        }
+        if (!cancelled) setCacheState("miss");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [id, cacheState]);
+
+  useEffect(() => {
+    if (cacheState === "hit") void syncNow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cacheState]);
+
+  // Persist the snapshot (debounced) whenever displayed data changes.
+  useEffect(() => {
+    if (!cacheOn || cacheClearedRef.current || !bootedRef.current) return;
+    if (cacheState !== "hit" && cacheState !== "miss") return;
+    const t = setTimeout(() => {
+      const savedAt = new Date().toISOString();
+      const snap: DeviceSnapshot = {
+        version: 1, deviceId: id, savedAt,
+        cursorAfter: cursorRef.current.after, cursorAfterId: cursorRef.current.afterId,
+        device, allDevices, chatMsgs, notifMsgs, calls, mediaEvents,
+        locations: events, crossings, usage, statusEvt, watchAll, zones, histCursor, histDone,
+      };
+      void saveSnapshot(snap).then(() => {
+        savedAtRef.current = savedAt;
+        setCacheSavedAt(savedAt);
+      });
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [cacheOn, cacheState, id, device, allDevices, chatMsgs, notifMsgs, calls, mediaEvents, events, crossings, usage, statusEvt, watchAll, zones, histCursor, histDone]);
+
+  async function toggleCache(on: boolean) {
+    setCacheEnabled(on);
+    setCacheOn(on);
+    cacheClearedRef.current = false;
+    bootedRef.current = false;
+    if (!on) {
+      await clearSnapshot(id);
+      setCacheSavedAt(null);
+      savedAtRef.current = null;
+      setCacheState("off");
+    } else {
+      setCacheState("checking");
+    }
+  }
+
+  async function forceReloadCache() {
+    await clearSnapshot(id);
+    cacheClearedRef.current = false;
+    bootedRef.current = false;
+    setChatMsgs([]); setNotifMsgs([]); setCalls([]); setMediaEvents([]);
+    setEvents([]); setCrossings([]); setUsage([]); setStatusEvt(null); setWatchAll(null);
+    setCacheNotice(null);
+    setCacheState("checking");
+  }
+
+  async function clearCacheOnly() {
+    await clearSnapshot(id);
+    cacheClearedRef.current = true;
+    setCacheSavedAt(null);
+    savedAtRef.current = null;
+    setCacheNotice("Local cache cleared. D1 data is untouched; it will re-seed on next reload.");
+  }
 
   async function saveZone() {
     if (!zoneName.trim() || !pendingCenter) return;
@@ -818,6 +1072,7 @@ export function DeviceDetail() {
     setDeleteBusy(true);
     try {
       await api.deleteDevice(id);
+      await clearSnapshot(id);
       navigate("/devices");
     } catch {
       setError("Could not delete the device. Try again.");
@@ -1199,6 +1454,7 @@ export function DeviceDetail() {
       )}
 
       {error && <p className="error">{error}</p>}
+      {cacheNotice && <p className="muted" role="status" data-testid="cache-notice">{cacheNotice}</p>}
 
       {recentCrossing && (
         <div className="zone-banner" role="status" data-testid="zone-banner">
@@ -2148,6 +2404,48 @@ export function DeviceDetail() {
                   </li>
                 )}
               </ul>
+            </section>
+            <section className="panel" data-testid="local-cache">
+              <div className="panel-head">
+                <HistoryIcon size={18} />
+                <h2>Local cache</h2>
+              </div>
+              <p className="muted">
+                Saves a copy of this device's dashboard data in this browser so reopening does not
+                re-read the database history. The database remains the main copy; sync only fetches
+                new events. Turn off on a shared computer.
+              </p>
+              <ul className="toggle-list">
+                <li className="toggle-row">
+                  <div>
+                    <div className="toggle-title">Local cache</div>
+                    <div className="toggle-sub">
+                      {cacheOn
+                        ? cacheSavedAt
+                          ? `Saved in this browser ${new Date(cacheSavedAt).toLocaleString()}`
+                          : "On — will save after the first load"
+                        : "Off — reads directly from the database"}
+                    </div>
+                  </div>
+                  <label className={`switch ${cacheOn ? "active" : ""}`}>
+                    <input type="checkbox" checked={cacheOn} onChange={(e) => void toggleCache(e.target.checked)} />
+                    <span className="switch-track" />
+                  </label>
+                </li>
+              </ul>
+              {cacheOn && (
+                <div className="live-controls">
+                  <button className="secondary" onClick={() => void syncNow()} disabled={syncing}>
+                    <RefreshCw size={15} /> {syncing ? "Syncing…" : "Sync now"}
+                  </button>
+                  <button className="secondary" onClick={() => void forceReloadCache()}>
+                    Force reload from database
+                  </button>
+                  <button className="secondary" onClick={() => void clearCacheOnly()}>
+                    Clear local cache
+                  </button>
+                </div>
+              )}
             </section>
             <section className="panel" data-testid="device-manage">
               <div className="panel-head">

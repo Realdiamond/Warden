@@ -59,6 +59,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_events_client
 CREATE INDEX IF NOT EXISTS idx_events_device_kind_source_time
   ON events(device_id, kind, source, captured_at DESC);
 -- Content de-duplication lookup for message re-captures.
+CREATE INDEX IF NOT EXISTS idx_events_device_received
+  ON events(device_id, received_at, id);
 CREATE INDEX IF NOT EXISTS idx_events_dedup
   ON events(device_id, dedup_key) WHERE dedup_key IS NOT NULL;
 

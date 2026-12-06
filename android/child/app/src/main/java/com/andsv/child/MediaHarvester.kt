@@ -73,7 +73,7 @@ object MediaHarvester {
         // If the native recorder saves to a non-standard folder, a recording still lands as a new
         // audio file right after a call — so we also treat any new audio within ~2 min of the last
         // call as a recording, regardless of its folder.
-        val lastCallSec = store.lastCallMillis / 1000
+        val lastCallSec = maxOf(store.lastCallAtMillis, store.lastCallMillis) / 1000
         // MediaStore finds media the gallery can see; the direct scan also reaches WhatsApp media
         // hidden from the gallery (.nomedia), when all-files access is granted. Deduped by key.
         // Newest first: the media the child just sent/received matters most, so it uploads before

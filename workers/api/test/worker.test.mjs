@@ -177,3 +177,47 @@ test("legitimate repeated message with a different occurrence is kept", async ()
   const list = await json(await req(`/v1/devices/${deviceId}/events?kind=message`, { token: accountToken }));
   assert.equal(list.events.length, 2);
 });
+
+test("batch preserves unknown kind and missing timestamp, naming accepted clientIds", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const res = await req("/v1/events/batch", {
+    method: "POST", token: deviceToken,
+    body: { events: [
+      { kind: "message", capturedAt: new Date().toISOString(), payload: { app: "WhatsApp", text: "ok", conversation: "X" }, clientId: "w1" },
+      { kind: "bogus", payload: { note: "keep me" }, clientId: "w2" },
+      { kind: "call", capturedAt: "not-a-date", payload: { number: "123", direction: "in", durationSec: 5 }, clientId: "w3" },
+    ] },
+  });
+  assert.equal(res.status, 201);
+  const body = await json(res);
+  assert.equal(body.stored, 3);
+  assert.deepEqual(body.acceptedClientIds, ["w1", "w2", "w3"]);
+  const list = await json(await req(`/v1/devices/${deviceId}/events`, { token: accountToken }));
+  assert.equal(list.events.length, 3);
+  assert.ok(list.events.some((e) => e.kind === "bogus"));
+  assert.ok(list.events.every((e) => Number.isFinite(Date.parse(e.capturedAt))));
+});
+
+test("incremental sync returns only events after the received cursor", async () => {
+  const { accountToken: token, deviceId, deviceToken } = await setup();
+  const post = (clientId, text) => req("/v1/events/batch", {
+    method: "POST", token: deviceToken,
+    body: { events: [{ clientId, kind: "message", capturedAt: "2026-06-01T10:00:00.000Z",
+      payload: { app: "com.whatsapp", sender: "Sis", text, source: "chat", direction: "in", conversation: "Sis" } }] },
+  });
+  await post("ws1", "first");
+  const cpRes = await req(`/v1/devices/${deviceId}/sync?checkpoint=1`, { token });
+  assert.equal(cpRes.status, 200);
+  const cp = { body: await json(cpRes) };
+  assert.ok(cp.body.nextAfter);
+  await post("ws2", "second");
+  const syncRes = await req(
+    `/v1/devices/${deviceId}/sync?after=${encodeURIComponent(cp.body.nextAfter)}&afterId=${cp.body.nextAfterId}`,
+    { token },
+  );
+  assert.equal(syncRes.status, 200);
+  const sync = await json(syncRes);
+  assert.equal(sync.events.length, 1);
+  assert.equal(sync.events[0].payload.text, "second");
+  assert.equal(sync.events[0].source, "chat");
+});

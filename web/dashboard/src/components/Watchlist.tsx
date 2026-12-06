@@ -78,23 +78,21 @@ export function Watchlist({
     loadTerms();
   }, [loadTerms]);
 
-  // When a single term is selected, load just its matches. The "All" view uses the shared prop.
+  // Single-term view filters the shared all-terms matches locally — no extra database scan.
   useEffect(() => {
-    if (selected === null) {
+    if (selected === null || !allMatches) {
       setTermGroups(null);
+      setLoading(selected !== null && !allMatches);
       return;
     }
-    let live = true;
-    setLoading(true);
-    api
-      .getWatchMatches(deviceId, selected)
-      .then((r) => live && setTermGroups(r.groups))
-      .catch(() => live && setTermGroups([]))
-      .finally(() => live && setLoading(false));
-    return () => {
-      live = false;
-    };
-  }, [deviceId, selected]);
+    setLoading(false);
+    setTermGroups(
+      allMatches.groups
+        .map((g) => ({ ...g, matches: g.matches.filter((m) => m.term === selected) }))
+        .filter((g) => g.matches.length > 0)
+        .map((g) => ({ ...g, count: g.matches.length })),
+    );
+  }, [selected, allMatches]);
 
   async function addTerm(e: React.FormEvent) {
     e.preventDefault();

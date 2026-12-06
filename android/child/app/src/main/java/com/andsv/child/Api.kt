@@ -122,11 +122,28 @@ class Api(private val baseUrl: String) {
         code in 200..299
     }
 
-    /** Uploads a batch of buffered events. Returns the HTTP status (2xx = accepted). */
-    suspend fun postBatch(token: String, events: org.json.JSONArray): Int = withContext(Dispatchers.IO) {
+    data class BatchResult(
+        val code: Int,
+        val acceptedClientIds: Set<String>? = null,
+        val error: String? = null,
+    )
+
+    /**
+     * Uploads a batch. The server names every clientId it accepted; callers delete ONLY those.
+     * A 2xx without that list is not proof of storage, so acceptedClientIds stays null and the
+     * caller keeps the whole batch rather than guessing.
+     */
+    suspend fun postBatch(token: String, events: org.json.JSONArray): BatchResult = withContext(Dispatchers.IO) {
         val body = JSONObject().put("events", events)
-        val (code, _) = post("/v1/events/batch", body.toString(), token)
-        code
+        val (code, text) = post("/v1/events/batch", body.toString(), token)
+        if (code !in 200..299) return@withContext BatchResult(code, error = errorCode(text))
+        try {
+            val arr = JSONObject(text).optJSONArray("acceptedClientIds")
+                ?: return@withContext BatchResult(code)
+            BatchResult(code, (0 until arr.length()).map { arr.getString(it) }.toSet())
+        } catch (_: Exception) {
+            BatchResult(code)
+        }
     }
 
     /** Fetches the block list the parent set for this device, or null on failure. */

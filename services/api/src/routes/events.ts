@@ -6,7 +6,7 @@ import { requireAccount, bearerToken } from "../auth.ts";
 import { hashToken, encryptJson, decryptJson } from "../crypto.ts";
 import { isEventKind, isSensitiveKind, parseCaptureSettings } from "../shared.ts";
 import type { EventKind } from "../shared.ts";
-import { parseBlocked } from "./devices.ts";
+import { parseBlocked, toSummary, SELECT_COLS } from "./devices.ts";
 
 interface AuthedDevice {
   id: string;
@@ -24,8 +24,9 @@ function authenticateDevice(req: FastifyRequest): AuthedDevice | null {
 }
 
 const eventSchema = z.object({
-  kind: z.string(),
-  capturedAt: z.string(),
+  // No-loss rule: kind/timestamp may be missing; insertEvent preserves the event anyway.
+  kind: z.string().optional().nullable(),
+  capturedAt: z.string().optional().nullable(),
   payload: z.unknown(),
   // Offline sync: a stable id the device assigns so a re-sent event is de-duplicated, not stored twice.
   clientId: z.string().min(1).max(80).optional(),
@@ -67,15 +68,21 @@ function messageMeta(
 }
 
 /**
- * Insert one event for a device, de-duplicating on clientId and on message content. Returns the
- * stored id (existing one if already seen). Returns null for an unknown kind so the caller decides.
+ * Insert one event for a device, de-duplicating on clientId and on message content. No-loss rule:
+ * a missing/invalid timestamp falls back to receipt time and an unknown/missing kind is preserved
+ * instead of silently skipped.
  */
 function insertEvent(
   deviceId: string,
-  e: { kind: string; capturedAt: string; payload?: unknown; clientId?: string },
+  input: { kind?: string | null; capturedAt?: string | null; payload?: unknown; clientId?: string },
   now: string,
-): { id: string; deduped: boolean } | null {
-  if (!isEventKind(e.kind)) return null;
+): { id: string; deduped: boolean } {
+  const e = {
+    ...input,
+    kind: input.kind?.trim().slice(0, 80) || "unknown",
+    capturedAt:
+      input.capturedAt && Number.isFinite(Date.parse(input.capturedAt)) ? input.capturedAt : now,
+  };
   if (e.clientId) {
     const existing = db
       .prepare("SELECT id FROM events WHERE device_id = ? AND client_id = ?")
@@ -89,7 +96,7 @@ function insertEvent(
       .get(deviceId, dedupKey) as { id: string } | undefined;
     if (dup) return { id: dup.id, deduped: true };
   }
-  const sensitive = isSensitiveKind(e.kind as EventKind);
+  const sensitive = !isEventKind(e.kind) || isSensitiveKind(e.kind as EventKind);
   const stored = sensitive ? encryptJson(e.payload) : JSON.stringify(e.payload ?? null);
   const id = randomUUID();
   db.prepare(
@@ -172,14 +179,11 @@ export function registerEventRoutes(app: FastifyInstance): void {
 
     const parsed = eventSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: "invalid_body" });
-    if (!isEventKind(parsed.data.kind)) return reply.code(400).send({ error: "unknown_kind" });
-
     const now = new Date().toISOString();
     const result = insertEvent(device.id, parsed.data, now);
-    if (!result) return reply.code(400).send({ error: "unknown_kind" });
     if (parsed.data.kind === "location" && !result.deduped) {
       const ll = fixFromPayload(parsed.data.payload);
-      if (ll) evaluateGeofences(device.id, ll.lat, ll.lon, parsed.data.capturedAt, now);
+      if (ll) evaluateGeofences(device.id, ll.lat, ll.lon, parsed.data.capturedAt ?? now, now);
     }
     db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(now, device.id);
 
@@ -198,18 +202,19 @@ export function registerEventRoutes(app: FastifyInstance): void {
 
     const now = new Date().toISOString();
     const ids: string[] = [];
+    const acceptedClientIds: string[] = [];
     let stored = 0;
     const fixes: { lat: number; lon: number; capturedAt: string }[] = [];
     db.exec("BEGIN");
     try {
       for (const e of parsed.data.events) {
         const r = insertEvent(device.id, e, now);
-        if (!r) continue; // skip unknown kinds rather than failing the whole batch
         ids.push(r.id);
+        if (e.clientId) acceptedClientIds.push(e.clientId);
         if (!r.deduped) stored += 1;
         if (e.kind === "location" && !r.deduped) {
           const ll = fixFromPayload(e.payload);
-          if (ll) fixes.push({ ...ll, capturedAt: e.capturedAt });
+          if (ll) fixes.push({ ...ll, capturedAt: e.capturedAt ?? now });
         }
       }
       // Evaluate geofences chronologically so a buffered backlog yields correct transitions.
@@ -222,7 +227,7 @@ export function registerEventRoutes(app: FastifyInstance): void {
     }
     db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(now, device.id);
 
-    return reply.code(201).send({ accepted: ids.length, stored, ids });
+    return reply.code(201).send({ accepted: ids.length, stored, ids, acceptedClientIds });
   });
 
   // The parent reads a device's events.
@@ -286,6 +291,42 @@ export function registerEventRoutes(app: FastifyInstance): void {
       nextBefore: last ? last.captured_at : null,
       nextBeforeId: last ? last.id : null,
     });
+  });
+
+
+  // Incremental dashboard sync by received-time cursor (see Worker mirror).
+  app.get("/v1/devices/:id/sync", async (req, reply) => {
+    const accountId = await requireAccount(req, reply);
+    if (!accountId) return;
+    const { id } = req.params as { id: string };
+    const query = z.object({
+      after: z.string().optional(), afterId: z.string().optional(),
+      checkpoint: z.string().optional(),
+      limit: z.coerce.number().int().min(1).max(500).default(500),
+    }).safeParse(req.query);
+    if (!query.success) return reply.code(400).send({ error: "invalid_query" });
+    const row = db.prepare(`SELECT ${SELECT_COLS} FROM devices WHERE id = ? AND account_id = ?`)
+      .get(id, accountId) as Parameters<typeof toSummary>[0] | undefined;
+    if (!row) return reply.code(404).send({ error: "not_found" });
+    if (query.data.checkpoint === "1") {
+      const last = db.prepare(
+        "SELECT received_at, id FROM events WHERE device_id = ? ORDER BY received_at DESC, id DESC LIMIT 1",
+      ).get(id) as { received_at: string; id: string } | undefined;
+      return reply.send({ device: toSummary(row), events: [], nextAfter: last?.received_at ?? null, nextAfterId: last?.id ?? null });
+    }
+    const after = query.data.after ?? "";
+    const rows = db.prepare(
+      `SELECT id, kind, captured_at, received_at, payload, encrypted, source FROM events
+        WHERE device_id = ? AND (received_at > ? OR (received_at = ? AND id > ?))
+        ORDER BY received_at ASC, id ASC LIMIT ?`,
+    ).all(id, after, after, query.data.afterId ?? "", query.data.limit) as unknown as (EventRow & { source?: string })[];
+    const events = rows.map((r) => ({
+      id: r.id, deviceId: id, kind: r.kind, capturedAt: r.captured_at, receivedAt: r.received_at,
+      source: r.source ?? undefined,
+      payload: r.encrypted ? decryptJson(r.payload) : JSON.parse(r.payload),
+    }));
+    const last = rows.length === query.data.limit ? rows[rows.length - 1] : null;
+    return reply.send({ device: toSummary(row), events, nextAfter: last?.received_at ?? null, nextAfterId: last?.id ?? null });
   });
 
   // The monitored device fetches its own block list.

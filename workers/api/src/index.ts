@@ -463,14 +463,21 @@ async function messageMeta(
   return { source, dedupKey: await sha256Hex(parts) };
 }
 
-/** Insert one event, de-duplicating on clientId and on message content. Returns null for an unknown kind. */
+/**
+ * Insert one event, de-duplicating on clientId and on message content. No-loss rule: an event
+ * from an authenticated, consented device is never silently skipped. A missing/invalid timestamp
+ * falls back to server receipt time, and an unknown/missing kind is preserved under that kind
+ * (or "unknown") instead of being dropped.
+ */
 async function insertEvent(
   env: Env,
   deviceId: string,
-  e: InEvent,
+  input: InEvent,
   now: string,
-): Promise<{ id: string; deduped: boolean } | null> {
-  if (!EVENT_KINDS.includes(e.kind) || !e.capturedAt) return null;
+): Promise<{ id: string; deduped: boolean }> {
+  const kind = input.kind.trim().slice(0, 80) || "unknown";
+  const capturedAt = Number.isFinite(Date.parse(input.capturedAt)) ? input.capturedAt : now;
+  const e: InEvent = { ...input, kind, capturedAt };
   if (e.clientId) {
     const ex = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND client_id = ?")
       .bind(deviceId, e.clientId)
@@ -494,7 +501,7 @@ async function insertEvent(
   // During the testing window, message events are stored as plaintext so their real structure is
   // visible; everything else sensitive stays encrypted.
   const encrypt =
-    SENSITIVE_KINDS.has(e.kind) && !(e.kind === "message" && env.MESSAGES_PLAINTEXT === "1");
+    (!EVENT_KINDS.includes(e.kind) || SENSITIVE_KINDS.has(e.kind)) && !(e.kind === "message" && env.MESSAGES_PLAINTEXT === "1");
   const stored = encrypt
     ? await encryptJson(e.payload, env.ANDSV_ENCRYPTION_KEY)
     : JSON.stringify(e.payload ?? null);
@@ -610,7 +617,6 @@ app.post("/v1/events", async (c) => {
   };
   const now = new Date().toISOString();
   const r = await insertEvent(c.env, device.id, e, now);
-  if (!r) return c.json({ error: "invalid_body" }, 400);
   if (e.kind === "location" && !r.deduped) {
     const ll = locationLatLon(e.payload);
     if (ll) await evaluateGeofences(c.env, device.id, ll.lat, ll.lon, e.capturedAt, now);
@@ -633,6 +639,7 @@ app.post("/v1/events/batch", async (c) => {
   }
   const now = new Date().toISOString();
   const ids: string[] = [];
+  const acceptedClientIds: string[] = [];
   let stored = 0;
   const fixes: { lat: number; lon: number; capturedAt: string }[] = [];
   for (const raw of list as Record<string, unknown>[]) {
@@ -643,8 +650,8 @@ app.post("/v1/events/batch", async (c) => {
       clientId: typeof raw?.clientId === "string" ? raw.clientId : undefined,
     };
     const r = await insertEvent(c.env, device.id, e, now);
-    if (!r) continue;
     ids.push(r.id);
+    if (e.clientId) acceptedClientIds.push(e.clientId);
     if (!r.deduped) stored += 1;
     if (e.kind === "location" && !r.deduped) {
       const ll = locationLatLon(e.payload);
@@ -656,7 +663,7 @@ app.post("/v1/events/batch", async (c) => {
   fixes.sort((a, b) => (a.capturedAt < b.capturedAt ? -1 : 1));
   for (const f of fixes) await evaluateGeofences(c.env, device.id, f.lat, f.lon, f.capturedAt, now);
   await c.env.DB.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").bind(now, device.id).run();
-  return c.json({ accepted: ids.length, stored, ids }, 201);
+  return c.json({ accepted: ids.length, stored, ids, acceptedClientIds }, 201);
 });
 
 interface EventRow {
@@ -728,6 +735,47 @@ app.get("/v1/devices/:id/events", async (c) => {
     nextBefore: last ? last.captured_at : null,
     nextBeforeId: last ? last.id : null,
   });
+});
+
+
+// Incremental dashboard sync: only events received after the browser cache cursor. Received-time
+// (not captured-time) ordering means late offline uploads are never missed. The received index
+// keeps this to roughly the new rows instead of scanning device history on every refresh.
+let syncIndexReady: Promise<unknown> | null = null;
+app.get("/v1/devices/:id/sync", async (c) => {
+  const accountId = await requireAccount(c);
+  if (!accountId) return c.json({ error: "unauthorized" }, 401);
+  const deviceId = c.req.param("id");
+  const row = await c.env.DB.prepare(
+    `SELECT ${DEVICE_COLS} FROM devices WHERE id = ? AND account_id = ?`,
+  ).bind(deviceId, accountId).first<DeviceRow>();
+  if (!row) return c.json({ error: "not_found" }, 404);
+  syncIndexReady ??= c.env.DB.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_events_device_received ON events(device_id, received_at, id)",
+  ).run();
+  await syncIndexReady;
+  if (c.req.query("checkpoint") === "1") {
+    const last = await c.env.DB.prepare(
+      "SELECT received_at, id FROM events WHERE device_id = ? ORDER BY received_at DESC, id DESC LIMIT 1",
+    ).bind(deviceId).first<{ received_at: string; id: string }>();
+    return c.json({ device: toSummary(row), events: [], nextAfter: last?.received_at ?? null, nextAfterId: last?.id ?? null });
+  }
+  const after = c.req.query("after") ?? "";
+  const afterId = c.req.query("afterId") ?? "";
+  const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "500", 10) || 500, 1), 500);
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, kind, captured_at, received_at, payload, encrypted, source FROM events
+      WHERE device_id = ? AND (received_at > ? OR (received_at = ? AND id > ?))
+      ORDER BY received_at ASC, id ASC LIMIT ?`,
+  ).bind(deviceId, after, after, afterId, limit).all<EventRow>();
+  const key = c.env.ANDSV_ENCRYPTION_KEY;
+  const events = await Promise.all(results.map(async (r) => ({
+    id: r.id, deviceId, kind: r.kind, capturedAt: r.captured_at, receivedAt: r.received_at,
+    source: r.source ?? undefined,
+    payload: r.encrypted ? await decryptJson(r.payload, key) : JSON.parse(r.payload),
+  })));
+  const last = results.length === limit ? results[results.length - 1] : null;
+  return c.json({ device: toSummary(row), events, nextAfter: last?.received_at ?? null, nextAfterId: last?.id ?? null });
 });
 
 // One-time maintenance: tag existing message rows (captured before the source/dedup columns

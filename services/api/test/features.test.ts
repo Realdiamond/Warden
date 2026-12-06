@@ -74,6 +74,31 @@ test("same clientId is stored once, even re-sent many times", async () => {
   assert.equal(events.length, 1);
 });
 
+test("incremental sync returns only events after the received cursor", async () => {
+  const { accountToken: token, deviceId, deviceToken } = await setup();
+  const post = (clientId: string, text: string) => app.inject({
+    method: "POST", url: "/v1/events/batch",
+    headers: { authorization: `Bearer ${deviceToken}` },
+    payload: { events: [{ clientId, kind: "message", capturedAt: "2026-06-01T10:00:00.000Z",
+      payload: { app: "com.whatsapp", sender: "Sis", text, source: "chat", direction: "in", conversation: "Sis" } }] },
+  });
+  await post("s1", "first");
+  const cp = await app.inject({ method: "GET", url: `/v1/devices/${deviceId}/sync?checkpoint=1`,
+    headers: { authorization: `Bearer ${token}` } });
+  assert.equal(cp.statusCode, 200);
+  const cursor = cp.json();
+  assert.ok(cursor.nextAfter);
+  await post("s2", "second");
+  const sync = await app.inject({ method: "GET",
+    url: `/v1/devices/${deviceId}/sync?after=${encodeURIComponent(cursor.nextAfter)}&afterId=${cursor.nextAfterId}`,
+    headers: { authorization: `Bearer ${token}` } });
+  assert.equal(sync.statusCode, 200);
+  const body = sync.json();
+  assert.equal(body.events.length, 1);
+  assert.equal(body.events[0].payload.text, "second");
+  assert.equal(body.events[0].source, "chat");
+});
+
 test("legitimate repeated message with a different occurrence is kept", async () => {
   const { accountToken, deviceId, deviceToken } = await setup();
   const base = { kind: "message", capturedAt: new Date().toISOString(), payload: { app: "com.whatsapp", text: "ok", conversation: "Jake", sender: "Jake", direction: "in", source: "chat", appTime: "1:00 PM" } };
@@ -135,7 +160,7 @@ test("partial re-delivery: a batch mixing already-sent and new events stores onl
   assert.equal(all.length, 3); // a, b, c — no duplicate b
 });
 
-test("batch skips an unknown kind but stores the valid events", async () => {
+test("batch preserves unknown kind and missing timestamp instead of skipping", async () => {
   const { accountToken, deviceId, deviceToken } = await setup();
   const res = await app.inject({
     method: "POST",
@@ -144,13 +169,17 @@ test("batch skips an unknown kind but stores the valid events", async () => {
     payload: {
       events: [
         { kind: "message", capturedAt: new Date().toISOString(), payload: { app: "WhatsApp", text: "ok", conversation: "X" }, clientId: "k1" },
-        { kind: "bogus", capturedAt: new Date().toISOString(), payload: {}, clientId: "k2" },
+        { kind: "bogus", payload: { note: "keep me" }, clientId: "k2" },
+        { kind: "call", capturedAt: "not-a-date", payload: { number: "123", direction: "in", durationSec: 5 }, clientId: "k3" },
       ],
     },
   });
-  assert.equal(res.json().stored, 1);
+  assert.equal(res.json().stored, 3);
+  assert.deepEqual(res.json().acceptedClientIds, ["k1", "k2", "k3"]);
   const all = await readEvents(accountToken, deviceId);
-  assert.equal(all.length, 1);
+  assert.equal(all.length, 3);
+  assert.ok(all.some((e: any) => e.kind === "bogus"));
+  assert.ok(all.every((e: any) => Number.isFinite(Date.parse(e.capturedAt))));
 });
 
 test("an event without a clientId is still stored (clientId is optional)", async () => {

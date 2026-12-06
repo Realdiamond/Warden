@@ -1,0 +1,115 @@
+import type {
+  CallPayload,
+  DeviceSummary,
+  EventEnvelope,
+  Geofence,
+  GeofencePayload,
+  LocationPayload,
+  MediaPayload,
+  MessagePayload,
+  StatusPayload,
+  WatchGroup,
+} from "./api.ts";
+
+/**
+ * Browser-local dashboard cache (IndexedDB). D1 remains the source of truth; this is only a
+ * copy so reopening/refreshing the dashboard does not re-read thousands of history rows.
+ * Cache is ON by default and can be turned off (shared computer) in Device settings.
+ */
+
+export interface DeviceSnapshot {
+  version: 1;
+  deviceId: string;
+  savedAt: string;
+  cursorAfter: string | null;
+  cursorAfterId: string | null;
+  device: DeviceSummary | null;
+  allDevices: DeviceSummary[];
+  chatMsgs: EventEnvelope<MessagePayload>[];
+  notifMsgs: EventEnvelope<MessagePayload>[];
+  calls: EventEnvelope<CallPayload>[];
+  mediaEvents: EventEnvelope<MediaPayload>[];
+  locations: EventEnvelope<LocationPayload>[];
+  crossings: EventEnvelope<GeofencePayload>[];
+  usage: { packageName: string; foregroundMs: number }[];
+  statusEvt: EventEnvelope<StatusPayload> | null;
+  watchAll: { groups: WatchGroup[]; total: number } | null;
+  zones: Geofence[];
+  histCursor: Record<"chat" | "notification", { before: string | null; beforeId: string | null } | null>;
+  histDone: Record<"chat" | "notification", boolean>;
+}
+
+const DB_NAME = "andsv-dashboard-cache";
+const STORE = "snapshots";
+const ENABLED_KEY = "andsv_cache_enabled";
+
+export function cacheEnabled(): boolean {
+  try {
+    return localStorage.getItem(ENABLED_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setCacheEnabled(on: boolean): void {
+  try {
+    localStorage.setItem(ENABLED_KEY, on ? "1" : "0");
+  } catch {
+    // storage unavailable; cache simply will not persist
+  }
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await openDb();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const t = db.transaction(STORE, mode);
+      const req = run(t.objectStore(STORE));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+      t.onerror = () => reject(t.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function loadSnapshot(deviceId: string): Promise<DeviceSnapshot | null> {
+  if (!cacheEnabled() || typeof indexedDB === "undefined") return null;
+  try {
+    const snap = await tx<DeviceSnapshot | undefined>("readonly", (s) => s.get(deviceId));
+    return snap && snap.version === 1 && snap.deviceId === deviceId ? snap : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveSnapshot(snap: DeviceSnapshot): Promise<void> {
+  if (!cacheEnabled() || typeof indexedDB === "undefined") return;
+  try {
+    await tx("readwrite", (s) => s.put(snap, snap.deviceId));
+  } catch {
+    // Quota/private-mode failures must never break the dashboard.
+  }
+}
+
+export async function clearSnapshot(deviceId?: string): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  try {
+    if (deviceId) await tx("readwrite", (s) => s.delete(deviceId));
+    else await tx("readwrite", (s) => s.clear());
+  } catch {
+    // ignore
+  }
+}

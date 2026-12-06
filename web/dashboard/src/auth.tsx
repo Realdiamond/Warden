@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { api, setToken, getToken } from "./api.ts";
+import { clearSnapshot } from "./cache.ts";
 
 interface AuthValue {
   authed: boolean;
@@ -19,6 +20,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   function signOut() {
+    void clearSnapshot();
     setToken(null);
     setAuthed(false);
   }

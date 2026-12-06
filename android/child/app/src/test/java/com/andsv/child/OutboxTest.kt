@@ -19,5 +19,7 @@ class OutboxTest {
         assertEquals(listOf("c1", "c2", "c3"), outbox.peek(10).map { it.clientId })
         assertEquals(3, outbox.count())
         assertNotNull(outbox.oldestCreatedAt())
+        assertEquals(true, outbox.hasClientId("c2"))
+        assertEquals(false, outbox.hasClientId("missing"))
     }
 }

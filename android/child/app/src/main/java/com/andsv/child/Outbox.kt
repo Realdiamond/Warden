@@ -68,6 +68,12 @@ class Outbox private constructor(context: Context) :
     }
 
     @Synchronized
+    fun hasClientId(clientId: String): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE client_id = ? LIMIT 1", arrayOf(clientId)).use {
+            it.moveToFirst()
+        }
+
+    @Synchronized
     fun delete(ids: List<Long>) {
         if (ids.isEmpty()) return
         writableDatabase.execSQL("DELETE FROM outbox WHERE id IN (${ids.joinToString(",")})")

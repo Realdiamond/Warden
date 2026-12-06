@@ -90,6 +90,7 @@ export interface EventEnvelope<P = unknown> {
   kind: string;
   capturedAt: string;
   receivedAt: string;
+  source?: string;
   payload: P;
 }
 
@@ -239,6 +240,16 @@ export const api = {
         ...(opts.before ? { before: opts.before } : {}),
         ...(opts.beforeId ? { beforeId: opts.beforeId } : {}),
         limit: String(limit),
+      })}`,
+    ),
+  // Incremental sync: only events received after the browser cache cursor.
+  syncDevice: (id: string, after?: string | null, afterId?: string | null, checkpoint = false) =>
+    req<{ device: DeviceSummary; events: EventEnvelope[]; nextAfter: string | null; nextAfterId: string | null }>(
+      `/v1/devices/${id}/sync?${new URLSearchParams({
+        ...(checkpoint ? { checkpoint: "1" } : {}),
+        ...(after ? { after } : {}),
+        ...(afterId ? { afterId } : {}),
+        limit: "500",
       })}`,
     ),
   // One-time self-repair: tag historical message rows so chats/alerts split for old data too.

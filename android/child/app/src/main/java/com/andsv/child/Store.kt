@@ -39,6 +39,55 @@ class Store(context: Context) {
             prefs.edit().putLong(KEY_LAST_CALL, value).apply()
         }
 
+    // Newest call time seen, updated immediately for recording labelling. Separate from the
+    // confirmed marker below, which must not move until the server accepts the call event.
+    var lastCallAtMillis: Long
+        get() = prefs.getLong(KEY_LAST_CALL_AT, 0L)
+        set(value) { prefs.edit().putLong(KEY_LAST_CALL_AT, value).apply() }
+
+    // Call-log no-loss tracking. A call is "pending" from queueing until the server names its
+    // clientId as accepted; only then is it "confirmed" and the marker may move past it. If the
+    // outbox is lost before confirmation, the reporter re-queues pending calls instead of the
+    // marker having already skipped them forever.
+    fun pendingCallIds(): Set<String> = synchronized(CALL_LOCK) {
+        prefs.getString(KEY_PENDING_CALLS, "")?.split("\n")?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+    }
+
+    fun confirmedCallIds(): Set<String> = synchronized(CALL_LOCK) {
+        prefs.getString(KEY_CONFIRMED_CALLS, "")?.split("\n")?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+    }
+
+    fun addPendingCalls(ids: Collection<String>, maxCallMillis: Long) {
+        if (ids.isEmpty()) return
+        synchronized(CALL_LOCK) {
+            val pending = (pendingCallIds() + ids).toList()
+            val oldMax = prefs.getLong(KEY_PENDING_CALL_MAX, 0L)
+            prefs.edit()
+                .putString(KEY_PENDING_CALLS, pending.joinToString("\n"))
+                .putLong(KEY_PENDING_CALL_MAX, maxOf(oldMax, maxCallMillis))
+                .apply()
+        }
+    }
+
+    /** Server accepted these clientIds: confirm call-log ids and advance the marker when clear. */
+    fun confirmCallUploads(acceptedClientIds: Collection<String>) {
+        val callIds = acceptedClientIds.filter { it.startsWith("calllog:") }
+        if (callIds.isEmpty()) return
+        synchronized(CALL_LOCK) {
+            val confirmed = (confirmedCallIds() + callIds).toList().takeLast(2000)
+            val pending = pendingCallIds() - callIds.toSet()
+            val editor = prefs.edit()
+                .putString(KEY_CONFIRMED_CALLS, confirmed.joinToString("\n"))
+                .putString(KEY_PENDING_CALLS, pending.joinToString("\n"))
+            if (pending.isEmpty()) {
+                val pendingMax = prefs.getLong(KEY_PENDING_CALL_MAX, 0L)
+                if (pendingMax > lastCallMillis) editor.putLong(KEY_LAST_CALL, pendingMax)
+                editor.putLong(KEY_PENDING_CALL_MAX, 0L)
+            }
+            editor.apply()
+        }
+    }
+
     // The most recent call's number and contact name, so a recording captured right after can be
     // labelled with who the call was with (matched by time).
     var lastCallNumber: String?
@@ -152,6 +201,11 @@ class Store(context: Context) {
         private const val KEY_LAST_CALL = "lastCallMillis"
         private const val KEY_LAST_CALL_NUMBER = "lastCallNumber"
         private const val KEY_LAST_CALL_NAME = "lastCallName"
+        private const val KEY_LAST_CALL_AT = "lastCallAtMillis"
+        private const val KEY_PENDING_CALLS = "pendingCallIds"
+        private const val KEY_PENDING_CALL_MAX = "pendingCallMaxMillis"
+        private const val KEY_CONFIRMED_CALLS = "confirmedCallIds"
+        private val CALL_LOCK = Any()
         private const val KEY_BLOCKED = "blockedApps"
         private val NEVER_BLOCK = setOf(
             "com.android.systemui",
