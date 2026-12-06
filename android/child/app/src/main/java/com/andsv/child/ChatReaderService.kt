@@ -219,7 +219,7 @@ class ChatReaderService : AccessibilityService() {
                 val winBounds = Rect()
                 root.getBoundsInScreen(winBounds)
                 val midX = if (winBounds.width() > 0) winBounds.centerX() else 540
-                collectLines(root, midX, lines)
+                collectLines(root, winBounds, lines)
                 // The conversation name: the exact title view-id, else (if the app changed its ids)
                 // the topmost short label on screen, which is the contact name in the toolbar.
                 // Only capture when we're inside an open conversation (we found its name). No name
@@ -248,7 +248,11 @@ class ChatReaderService : AccessibilityService() {
             // The on-screen time labels ("12:43 p.m.", "Yesterday 1:47 PM"), handled separately so
             // each can be paired to the message it belongs to instead of being captured as a message.
             val times = lines.filter { it.isTime }
-            val fresh = ArrayList<Pair<Line, String?>>()
+            val fresh = ArrayList<Triple<Line, String?, Int>>()
+            // Count identical messages visible on this screen: "ok" sent twice in the same minute
+            // is two messages, not a duplicate. The occurrence number is part of the identity, so
+            // re-reading the same screen still de-duplicates but legitimate repeats are kept.
+            val seenOnScreen = HashMap<String, Int>()
             synchronized(recent) {
                 for (l in lines) {
                     if (l.isTime) continue
@@ -262,20 +266,22 @@ class ChatReaderService : AccessibilityService() {
                     // Dedup key folds in the in-app time, so a re-read of the same message (even the
                     // accessibility tree's duplicated node) is sent once. This is the secure rule:
                     // same text + same in-app time + same chat = the same message.
-                    val k = "$pkg|$chatName|${l.direction}|${l.key}|${appTime ?: ""}"
-                    if (recent.add(k)) fresh.add(l to appTime)
+                    val baseKey = "$pkg|$chatName|${l.direction}|${l.key}|${appTime ?: ""}"
+                    val occurrence = seenOnScreen.getOrDefault(baseKey, 0)
+                    seenOnScreen[baseKey] = occurrence + 1
+                    if (recent.add("$baseKey#$occurrence")) fresh.add(Triple(l, appTime, occurrence))
                 }
             }
             if (fresh.isEmpty()) return
 
             lastCaptureAtMs = System.currentTimeMillis()
             scope.launch {
-                for ((l, appTime) in fresh) {
+                for ((l, appTime, occurrence) in fresh) {
                     val sender = if (l.direction == "out") "You" else chatName
                     EventSink.message(
                         applicationContext, pkg, sender, l.text, Instant.now().toString(),
                         source = "chat", direction = l.direction, conversation = chatName,
-                        appTime = appTime,
+                        appTime = appTime, occurrence = occurrence,
                     )
                 }
             }
@@ -297,9 +303,9 @@ class ChatReaderService : AccessibilityService() {
      * on screen (the contact name sits in the toolbar at the very top), excluding time stamps.
      */
     private fun topTitle(lines: List<Line>, win: Rect): String? {
-        val cut = win.top + (win.height() * 0.18).toInt()
+        val cut = win.top + (win.height() * 0.25).toInt()
         return lines
-            .filter { !it.isTime && it.text.length in 1..40 && it.top <= cut && !NOISE.matches(it.text) }
+            .filter { !it.isTime && it.text.length in 1..60 && it.top <= cut && !NOISE.matches(it.text) }
             .minByOrNull { it.top }
             ?.text
     }
@@ -324,14 +330,18 @@ class ChatReaderService : AccessibilityService() {
      * Walk the tree. For each leaf TextView, capture its text and which side of the screen it sits
      * on. For media elements (recognised by content description), capture a labelled placeholder.
      */
-    private fun collectLines(node: AccessibilityNodeInfo?, midX: Int, out: MutableList<Line>) {
+    private fun collectLines(node: AccessibilityNodeInfo?, win: Rect, out: MutableList<Line>) {
         if (node == null) return
         val cls = node.className?.toString().orEmpty()
         val isEditable = cls.contains("EditText", ignoreCase = true) || node.isEditable
         val desc = node.contentDescription?.toString()?.trim()
         val r = Rect()
         node.getBoundsInScreen(r)
-        val side = if (r.centerX() >= midX) "out" else "in"
+        // Side by edge gaps, not centre: a long incoming bubble stretches past the centre but its
+        // left gap is still the small one; a long outgoing bubble's right gap is the small one.
+        val leftGap = r.left - win.left
+        val rightGap = win.right - r.right
+        val side = if (leftGap <= rightGap) "in" else "out"
 
         if (node.childCount == 0) {
             val t = node.text?.toString()?.trim()
@@ -340,7 +350,13 @@ class ChatReaderService : AccessibilityService() {
                 // with obfuscated class names, not "TextView", so a TextView-only check misses them.
                 out.add(Line(t, side, top = r.top, isTime = TIME_RE.matches(t)))
             } else if (!desc.isNullOrBlank()) {
-                mediaLabel(desc)?.let { out.add(Line(it, side, top = r.top, key = desc)) }
+                val media = mediaLabel(desc)
+                if (media != null) {
+                    out.add(Line(media, side, top = r.top, key = desc))
+                } else if (!isEditable && desc.length in 1..1000 && !CHROME_DESC.containsMatchIn(desc)) {
+                    // Some apps (Messenger) expose bubble text only as a content description.
+                    out.add(Line(desc, side, top = r.top))
+                }
             }
         } else if (!desc.isNullOrBlank() && !cls.contains("TextView", ignoreCase = true)) {
             // A media bubble (image/voice container) often carries its label on a parent view.
@@ -349,7 +365,7 @@ class ChatReaderService : AccessibilityService() {
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i)
-            collectLines(child, midX, out)
+            collectLines(child, win, out)
             child?.recycle()
         }
     }
@@ -418,6 +434,11 @@ class ChatReaderService : AccessibilityService() {
         )
         // On-screen text that is UI chrome, not a message — dropped before sending. Time labels are
         // NOT here anymore (they are paired to messages via TIME_RE); only non-message chrome.
+        // Content descriptions that are UI chrome, not message text.
+        private val CHROME_DESC = Regex(
+            "(button|profile|avatar|call|search|menu|settings|back|send|attach|emoji|sticker picker|photo picker|voice message button)",
+            RegexOption.IGNORE_CASE,
+        )
         private val NOISE = Regex(
             "^(online|typing…|typing\\.\\.\\.|\\d+ unread messages?|\\d+ new messages?|" +
                 "checking for new messages\\.?|\\d+ messages? from \\d+ chats?|today|yesterday|" +

@@ -2063,6 +2063,9 @@ export function DeviceDetail() {
                     })}
                   </ul>
                   <p className="setup-foot">
+                    {typeof perms.outboxCount === "number" && perms.outboxCount > 0
+                      ? `${perms.outboxCount} captured event(s) still waiting on the phone${perms.outboxOldestAt ? ` since ${new Date(perms.outboxOldestAt).toLocaleString()}` : ""}. `
+                      : ""}
                     Last checked {new Date(statusEvt!.capturedAt).toLocaleString()}
                     {statusEvt!.payload.appVersion ? ` · Andsv ${statusEvt!.payload.appVersion}` : ""}
                   </p>

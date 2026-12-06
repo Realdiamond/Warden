@@ -74,6 +74,17 @@ test("same clientId is stored once, even re-sent many times", async () => {
   assert.equal(events.length, 1);
 });
 
+test("legitimate repeated message with a different occurrence is kept", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const base = { kind: "message", capturedAt: new Date().toISOString(), payload: { app: "com.whatsapp", text: "ok", conversation: "Jake", sender: "Jake", direction: "in", source: "chat", appTime: "1:00 PM" } };
+  await ev(deviceToken, { ...base, clientId: "ok-1" });
+  await ev(deviceToken, { ...base, clientId: "ok-2", payload: { ...base.payload, occurrence: 1 } });
+  const again = await ev(deviceToken, { ...base, clientId: "ok-3", payload: { ...base.payload, occurrence: 1 } });
+  assert.equal(again.json().deduped, true);
+  const events = await readEvents(accountToken, deviceId, "message");
+  assert.equal(events.length, 2);
+});
+
 // --- Offline sync: batch flush ---------------------------------------------
 
 test("batch flush stores all events, and re-flushing the same batch stores nothing new", async () => {

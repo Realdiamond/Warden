@@ -28,6 +28,7 @@ object EventSink {
         direction: String? = null,
         conversation: String? = null,
         appTime: String? = null,
+        occurrence: Int = 0,
     ) {
         val p = JSONObject().put("app", app).put("text", text)
         if (sender != null) p.put("sender", sender)
@@ -37,6 +38,7 @@ object EventSink {
         // The message's own in-app timestamp as shown in the app (e.g. "12:43 p.m."), when we could
         // read it — a stable identity for de-duplication.
         if (appTime != null) p.put("appTime", appTime)
+        if (occurrence > 0) p.put("occurrence", occurrence)
         enqueue(context, "message", capturedAt, p)
     }
 

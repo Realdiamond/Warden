@@ -165,3 +165,15 @@ test("deleting a geofence with tracked state succeeds", async () => {
   const del = await req(`/v1/devices/${deviceId}/geofences/${zoneId}`, { method: "DELETE", token: accountToken });
   assert.equal(del.status, 200);
 });
+
+test("legitimate repeated message with a different occurrence is kept", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const payload = { app: "com.whatsapp", text: "ok", conversation: "Jake", sender: "Jake", direction: "in", source: "chat", appTime: "1:00 PM" };
+  const at = new Date().toISOString();
+  for (const [clientId, p] of [["ok-1", payload], ["ok-2", { ...payload, occurrence: 1 }], ["ok-3", { ...payload, occurrence: 1 }]]) {
+    const r = await req("/v1/events", { method: "POST", token: deviceToken, body: { kind: "message", capturedAt: at, payload: p, clientId } });
+    assert.equal(r.status, 201);
+  }
+  const list = await json(await req(`/v1/devices/${deviceId}/events?kind=message`, { token: accountToken }));
+  assert.equal(list.events.length, 2);
+});

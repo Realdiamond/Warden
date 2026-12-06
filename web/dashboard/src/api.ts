@@ -78,6 +78,8 @@ export interface StatusPayload {
     mediaAccess?: boolean;
     allFilesAccess?: boolean;
     diag?: string[];
+    outboxCount?: number;
+    outboxOldestAt?: string | null;
   };
   appVersion?: string;
 }

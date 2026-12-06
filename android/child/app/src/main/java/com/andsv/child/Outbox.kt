@@ -49,9 +49,8 @@ class Outbox private constructor(context: Context) :
     }
 
     /**
-     * The NEWEST buffered events first, up to [limit]. Newest-first so that live/current data is
-     * uploaded immediately and a large historical backlog fills in behind it, instead of the backlog
-     * blocking current data for hours.
+     * The OLDEST buffered events first, up to [limit]. Oldest-first is the no-loss rule: with only
+     * brief connection windows, newest-first starved older offline events indefinitely.
      */
     @Synchronized
     fun peek(limit: Int): List<Row> {
@@ -59,7 +58,7 @@ class Outbox private constructor(context: Context) :
         readableDatabase.query(
             "outbox",
             arrayOf("id", "client_id", "kind", "captured_at", "payload"),
-            null, null, null, null, "id DESC", limit.toString(),
+            null, null, null, null, "id ASC", limit.toString(),
         ).use { c ->
             while (c.moveToNext()) {
                 rows.add(Row(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4)))
@@ -73,6 +72,13 @@ class Outbox private constructor(context: Context) :
         if (ids.isEmpty()) return
         writableDatabase.execSQL("DELETE FROM outbox WHERE id IN (${ids.joinToString(",")})")
     }
+
+    /** When the oldest waiting event was queued (epoch ms), or null when empty. */
+    @Synchronized
+    fun oldestCreatedAt(): Long? =
+        readableDatabase.rawQuery("SELECT MIN(created_at) FROM outbox", null).use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        }
 
     @Synchronized
     fun count(): Int =

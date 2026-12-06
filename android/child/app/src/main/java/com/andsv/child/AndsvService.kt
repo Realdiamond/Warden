@@ -267,6 +267,7 @@ class AndsvService : Service() {
                 outbox.delete(rows.map { it.id })
                 if (rows.size < 100) return
             } else {
+                Diag.log(this, "sync", "upload failed (code $code); ${outbox.count()} event(s) still queued")
                 return // keep the data; try again next cycle
             }
         }

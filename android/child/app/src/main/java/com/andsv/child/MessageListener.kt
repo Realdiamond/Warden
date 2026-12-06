@@ -75,7 +75,30 @@ class MessageListener : NotificationListenerService() {
 
             val extras = sbn.notification.extras ?: return
             val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+            // Messenger and others use MessagingStyle: the real messages live in EXTRA_MESSAGES,
+            // while EXTRA_TEXT may be empty or a summary. Capture each styled message with its
+            // own sender and timestamp (timestamp in the dedup key keeps legitimate repeats).
+            val styled = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            if (!styled.isNullOrEmpty()) {
+                for (item in styled) {
+                    val b = item as? android.os.Bundle ?: continue
+                    val mText = b.getCharSequence("text")?.toString()?.trim()
+                    if (mText.isNullOrBlank() || NOISE.matches(mText)) continue
+                    val mSender = b.getCharSequence("sender")?.toString() ?: sender
+                    val mTime = b.getLong("time", sbn.postTime)
+                    synchronized(recent) {
+                        if (!recent.add("$pkg|$mSender|$mText|$mTime")) continue
+                    }
+                    lastCaptureAtMs = System.currentTimeMillis()
+                    val capturedAt = Instant.ofEpochMilli(if (mTime > 0) mTime else System.currentTimeMillis()).toString()
+                    scope.launch {
+                        EventSink.message(applicationContext, pkg, mSender, mText, capturedAt, source = "notification")
+                    }
+                }
+                return
+            }
+            val text = (extras.getCharSequence(Notification.EXTRA_TEXT)
+                ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString()?.trim()
 
             // In-app (VoIP) calls — WhatsApp, Messenger, etc. — never reach Android's system call log,
             // so the only way to log them is from their notifications. Detect and record them as
@@ -97,7 +120,7 @@ class MessageListener : NotificationListenerService() {
 
             // De-duplicate: WhatsApp re-posts the same notification as a chat updates.
             synchronized(recent) {
-                if (!recent.add("$pkg|$sender|$text")) return
+                if (!recent.add("$pkg|$sender|$text|${sbn.postTime}")) return
             }
 
             val capturedAt = Instant.now().toString()

@@ -458,6 +458,7 @@ async function messageMeta(
     String(p.direction ?? ""),
     String(p.text ?? ""),
     timeKey,
+    String(p.occurrence ?? 0),
   ].join("\u0000");
   return { source, dedupKey: await sha256Hex(parts) };
 }

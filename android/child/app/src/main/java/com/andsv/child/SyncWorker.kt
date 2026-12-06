@@ -56,6 +56,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) :
                 // else there may be more — loop again
             } else {
                 // Network down, server error, or auth not ready: keep the data and try again later.
+                Diag.log(applicationContext, "sync", "upload failed (code $code); ${outbox.count()} event(s) still queued")
                 return Result.retry()
             }
         }

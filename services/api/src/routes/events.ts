@@ -60,6 +60,7 @@ function messageMeta(
     String(p.direction ?? ""),
     String(p.text ?? ""),
     timeKey,
+    String(p.occurrence ?? 0),
   ].join("\u0000");
   const dedupKey = createHash("sha256").update(parts).digest("hex");
   return { source, dedupKey };

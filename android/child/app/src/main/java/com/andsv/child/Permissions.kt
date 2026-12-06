@@ -92,6 +92,10 @@ object Permissions {
         // Recent diagnostic lines, so the parent (and support) can see WHY something isn't capturing
         // without holding the phone. Non-sensitive: reasons and counts only.
         .put("diag", org.json.JSONArray(Store(ctx).diagLog.takeLast(15)))
+        // Offline queue visibility: how much captured data is still waiting on the phone, and
+        // since when — so "missing" data can be told apart from "still queued".
+        .put("outboxCount", Outbox.get(ctx).count())
+        .put("outboxOldestAt", Outbox.get(ctx).oldestCreatedAt()?.let { java.time.Instant.ofEpochMilli(it).toString() } ?: JSONObject.NULL)
         // Device locale, so the dashboard can show the phone's own local time instead of UTC.
         .put("timeZone", TimeZone.getDefault().id)
         .put("utcOffsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000)
