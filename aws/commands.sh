@@ -5,16 +5,7 @@ BUCKET=andsv-backup-469465348824
 echo "== plan =="
 aws freetier get-account-plan-state --region "$REGION" || true
 
-echo "== bucket =="
-if aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
-  echo "bucket exists: $BUCKET"
-else
-  aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" \
-    --create-bucket-configuration LocationConstraint="$REGION"
-  aws s3api put-public-access-block --bucket "$BUCKET" \
-    --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-  echo "bucket created: $BUCKET"
-fi
+echo "== bucket == skipped: SCP denied CreateBucket; media stays on instance disk for test"
 
 echo "== instance =="
 EXISTING=$(aws ec2 describe-instances --region "$REGION" \
