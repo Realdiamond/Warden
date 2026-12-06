@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner
 class OutboxTest {
     @Test
     fun peekReturnsOldestFirstSoOfflineBacklogCannotStarve() {
-        val outbox = Outbox.get(ApplicationProvider.getApplicationContext())
+        val outbox = Outbox.get(ApplicationProvider.getApplicationContext<android.content.Context>())
         outbox.delete(outbox.peek(1000).map { it.id })
         outbox.enqueue("c1", "message", "2026-12-05T10:00:00Z", "{}")
         outbox.enqueue("c2", "message", "2026-12-05T11:00:00Z", "{}")

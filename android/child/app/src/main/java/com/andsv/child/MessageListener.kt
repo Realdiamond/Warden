@@ -86,9 +86,8 @@ class MessageListener : NotificationListenerService() {
                     if (mText.isNullOrBlank() || NOISE.matches(mText)) continue
                     val mSender = b.getCharSequence("sender")?.toString() ?: sender
                     val mTime = b.getLong("time", sbn.postTime)
-                    synchronized(recent) {
-                        if (!recent.add("$pkg|$mSender|$mText|$mTime")) continue
-                    }
+                    val isNew = synchronized(recent) { recent.add("$pkg|$mSender|$mText|$mTime") }
+                    if (!isNew) continue
                     lastCaptureAtMs = System.currentTimeMillis()
                     val capturedAt = Instant.ofEpochMilli(if (mTime > 0) mTime else System.currentTimeMillis()).toString()
                     scope.launch {
