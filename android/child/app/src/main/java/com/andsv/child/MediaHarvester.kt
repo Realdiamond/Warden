@@ -189,7 +189,7 @@ object MediaHarvester {
                 val targetToken = destination.deviceToken ?: continue
                 // Removed from the signed list mid-drain: stop sending there.
                 if (!store.isCurrentDestination(destination)) continue
-                Diag.log(context, "media", "uploading ${meta.optString("mediaType", "file")} ${sizeMb}MB to ${destination.name}")
+                Diag.log(context, "media", "uploading ${meta.optString("mediaType", "file")} ${sizeMb}MB to ${destination.name}", destination.id)
                 val ok = try {
                     runBlocking {
                         Api(destination.baseUrl).uploadMedia(
@@ -211,10 +211,10 @@ object MediaHarvester {
                     doneByDest.put(destination.id, true)
                     meta.put("doneByDestination", doneByDest)
                     try { metaFile.writeText(meta.toString()) } catch (_: Throwable) {}
-                    Diag.log(context, "media", "uploaded ${meta.optString("mediaType", "file")} ${sizeMb}MB to ${destination.name} ok")
+                    Diag.log(context, "media", "uploaded ${meta.optString("mediaType", "file")} ${sizeMb}MB to ${destination.name} ok", destination.id)
                 } else {
                     failed = true
-                    Diag.log(context, "media", "upload to ${destination.name} failed (${sizeMb}MB); copy kept, will retry")
+                    Diag.log(context, "media", "upload to ${destination.name} failed (${sizeMb}MB); copy kept, will retry", destination.id)
                 }
             }
             // Re-read the signed list: a destination added during this drain must

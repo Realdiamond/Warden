@@ -65,7 +65,7 @@ object OutboxFlusher {
                 // phone call log for the main record, so mirror acceptance must not move it.
                 if (destination.primary) store.confirmCallUploads(accepted)
                 if (done.size < rows.size) {
-                    Diag.log(context, label, "server accepted ${done.size}/${rows.size} event(s); rest kept queued")
+                    Diag.log(context, label, "server accepted ${done.size}/${rows.size} event(s); rest kept queued", destination.id)
                     return false
                 }
                 if (rows.size < 100) return true
@@ -82,6 +82,7 @@ object OutboxFlusher {
                     Diag.log(
                         context, label,
                         "device token rejected by ${destination.name}; will re-enroll, ${outbox.count()} event(s) kept queued",
+                        destination.id,
                     )
                     return false
                 }
@@ -90,7 +91,7 @@ object OutboxFlusher {
                     "consent_not_recorded" -> "consent not recorded on server"
                     else -> "code ${result.code}${result.error?.let { " $it" } ?: ""}"
                 }
-                Diag.log(context, label, "upload failed ($why); ${outbox.count()} event(s) still queued")
+                Diag.log(context, label, "upload failed ($why); ${outbox.count()} event(s) still queued", destination.id)
                 return false
             }
         }

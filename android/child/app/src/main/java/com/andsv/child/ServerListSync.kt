@@ -127,7 +127,7 @@ object ServerListSync {
                         // Discard the token if the destination left the signed
                         // list while enrollment was in flight.
                         if (store.updateDestinationCredentials(target.id, result.deviceId, result.deviceToken)) {
-                            Diag.log(context, "servers", "connected to ${target.name}; queued copy will drain")
+                            Diag.log(context, "servers", "connected to ${target.name}; queued copy will drain", target.id)
                             SyncWorker.scheduleNow(context)
                         }
                         enrolled = true
@@ -151,7 +151,7 @@ object ServerListSync {
                 } else {
                     "connecting to ${target.name} failed ($lastError)"
                 }
-                Diag.log(context, "servers", "$why; queued copy kept, will retry")
+                Diag.log(context, "servers", "$why; queued copy kept, will retry", target.id)
             }
         }
     }

@@ -574,6 +574,7 @@ export function DeviceDetail() {
   const [calls, setCalls] = useState<EventEnvelope<CallPayload>[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
   const [diagDay, setDiagDay] = useState("");
+  const [diagServer, setDiagServer] = useState("all");
   const [diagCopied, setDiagCopied] = useState(false);
   const [statusEvt, setStatusEvt] = useState<EventEnvelope<StatusPayload> | null>(null);
   const [cmdStatus, setCmdStatus] = useState("");
@@ -2569,8 +2570,34 @@ export function DeviceDetail() {
             </section>
             {(() => {
               const diag = statusEvt?.payload.permissions?.diag ?? [];
-              // New phone logs start "yyyy-MM-dd HH:mm:ss …"; older ones only "HH:mm:ss …".
-              const shown = [...diag].reverse().filter((line) => !diagDay || line.startsWith(diagDay));
+              // New phone logs start "yyyy-MM-dd HH:mm:ss [server] tag: …" where server is a
+              // signed-list id ("cloudflare"/"aws") or "phone" for on-device lines. Older lines
+              // have no [server] marker: "sync:" is Cloudflare, "mirror sync …" is AWS, the
+              // rest is the phone itself. The server filter below uses this, and the copy
+              // button copies exactly what is shown after both filters.
+              const diagServerOf = (line: string): string => {
+                const marked = line.match(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[([^\]]+)\]/);
+                if (marked) return marked[1];
+                const body = line.replace(/^\d{2}:\d{2}:\d{2} /, "").replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} /, "");
+                if (body.startsWith("mirror sync")) return "aws";
+                if (body.startsWith("sync:")) return "cloudflare";
+                return "phone";
+              };
+              // Day a line belongs to. New lines start with their date; old phone logs only
+              // carry "HH:mm:ss", so they count as today — otherwise picking today hides
+              // every line the phone sent before its app update.
+              const diagDayOf = (line: string): string => {
+                const dated = line.match(/^(\d{4}-\d{2}-\d{2}) \d{2}:\d{2}:\d{2}/);
+                if (dated) return dated[1];
+                const d = new Date();
+                const pad = (n: number) => String(n).padStart(2, "0");
+                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+              };
+              const shown = [...diag].reverse().filter(
+                (line) =>
+                  (!diagDay || diagDayOf(line) === diagDay) &&
+                  (diagServer === "all" || diagServerOf(line) === diagServer),
+              );
               const copyDiag = async () => {
                 try {
                   await navigator.clipboard?.writeText(shown.join("\n"));
@@ -2589,6 +2616,17 @@ export function DeviceDetail() {
                     Updated each time the phone checks in.
                   </p>
                   <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginBottom: "0.7rem" }}>
+                    <label className="muted" htmlFor="diag-server">Server</label>
+                    <select
+                      id="diag-server"
+                      value={diagServer}
+                      onChange={(e) => setDiagServer(e.target.value)}
+                    >
+                      <option value="all">All servers</option>
+                      <option value="cloudflare">Cloudflare</option>
+                      <option value="aws">AWS</option>
+                      <option value="phone">Phone only</option>
+                    </select>
                     <label className="muted" htmlFor="diag-day">Day</label>
                     <input
                       id="diag-day"
@@ -2599,13 +2637,13 @@ export function DeviceDetail() {
                     <button className="secondary" onClick={() => setDiagDay("")}>All days</button>
                     <button className="secondary" onClick={copyDiag} disabled={shown.length === 0}>
                       <Copy size={14} />
-                      {diagCopied ? "Copied" : "Copy all"}
+                      {diagCopied ? "Copied" : "Copy shown"}
                     </button>
                   </div>
                   {diag.length === 0 ? (
                     <p className="panel-empty">No recent notes.</p>
                   ) : shown.length === 0 ? (
-                    <p className="panel-empty">No notes for that day.</p>
+                    <p className="panel-empty">No notes for that server and day.</p>
                   ) : (
                     <ul className="diag-log">
                       {shown.map((line, i) => (
