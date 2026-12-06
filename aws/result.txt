@@ -1,3 +1,3 @@
 
-aws: [ERROR]: An error occurred (AccessDeniedException) when calling the SendCommand operation: User: arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions is not authorized to perform: ssm:SendCommand on resource: arn:aws:ec2:eu-north-1:469465348824:instance/i-08b3690e102705963 because no identity-based policy allows the ssm:SendCommand action
+aws: [ERROR]: An error occurred (AccessDeniedException) when calling the DescribeInstanceInformation operation: User: arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions is not authorized to perform: ssm:DescribeInstanceInformation on resource: arn:aws:ssm:eu-north-1:469465348824:* because no identity-based policy allows the ssm:DescribeInstanceInformation action
 EXIT:254
