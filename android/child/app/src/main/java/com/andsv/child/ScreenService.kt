@@ -52,6 +52,15 @@ class ScreenService : Service() {
     // When the last viewer leaves we stop sharing shortly after, so the screen-share indicator and
     // notification go away on the phone (a brief grace tolerates a page reload / reconnect).
     private val stopWhenUnwatched = Runnable { stopSharing() }
+    // Armed but never watched: stop after a timeout so screen sharing cannot stay on
+    // indefinitely waiting for a viewer who never comes.
+    private val stopWhenNeverWatched = Runnable {
+        if (!hadViewer) {
+            Diag.log(this, "screen", "no viewer connected; stopping screen share")
+            stopSharing()
+        }
+    }
+    @Volatile private var stopping = false
     private lateinit var store: Store
     private var screenW = 0
     private var screenH = 0
@@ -121,6 +130,7 @@ class ScreenService : Service() {
                 null,
             )
             imageReader.setOnImageAvailableListener({ r -> onFrame(r) }, null)
+            mainHandler.postDelayed(stopWhenNeverWatched, ARMED_TIMEOUT_MS)
             connect()
             return START_STICKY
         } catch (t: Throwable) {
@@ -149,6 +159,7 @@ class ScreenService : Service() {
                                 viewers = j.optInt("count", 0)
                                 if (viewers > 0) {
                                     hadViewer = true
+                                    mainHandler.removeCallbacks(stopWhenNeverWatched)
                                     mainHandler.removeCallbacks(stopWhenUnwatched)
                                 } else {
                                     frameIntervalMs = FRAME_INTERVAL_IDLE
@@ -186,6 +197,18 @@ class ScreenService : Service() {
                     } catch (e: Exception) {
                         // ignore malformed control message
                     }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    // Connection lost: end sharing cleanly instead of staying armed forever.
+                    if (!stopping) {
+                        Diag.log(this@ScreenService, "screen", "connection failed; stopping screen share")
+                        mainHandler.post { stopSharing() }
+                    }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (!stopping) mainHandler.post { stopSharing() }
                 }
             },
         )
@@ -266,6 +289,9 @@ class ScreenService : Service() {
 
     /** End screen sharing fully: release the projection (removes the system indicator) and stop. */
     private fun stopSharing() {
+        stopping = true
+        mainHandler.removeCallbacks(stopWhenUnwatched)
+        mainHandler.removeCallbacks(stopWhenNeverWatched)
         cleanup()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -280,7 +306,9 @@ class ScreenService : Service() {
     }
 
     override fun onDestroy() {
+        stopping = true
         mainHandler.removeCallbacks(stopWhenUnwatched)
+        mainHandler.removeCallbacks(stopWhenNeverWatched)
         cleanup()
         super.onDestroy()
     }
@@ -292,7 +320,8 @@ class ScreenService : Service() {
         private const val CHANNEL = "andsv_screen"
         private const val FRAME_INTERVAL_IDLE = 500L // ~2 frames/second while just watching
         private const val FRAME_INTERVAL_ACTIVE = 200L // ~5 frames/second while controlling
-        private const val VIEWER_GONE_GRACE_MS = 4000L // stop sharing this long after the last viewer
+        private const val VIEWER_GONE_GRACE_MS = 4000L
+        private const val ARMED_TIMEOUT_MS = 5L * 60 * 1000 // stop if no viewer within 5 minutes // stop sharing this long after the last viewer
         private const val MAX_WIDTH = 480
         private const val EXTRA_CODE = "code"
         private const val EXTRA_DATA = "data"

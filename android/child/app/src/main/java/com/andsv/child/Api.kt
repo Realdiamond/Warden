@@ -204,13 +204,14 @@ class Api(private val baseUrl: String) {
     }
 
     /**
-     * Upload a captured media file (photo, voice note, call recording). The bytes are the body; the
-     * type and metadata ride as headers. Returns true on success (or a server de-dup). Header values
-     * must be ASCII, so a display name is sanitised.
+     * Upload a captured media file (photo, voice note, call recording), streamed from disk in
+     * small chunks so a large file never sits whole in RAM. Type and metadata ride as headers.
+     * Returns true on success (or a server de-dup). Header values must be ASCII, so a display
+     * name is sanitised.
      */
     suspend fun uploadMedia(
         token: String,
-        bytes: ByteArray,
+        file: java.io.File,
         contentType: String,
         mediaType: String,
         capturedAt: String,
@@ -232,9 +233,9 @@ class Api(private val baseUrl: String) {
         asciiHeader(name)?.let { connection.setRequestProperty("x-name", it) }
         asciiHeader(app)?.let { connection.setRequestProperty("x-app", it) }
         if (durationSec != null) connection.setRequestProperty("x-duration-sec", durationSec.toString())
-        connection.setFixedLengthStreamingMode(bytes.size)
+        connection.setFixedLengthStreamingMode(file.length())
         return@withContext try {
-            connection.outputStream.use { it.write(bytes) }
+            connection.outputStream.use { out -> file.inputStream().use { it.copyTo(out, 64 * 1024) } }
             connection.responseCode in 200..299
         } catch (e: Exception) {
             false

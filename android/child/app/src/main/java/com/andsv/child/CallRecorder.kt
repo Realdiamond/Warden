@@ -27,12 +27,13 @@ class CallRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var outFile: File? = null
     private var currentNumber: String? = null
+    private var started = false
 
     /** Whether this phone can record calls in-app (Android <= 8.1). */
     fun isSupported(): Boolean = Build.VERSION.SDK_INT <= Build.VERSION_CODES.O_MR1
 
     fun start() {
-        if (!isSupported()) return
+        if (started || !isSupported()) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -61,12 +62,17 @@ class CallRecorder(private val context: Context) {
             tm.listen(l, PhoneStateListener.LISTEN_CALL_STATE)
             telephony = tm
             listener = l
+            started = true
         } catch (_: Throwable) {
         }
     }
 
     private fun startRecording() {
         if (recorder != null) return
+        if (!Store(context).captureCalls) {
+            Diag.log(context, "call", "call capture is off; not recording")
+            return
+        }
         val f = File(context.cacheDir, "call_${System.currentTimeMillis()}.m4a")
         // Prefer the actual call audio, degrading to communication/mic if the OEM blocks it.
         for (src in intArrayOf(
@@ -125,6 +131,7 @@ class CallRecorder(private val context: Context) {
         } catch (_: Throwable) {
         }
         stopRecording()
+        started = false
         listener = null
         telephony = null
     }

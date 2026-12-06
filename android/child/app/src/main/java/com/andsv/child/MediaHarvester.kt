@@ -85,18 +85,28 @@ object MediaHarvester {
                 collectDirect(context, since, lastCallSec, stats)
             ).sortedByDescending { it.dateAddedSec }
         val keysThisRun = HashSet<String>()
+        // The watermark must not move past a wanted file we failed to queue (scan cap, queue
+        // full, over size cap, copy error): advancing it would skip that file forever. When
+        // anything is left pending we keep the old watermark and rescan next cycle; the seen
+        // keys stop already-queued files being copied twice.
+        var pending = false
         for (it in items) {
-            if (count >= MAX_PER_SCAN) break
+            if (count >= MAX_PER_SCAN) { pending = true; break }
             watermark = maxOf(watermark, it.dateAddedSec)
             if (!wantType(store, it.mediaType)) continue
             val key = "m_${it.size}_${sanitize(it.path)}"
-            if (it.size <= 0 || it.size > maxBytes || key in seen || !keysThisRun.add(key)) continue
-            if (queueDir.listFiles()?.size ?: 0 >= QUEUE_MAX_FILES) break
-
-            val bytes = readItemBytes(context, it) ?: continue
+            if (key in seen || !keysThisRun.add(key)) continue
+            if (it.size <= 0 || it.size > maxBytes) { pending = true; continue }
+            if (queueDir.listFiles()?.size ?: 0 >= QUEUE_MAX_FILES) { pending = true; break }
 
             try {
-                File(queueDir, "$key.bin").writeBytes(bytes)
+                // Stream-copy into the queue in small chunks: a large file must never sit
+                // whole in RAM (low-end phones get the app killed for that).
+                val dest = File(queueDir, "$key.bin")
+                val input = if (it.file != null) it.file.inputStream()
+                    else it.uri?.let { u -> context.contentResolver.openInputStream(u) }
+                if (input == null) { pending = true; continue }
+                input.use { src -> dest.outputStream().use { out -> src.copyTo(out, 64 * 1024) } }
                 val meta = JSONObject()
                     .put("mediaType", it.mediaType)
                     .put("mime", it.mime)
@@ -112,10 +122,13 @@ object MediaHarvester {
                 seen.add(key)
                 count += 1
             } catch (_: Throwable) {
-                // out of space or IO error — skip this one
+                // out of space or IO error — leave pending so a later scan retries it
+                pending = true
+                try { File(queueDir, "$key.bin").delete() } catch (_: Throwable) {}
             }
         }
-        if (watermark > since) store.lastMediaScanSec = watermark
+        if (!pending && watermark > since) store.lastMediaScanSec = watermark
+        if (pending) Diag.log(context, "media", "some files left pending; will rescan next cycle")
         store.uploadedMediaKeys = seen
         // Diagnostic: log every scan (de-duped by Diag) so the dashboard always shows the harvester
         // is alive and what it found. found=0 means nothing on the phone is newer than the pairing
@@ -154,16 +167,13 @@ object MediaHarvester {
             } catch (_: Throwable) {
                 bin.delete(); metaFile.delete(); continue
             }
-            val bytes = try {
-                bin.readBytes()
-            } catch (_: Throwable) {
-                continue
-            }
+            val sizeMb = bin.length() / (1024 * 1024)
+            Diag.log(context, "media", "uploading ${meta.optString("mediaType", "file")} ${sizeMb}MB")
             val ok = try {
                 runBlocking {
                     api.uploadMedia(
                         token = token,
-                        bytes = bytes,
+                        file = bin,
                         contentType = meta.optString("mime", "application/octet-stream"),
                         mediaType = meta.optString("mediaType", "file"),
                         capturedAt = meta.optString("capturedAt", Instant.now().toString()),
@@ -179,8 +189,9 @@ object MediaHarvester {
                 bin.delete()
                 metaFile.delete()
                 uploaded += 1
+                Diag.log(context, "media", "uploaded ${meta.optString("mediaType", "file")} ${sizeMb}MB ok")
             } else {
-                Diag.log(context, "media", "upload failed; ${bins.size - uploaded} file(s) still queued")
+                Diag.log(context, "media", "upload failed (${sizeMb}MB); copy kept, will retry; ${bins.size - uploaded} file(s) queued")
                 break // network trouble — stop, try again next cycle
             }
         }
@@ -191,6 +202,12 @@ object MediaHarvester {
     fun enqueueFile(context: Context, file: File, mediaType: String, mime: String, name: String?, durationSec: Long?) {
         try {
             if (!file.exists()) return
+            // Honour the parent's capture toggles on this path too (direct call recordings
+            // previously ignored the call-capture setting).
+            if (!wantType(Store(context), mediaType)) {
+                Diag.log(context, "media", "$mediaType capture is off; not queued")
+                return
+            }
             val queueDir = File(context.filesDir, QUEUE_DIR).apply { mkdirs() }
             val key = "self_${file.length()}_${sanitize(file.name)}"
             file.copyTo(File(queueDir, "$key.bin"), overwrite = true)
@@ -232,13 +249,6 @@ object MediaHarvester {
         val uri: android.net.Uri?, // set for MediaStore items
         val file: File? = null, // set for direct file-scan items (reaches .nomedia-hidden media)
     )
-
-    private fun readItemBytes(context: Context, it: Item): ByteArray? = try {
-        if (it.file != null) it.file.readBytes()
-        else it.uri?.let { u -> context.contentResolver.openInputStream(u)?.use { s -> s.readBytes() } }
-    } catch (_: Throwable) {
-        null
-    }
 
     private fun collect(context: Context, images: Boolean, since: Long, lastCallSec: Long): List<Item> {
         val out = ArrayList<Item>()

@@ -50,9 +50,11 @@ class Store(context: Context) {
 
     // App packages the parent has chosen to block on this device.
     var blockedApps: Set<String>
-        get() = prefs.getStringSet(KEY_BLOCKED, emptySet()) ?: emptySet()
+        // Safety allowlist: essential system apps can never be blocked, whatever the
+        // dashboard sends — blocking the dialer/launcher/Settings could lock the user out.
+        get() = (prefs.getStringSet(KEY_BLOCKED, emptySet()) ?: emptySet()) - NEVER_BLOCK
         set(value) {
-            prefs.edit().putStringSet(KEY_BLOCKED, value).apply()
+            prefs.edit().putStringSet(KEY_BLOCKED, value - NEVER_BLOCK).apply()
         }
 
     // The most recent uncaught-crash stack trace, captured by AndsvApp and surfaced on next launch
@@ -151,6 +153,20 @@ class Store(context: Context) {
         private const val KEY_LAST_CALL_NUMBER = "lastCallNumber"
         private const val KEY_LAST_CALL_NAME = "lastCallName"
         private const val KEY_BLOCKED = "blockedApps"
+        private val NEVER_BLOCK = setOf(
+            "com.android.systemui",
+            "com.android.settings",
+            "com.android.dialer",
+            "com.google.android.dialer",
+            "com.samsung.android.dialer",
+            "com.android.launcher",
+            "com.android.launcher3",
+            "com.google.android.apps.nexuslauncher",
+            "com.sec.android.app.launcher",
+            "com.android.emergency",
+            "com.android.phone",
+            "com.android.server.telecom",
+        )
         private const val KEY_CRASH = "lastCrash"
         private const val KEY_ICON_HIDDEN = "iconHidden"
         private const val KEY_CRASH_SEEN = "crashSeen"

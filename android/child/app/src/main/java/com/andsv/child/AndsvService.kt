@@ -128,9 +128,10 @@ class AndsvService : Service() {
         registerMediaObserver()
         registerCallLogObserver()
         // Direct call recording for Android <= 8.1 only (9+ uses the native-recorder harvester).
-        if (callRecorder == null) {
-            callRecorder = CallRecorder(applicationContext).also { if (it.isSupported()) it.start() }
-        }
+        // start() is re-tried on every service start so a microphone permission granted late
+        // still enables it without an app restart.
+        if (callRecorder == null) callRecorder = CallRecorder(applicationContext)
+        callRecorder?.start()
         if (callback == null) {
             // High accuracy (GPS-preferred) for a tighter fix. The 60s interval keeps the battery
             // cost reasonable — this is a periodic fix, not continuous navigation.
@@ -152,11 +153,13 @@ class AndsvService : Service() {
                     }
                 }
             }
-            callback = cb
             try {
                 fused.requestLocationUpdates(request, cb, Looper.getMainLooper())
+                callback = cb
             } catch (e: SecurityException) {
-                // Location permission has not been granted yet; the pairing screen requests it.
+                // Location permission not granted yet. Leave callback null so the next service
+                // start retries — a permission granted late must not need an app restart.
+                Diag.log(this, "location", "no location permission yet; will retry")
             }
         }
         if (usageJob == null) {
@@ -275,28 +278,33 @@ class AndsvService : Service() {
         if (commands.isEmpty()) return
         val done = ArrayList<String>()
         for ((id, type) in commands) {
-            executeCommand(type)
-            done.add(id) // ack either way so a command is not retried forever
+            // Only ack commands that actually succeeded. A failed command stays pending on
+            // the server (honest state on the dashboard) and is retried next cycle.
+            if (executeCommand(type)) done.add(id)
+            else Diag.log(this, "command", "$type failed; left pending for retry")
         }
-        api.ackCommands(token, done)
+        if (done.isNotEmpty()) api.ackCommands(token, done)
     }
 
-    private fun executeCommand(type: String) {
+    private fun executeCommand(type: String): Boolean {
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val admin = ComponentName(this, AndsvAdminReceiver::class.java)
-        if (!dpm.isAdminActive(admin)) return
-        try {
+        if (!dpm.isAdminActive(admin)) return false
+        return try {
             when (type) {
-                "lock" -> dpm.lockNow()
+                "lock" -> { dpm.lockNow(); true }
                 "unlock" ->
                     // Clearing the lock only works when the app is the device owner.
                     if (dpm.isDeviceOwnerApp(packageName)) {
                         @Suppress("DEPRECATION")
                         dpm.resetPassword("", 0)
-                    }
+                        true
+                    } else false
+                else -> false
             }
         } catch (e: Exception) {
             // e.g. SecurityException when not permitted on this device
+            false
         }
     }
 

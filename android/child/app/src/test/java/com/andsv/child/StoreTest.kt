@@ -57,6 +57,12 @@ class StoreTest {
     }
 
     @Test
+    fun essentialAppsCanNeverBeBlocked() {
+        store.blockedApps = setOf("com.whatsapp", "com.android.settings", "com.android.dialer", "com.android.systemui")
+        assertEquals(setOf("com.whatsapp"), store.blockedApps)
+    }
+
+    @Test
     fun uploadedMediaKeysAreBounded() {
         store.uploadedMediaKeys = (1..600).map { "key-$it" }.toSet()
         assertEquals(500, store.uploadedMediaKeys.size)
