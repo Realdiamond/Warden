@@ -1,12 +1,6 @@
-[
-    {
-        "InstanceId": "i-08b3690e102705963",
-        "PingStatus": "Online"
-    }
-]
-command ba4c0960-7ec1-457a-8ff2-2677528f75a2
+command 8cdc8514-daf6-4bd8-84d2-c8b42667e293
 {
     "Status": "Failed",
     "Output": "",
-    "Error": "fatal: detected dubious ownership in repository at '/opt/andsv'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /opt/andsv\nfailed to run commands: exit status 128"
+    "Error": "fatal: $HOME not set\nfatal: detected dubious ownership in repository at '/opt/andsv'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /opt/andsv\nfailed to run commands: exit status 128"
 }
