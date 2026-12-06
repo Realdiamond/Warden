@@ -1,7 +1,12 @@
-{
-    "Domain": "d1yiq28wlvp26a.cloudfront.net",
-    "Status": "InProgress"
-}
-attempt 1 17:01:19
+== signup ==
+{"message":"Route POST:/v1/auth/signup not found","error":"Not Found","statusCode":404}
+
+== create device ==
+{"error":"missing_token"}
+
+== s3 roundtrip ==
+Completed 37 Bytes/37 Bytes (64 Bytes/s) with 1 file(s) remainingupload: ../../../../../tmp/sync.txt to s3://andsv-backup-469465348824/sync-test.txt
+andsv-sync-test 2026-12-06T17:13:51Z
+== health ==
 {"ok":true}
 HTTP:200
