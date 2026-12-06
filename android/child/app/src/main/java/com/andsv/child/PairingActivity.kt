@@ -258,8 +258,10 @@ class PairingActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.enter_code, Toast.LENGTH_SHORT).show()
             return
         }
-        // Primary pairing always connects to the signed list's main server.
-        val main = store.mainDestination()
+        // A pairing code is issued by one server, but the phone cannot tell
+        // which one from the code alone. Try the main server first, then each
+        // other signed destination, and pair with whichever accepts the code.
+        // Once any server is paired, auto-enrollment covers the rest.
         val consentAt = Instant.now().toString()
 
         binding.pairButton.isEnabled = false
@@ -267,22 +269,31 @@ class PairingActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             val deviceName = Build.MODEL ?: "Android device"
-            val result = Api(main.baseUrl).pair(code, deviceName, BuildConfig.VERSION_NAME, consentAt)
-            when (result) {
-                is PairResult.Success -> {
-                    store.updateDestinationCredentials(main.id, result.deviceId, result.deviceToken)
-                    store.consentAcceptedAt = consentAt
-                    setStatus(getString(R.string.paired_ok), StatusTone.OK)
-                    renderDestinations()
-                    // Enroll mirrors right away instead of waiting for the service loop.
-                    ServerListSync.refresh(this@PairingActivity, forceFetch = true)
-                    renderDestinations()
-                    ensureLocationPermissions()
+            val destinations = store.destinations().sortedByDescending { it.isMain }
+            var lastError = "invalid_pair_code"
+            var paired = false
+            for (destination in destinations) {
+                if (destination.isPaired) continue
+                when (val result = Api(destination.baseUrl).pair(code, deviceName, BuildConfig.VERSION_NAME, consentAt)) {
+                    is PairResult.Success -> {
+                        store.updateDestinationCredentials(destination.id, result.deviceId, result.deviceToken)
+                        store.consentAcceptedAt = consentAt
+                        paired = true
+                        break
+                    }
+                    is PairResult.Failure -> lastError = result.error
                 }
-                is PairResult.Failure -> {
-                    binding.pairButton.isEnabled = true
-                    setStatus(getString(R.string.pair_failed, result.error), StatusTone.DANGER)
-                }
+            }
+            if (paired) {
+                setStatus(getString(R.string.paired_ok), StatusTone.OK)
+                renderDestinations()
+                // Enroll the other servers right away instead of waiting for the service loop.
+                ServerListSync.refresh(this@PairingActivity, forceFetch = true)
+                renderDestinations()
+                ensureLocationPermissions()
+            } else {
+                binding.pairButton.isEnabled = true
+                setStatus(getString(R.string.pair_failed, lastError), StatusTone.DANGER)
             }
         }
     }
