@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, Route, Routes, Link, useNavigate, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, Link, useNavigate, useLocation, useParams } from "react-router-dom";
 import { Smartphone, LogOut, Moon, Sun, CircleHelp } from "lucide-react";
 import { useAuth } from "./auth.tsx";
 import { Login } from "./pages/Login.tsx";
@@ -8,6 +8,14 @@ import { DeviceDetail } from "./pages/DeviceDetail.tsx";
 import { Help } from "./pages/Help.tsx";
 import { Logo } from "./components/Logo.tsx";
 import { currentTheme, toggleTheme, type Theme } from "./theme.ts";
+
+// Keying DeviceDetail by device id forces a full remount when switching devices. Without this,
+// React Router reuses the component and the previous device's chats, calls, media, capture
+// settings, searches and polling state can leak into the next device's page.
+function DeviceDetailRoute() {
+  const { id = "" } = useParams();
+  return <DeviceDetail key={id} />;
+}
 
 export function App() {
   const { authed, signOut } = useAuth();
@@ -73,7 +81,7 @@ export function App() {
       <main className="content">
         <Routes>
           <Route path="/devices" element={<Devices />} />
-          <Route path="/devices/:id" element={<DeviceDetail />} />
+          <Route path="/devices/:id" element={<DeviceDetailRoute />} />
           <Route path="/help" element={<Help />} />
           <Route path="*" element={<Navigate to="/devices" replace />} />
         </Routes>

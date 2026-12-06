@@ -53,7 +53,14 @@ async function seed() {
   await post(`/v1/devices/${deviceId}/geofences`, acct, { name: 'School', lat: 6.5244, lon: 3.3792, radiusM: 200 });
   await post('/v1/events', dtok, { kind: 'location', capturedAt: iso(20), clientId: 'gloc_out', payload: { lat: 6.60, lon: 3.35 } });
   await post('/v1/events', dtok, { kind: 'location', capturedAt: iso(2), clientId: 'gloc_in', payload: { lat: 6.5244, lon: 3.3792, place: 'School, Lagos' } });
-  return { email, password, deviceId, acct, dtok };
+
+  // Second device with a distinct conversation, for the device-switch state-leak regression:
+  // switching devices in the SPA must never show the first device's chats on the second.
+  const second = (await post('/v1/devices', acct, { name: 'Second phone' })).json;
+  const dtok2 = (await post('/v1/pairing', null, { pairCode: second.pairCode, deviceName: 'Second phone', platform: 'android', appVersion: '0.8.0', consentAcceptedAt: new Date().toISOString() })).json.deviceToken;
+  await post('/v1/events', dtok2, { kind: 'message', capturedAt: iso(1), clientId: 'second1',
+    payload: { app: 'com.whatsapp', text: 'only on the second device', sender: 'Second Contact', source: 'chat', direction: 'in', conversation: 'Second Contact', appTime: '4:04 p.m.' } });
+  return { email, password, deviceId, secondDeviceId: second.deviceId, acct, dtok };
 }
 
 async function noOverflow(page, label) {
@@ -62,7 +69,7 @@ async function noOverflow(page, label) {
 }
 
 (async () => {
-  const { email, password, deviceId, acct, dtok } = await seed();
+  const { email, password, deviceId, secondDeviceId, acct, dtok } = await seed();
 
   // Media pipeline round-trip: the device uploads a file, the parent streams it back byte-for-byte.
   const sample = Buffer.from('ANDSV-TEST-AUDIO-BYTES-\u0001\u0002\u0003', 'utf8');
@@ -116,6 +123,26 @@ async function noOverflow(page, label) {
   await noOverflow(page, 'chat thread');
   await page.goBack(); await sleep(600);
   check(await page.locator('[data-testid=conv-list]').count() > 0 && !page.url().includes('conv='), 'chats: Back returns to the chat list');
+
+  // Device-switch regression: switch via the drawer (SPA navigation, no page reload) and make
+  // sure none of the first device's conversations leak into the second device's chat list.
+  await page.locator('.m-hamburger').click();
+  await page.waitForSelector('.m-drawer', { timeout: 3000 }).catch(() => {});
+  await page.locator('.m-drawer-device', { hasText: 'Second phone' }).click();
+  await page.waitForURL(`**/devices/${secondDeviceId}**`, { timeout: 5000 }).catch(() => {});
+  let secondLoaded = false;
+  for (let i = 0; i < 20; i++) {
+    if (await page.locator('[data-testid=conv-list]').getByText('Second Contact').count() > 0) { secondLoaded = true; break; }
+    await sleep(500);
+  }
+  check(secondLoaded, 'device switch: second device chats load');
+  check(await page.locator('[data-testid=conv-list]').getByText('Sis Mercy').count() === 0,
+    'device switch: first device chats do not leak into second device');
+  // Switch back for the rest of the suite.
+  await page.locator('.m-hamburger').click();
+  await page.waitForSelector('.m-drawer', { timeout: 3000 }).catch(() => {});
+  await page.locator('.m-drawer-device', { hasText: 'Kid phone' }).click();
+  await page.waitForURL(`**/devices/${deviceId}**`, { timeout: 5000 }).catch(() => {});
 
   // Mobile nav: hamburger drawer
   await page.goto(BASE + `/devices/${deviceId}?tab=today`, { waitUntil: 'networkidle' });
