@@ -1,12 +1,9 @@
-== signup ==
-{"message":"Route POST:/v1/auth/signup not found","error":"Not Found","statusCode":404}
-
-== create device ==
-{"error":"missing_token"}
-
-== s3 roundtrip ==
-Completed 37 Bytes/37 Bytes (64 Bytes/s) with 1 file(s) remainingupload: ../../../../../tmp/sync.txt to s3://andsv-backup-469465348824/sync-test.txt
-andsv-sync-test 2026-12-06T17:13:51Z
-== health ==
+signup 201
+device 201 a9df08ce-2b81-4869-84d2-2f108aadd1b5
+pairing 201
+event 201 {'accepted': 1, 'stored': 1, 'ids': ['a4753cb9-031b-40b9-93b2-8b935abc785c'], 'acceptedClientIds': ['aws-sync-1']}
+readback 200 1 hello aws mirror
+== s3 ==
+2026-12-06 17:13:56         37 sync-test.txt
 {"ok":true}
 HTTP:200
