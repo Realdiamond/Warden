@@ -1,1 +1,40 @@
+name: AWS inventory (read-only)
 
+on:
+  workflow_dispatch:
+  push:
+    branches: [andsv]
+    paths:
+      - "aws/**"
+      - ".github/workflows/aws-inventory.yml"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::469465348824:role/muse-andsv-github
+          aws-region: us-east-2
+      - name: Read-only inventory
+        run: |
+          echo "== Free plan =="
+          aws freetier get-account-plan-state || true
+          echo "== IAM user policies =="
+          aws iam list-attached-user-policies --user-name muse-andsv-readonly || true
+          aws iam list-user-policies --user-name muse-andsv-readonly || true
+          aws iam list-access-keys --user-name muse-andsv-readonly || true
+          echo "== S3 buckets =="
+          aws s3api list-buckets --query 'Buckets[].Name' || true
+          echo "== EC2 instances =="
+          aws ec2 describe-instances --query 'Reservations[].Instances[].{Id:InstanceId,Type:InstanceType,State:State.Name}' || true
+          echo "== RDS =="
+          aws rds describe-db-instances --query 'DBInstances[].DBInstanceIdentifier' || true
+          echo "== DynamoDB =="
+          aws dynamodb list-tables || true
+          echo "== Lambda =="
+          aws lambda list-functions --query 'Functions[].FunctionName' || true
