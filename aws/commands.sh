@@ -2,7 +2,7 @@
 set -euo pipefail
 EXISTING=$(aws cloudfront list-distributions --query "DistributionList.Items[?Comment=='andsv-backup'].{Id:Id,Domain:DomainName,Status:Status}" --output json)
 echo "existing: $EXISTING"
-if [ "$EXISTING" != "[]" ] && [ -n "$EXISTING" ]; then exit 0; fi
+if [ "$EXISTING" != "[]" ] && [ "$EXISTING" != "null" ] && [ -n "$EXISTING" ]; then exit 0; fi
 cat > /tmp/dist.json <<'JSON'
 {
   "CallerReference": "andsv-backup-1",
