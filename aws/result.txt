@@ -1,6 +1,5 @@
-command 8cdc8514-daf6-4bd8-84d2-c8b42667e293
 {
-    "Status": "Failed",
-    "Output": "",
-    "Error": "fatal: $HOME not set\nfatal: detected dubious ownership in repository at '/opt/andsv'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /opt/andsv\nfailed to run commands: exit status 128"
+    "Status": "Success",
+    "Output": "{\"ok\":true}\n{\"version\":1,\"servers\":[{\"id\":\"cloudflare\",\"name\":\"Cloudflare (main)\",\"url\":\"https://andsv-api.homegoing.workers.dev\",\"role\":\"main\"},{\"id\":\"aws\",\"name\":\"AWS (mirror)\",\"url\":\"https://d1yiq28wlvp26a.clo",
+    "Error": "From https://github.com/Realdiamond/Warden\n * branch            andsv      -> FETCH_HEAD\n   c5a8db5..d9b402f  andsv      -> origin/andsv\n"
 }
