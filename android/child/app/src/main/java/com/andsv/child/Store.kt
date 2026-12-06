@@ -327,7 +327,8 @@ class Store(
             val records = LinkedHashMap<String, Credential>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val id = o.optString("id").ifBlank { continue }
+                val id = o.optString("id")
+                if (id.isBlank()) continue
                 if (id in records) continue
                 records[id] = Credential(
                     deviceToken = optNullableString(o, "deviceToken"),
