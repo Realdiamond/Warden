@@ -19,8 +19,8 @@ cat > /tmp/dist.json <<JSON
     "TargetOriginId": "andsv-ec2",
     "ViewerProtocolPolicy": "redirect-to-https",
     "AllowedMethods": {"Quantity": 7, "Items": ["GET","HEAD","OPTIONS","PUT","POST","PATCH","DELETE"], "CachedMethods": {"Quantity": 2, "Items": ["GET","HEAD"]}},
-    "CachePolicyId": "4135ea2d-6df8-44a7-9df3-4b5a84be39ad",
-    "OriginRequestPolicyId": "216adef6-5c7f-47e4-b989-5492eafa07d3",
+    "ForwardedValues": {"QueryString": true, "Cookies": {"Forward": "all"}, "Headers": {"Quantity": 1, "Items": ["*"]}},
+    "MinTTL": 0, "DefaultTTL": 0, "MaxTTL": 0,
     "Compress": true
   },
   "PriceClass": "PriceClass_100",
