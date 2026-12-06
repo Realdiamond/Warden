@@ -1,7 +1,7 @@
-existing: null
-origin dns: ec2-13-53-132-232.eu-north-1.compute.amazonaws.com
 {
-    "Id": "E7HT5ZP8MNTLO",
     "Domain": "d1yiq28wlvp26a.cloudfront.net",
     "Status": "InProgress"
 }
+attempt 1 17:01:19
+{"ok":true}
+HTTP:200
