@@ -516,9 +516,11 @@ export function DeviceDetail() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [notifSearch, setNotifSearch] = useState("");
   const [callSearch, setCallSearch] = useState("");
-  // Day filter shared by Chats / Alerts / Calls: "all" or a toDateString() value. Defaults to
-  // today so you land on today's activity, not the whole history.
-  const [dayFilter, setDayFilter] = useState<string>(() => new Date().toDateString());
+  // Day filter shared by Chats / Alerts / Calls: "all" or a toDateString() value. It is a
+  // from-this-day-onwards range. Defaults to "all" so you land on everything — and because "today"
+  // is only an option when something was captured today, which would otherwise leave the control
+  // showing "All days" while secretly filtering to an empty today.
+  const [dayFilter, setDayFilter] = useState<string>("all");
   // Keep the active tab in the URL so a reload stays on the same tab instead of jumping to Today.
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get("tab");
@@ -887,12 +889,17 @@ export function DeviceDetail() {
     for (const c of calls) set.add(new Date(c.capturedAt).toDateString());
     return [...set].sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
   }, [messages, calls]);
+  // Safety: a <select> whose value matches no <option> silently displays the first option ("All
+  // days") while the real state is unchanged — so the box would show "All days" but still filter to
+  // a day with nothing in it, and re-picking "All days" would fire no change. Clamp to "all"
+  // whenever the chosen day isn't an available option, so what is shown always matches what filters.
+  const effectiveDay = dayFilter === "all" || dayOptions.includes(dayFilter) ? dayFilter : "all";
   // The day filter is a FROM-this-day-onwards range, not a single day: picking a date shows
   // everything from that date up to now ("All days" = no lower bound). So "Dec 1" on a Snapchat
   // chat shows every Snapchat message from Dec 1 to today, not only Dec 1.
   const onDay = useCallback(
-    (iso: string) => dayFilter === "all" || startOfDayMs(iso) >= startOfDayMs(dayFilter),
-    [dayFilter],
+    (iso: string) => effectiveDay === "all" || startOfDayMs(iso) >= startOfDayMs(effectiveDay),
+    [effectiveDay],
   );
 
   const notifQuery = notifSearch.trim().toLowerCase();
@@ -926,7 +933,7 @@ export function DeviceDetail() {
     if (el && selectedConv) {
       requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
     }
-  }, [selectedConv, dayFilter]);
+  }, [selectedConv, effectiveDay]);
   function onThreadScroll() {
     const el = threadBodyRef.current;
     if (!el) return;
@@ -980,7 +987,7 @@ export function DeviceDetail() {
   const filteredAppConvs = appConvs.filter((c) => {
     if (chatListQuery && !c.name.toLowerCase().includes(chatListQuery)) return false;
     // With a start day chosen, keep chats that had any message on or after that day.
-    if (dayFilter !== "all" && !c.messages.some((m) => onDay(m.at))) return false;
+    if (effectiveDay !== "all" && !c.messages.some((m) => onDay(m.at))) return false;
     return true;
   });
 
@@ -1411,7 +1418,7 @@ export function DeviceDetail() {
                   <div className="panel-head-right">
                     {/* The day filter is always visible — on the list (to see a given day's chats)
                         and inside a thread — so it no longer only appears after opening a chat. */}
-                    <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                    <DaySelect value={effectiveDay} onChange={setDayFilter} days={dayOptions} />
                     {!openConv && (
                       <label className="day-select">
                         <span className="day-select-label">App</span>
@@ -1524,8 +1531,8 @@ export function DeviceDetail() {
                       </div>
                     ) : (
                       <p className="panel-empty">
-                        {dayFilter !== "all"
-                          ? `No chats in ${appName(activeApp ?? "")} ${lowerFirst(sinceDayLabel(dayFilter))}. Try an earlier day or "All days".`
+                        {effectiveDay !== "all"
+                          ? `No chats in ${appName(activeApp ?? "")} ${lowerFirst(sinceDayLabel(effectiveDay))}. Try an earlier day or "All days".`
                           : `No chats captured in ${appName(activeApp ?? "")} yet.`}
                       </p>
                     )
@@ -1592,7 +1599,7 @@ export function DeviceDetail() {
                         <X size={14} />
                       </button>
                     )}
-                    <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                    <DaySelect value={effectiveDay} onChange={setDayFilter} days={dayOptions} />
                   </div>
                   {notifFiltered.length === 0 ? (
                     <p className="panel-empty">
@@ -1655,7 +1662,7 @@ export function DeviceDetail() {
                         <X size={14} />
                       </button>
                     )}
-                    <DaySelect value={dayFilter} onChange={setDayFilter} days={dayOptions} />
+                    <DaySelect value={effectiveDay} onChange={setDayFilter} days={dayOptions} />
                   </div>
                   {callsFiltered.length === 0 ? (
                     <p className="panel-empty">
