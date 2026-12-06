@@ -573,6 +573,8 @@ export function DeviceDetail() {
   const [notifMsgs, setNotifMsgs] = useState<EventEnvelope<MessagePayload>[]>([]);
   const [calls, setCalls] = useState<EventEnvelope<CallPayload>[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
+  const [diagDay, setDiagDay] = useState("");
+  const [diagCopied, setDiagCopied] = useState(false);
   const [statusEvt, setStatusEvt] = useState<EventEnvelope<StatusPayload> | null>(null);
   const [cmdStatus, setCmdStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -2567,6 +2569,15 @@ export function DeviceDetail() {
             </section>
             {(() => {
               const diag = statusEvt?.payload.permissions?.diag ?? [];
+              // New phone logs start "yyyy-MM-dd HH:mm:ss …"; older ones only "HH:mm:ss …".
+              const shown = [...diag].reverse().filter((line) => !diagDay || line.startsWith(diagDay));
+              const copyDiag = async () => {
+                try {
+                  await navigator.clipboard?.writeText(shown.join("\n"));
+                  setDiagCopied(true);
+                  setTimeout(() => setDiagCopied(false), 2000);
+                } catch { /* clipboard unavailable */ }
+              };
               return (
                 <section className="panel" data-testid="diagnostics">
                   <div className="panel-head">
@@ -2577,11 +2588,27 @@ export function DeviceDetail() {
                     Recent notes from the phone — handy for working out why something isn't capturing.
                     Updated each time the phone checks in.
                   </p>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginBottom: "0.7rem" }}>
+                    <label className="muted" htmlFor="diag-day">Day</label>
+                    <input
+                      id="diag-day"
+                      type="date"
+                      value={diagDay}
+                      onChange={(e) => setDiagDay(e.target.value)}
+                    />
+                    <button className="secondary" onClick={() => setDiagDay("")}>All days</button>
+                    <button className="secondary" onClick={copyDiag} disabled={shown.length === 0}>
+                      <Copy size={14} />
+                      {diagCopied ? "Copied" : "Copy all"}
+                    </button>
+                  </div>
                   {diag.length === 0 ? (
                     <p className="panel-empty">No recent notes.</p>
+                  ) : shown.length === 0 ? (
+                    <p className="panel-empty">No notes for that day.</p>
                   ) : (
                     <ul className="diag-log">
-                      {[...diag].reverse().map((line, i) => (
+                      {shown.map((line, i) => (
                         <li key={i}>{line}</li>
                       ))}
                     </ul>

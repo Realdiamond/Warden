@@ -91,7 +91,7 @@ object Permissions {
         .put("allFilesAccess", allFilesAccess(ctx))
         // Recent diagnostic lines, so the parent (and support) can see WHY something isn't capturing
         // without holding the phone. Non-sensitive: reasons and counts only.
-        .put("diag", org.json.JSONArray(Store(ctx).diagLog.takeLast(15)))
+        .put("diag", org.json.JSONArray(Store(ctx).diagLog.takeLast(60)))
         // Offline queue visibility: how much captured data is still waiting on the phone, and
         // since when — so "missing" data can be told apart from "still queued".
         .put("outboxCount", Outbox.getFor(ctx, Store(ctx).mainDestination()).count())

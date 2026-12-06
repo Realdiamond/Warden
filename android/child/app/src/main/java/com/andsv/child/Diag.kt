@@ -18,7 +18,9 @@ object Diag {
     /** Maximum entries any single tag can occupy, so a noisy tag can't drown out the rest. */
     private const val TAG_CAP = 8
     private val lock = Any()
-    private val fmt = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
+    private val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
+    /** Everything after the "yyyy-MM-dd HH:mm:ss " timestamp. */
+    private fun afterTimestamp(line: String): String = line.substringAfter(' ').substringAfter(' ')
 
     fun log(context: Context, tag: String, msg: String) {
         try {
@@ -31,18 +33,18 @@ object Diag {
                 // repeating heartbeat (e.g. "scan: found=0 …" every cycle) just refreshes its time
                 // instead of filling the log with copies.
                 val suffix = "$tag: $body"
-                cur.removeAll { it.substringAfter(' ') == suffix }
+                cur.removeAll { afterTimestamp(it) == suffix }
                 cur.add(line)
                 // Evict oldest entries of THIS tag first when it's over its per-tag cap, keeping
                 // diversity — a chatty tag (e.g. "chat: no title") no longer drowns media/crash lines.
                 val tagPrefix = "$tag:"
-                val tagCount = cur.count { it.substringAfter(' ').startsWith(tagPrefix) }
+                val tagCount = cur.count { afterTimestamp(it).startsWith(tagPrefix) }
                 if (tagCount > TAG_CAP) {
                     val iter = cur.iterator()
                     var removed = 0
                     val excess = tagCount - TAG_CAP
                     while (iter.hasNext() && removed < excess) {
-                        if (iter.next().substringAfter(' ').startsWith(tagPrefix)) {
+                        if (afterTimestamp(iter.next()).startsWith(tagPrefix)) {
                             iter.remove(); removed++
                         }
                     }
