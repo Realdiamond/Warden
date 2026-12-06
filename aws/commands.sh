@@ -3,14 +3,16 @@ set -euo pipefail
 EXISTING=$(aws cloudfront list-distributions --query "DistributionList.Items[?Comment=='andsv-backup'].{Id:Id,Domain:DomainName,Status:Status}" --output json)
 echo "existing: $EXISTING"
 if [ "$EXISTING" != "[]" ] && [ "$EXISTING" != "null" ] && [ -n "$EXISTING" ]; then exit 0; fi
-cat > /tmp/dist.json <<'JSON'
+DNS=$(aws ec2 describe-instances --region eu-north-1 --instance-ids i-08b3690e102705963 --query 'Reservations[0].Instances[0].PublicDnsName' --output text)
+echo "origin dns: $DNS"
+cat > /tmp/dist.json <<JSON
 {
   "CallerReference": "andsv-backup-1",
   "Comment": "andsv-backup",
   "Enabled": true,
   "Origins": {"Quantity": 1, "Items": [{
     "Id": "andsv-ec2",
-    "DomainName": "13.53.132.232",
+    "DomainName": "$DNS",
     "CustomOriginConfig": {"HTTPPort": 4000, "HTTPSPort": 443, "OriginProtocolPolicy": "http-only", "OriginSslProtocols": {"Quantity": 1, "Items": ["TLSv1.2"]}}
   }]},
   "DefaultCacheBehavior": {
