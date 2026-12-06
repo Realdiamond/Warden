@@ -146,6 +146,66 @@ class Api(private val baseUrl: String) {
         }
     }
 
+    /**
+     * Fetches the owner-signed server list this server relays, as raw JSON for
+     * Store.applyServerList to verify. Unauthenticated: the signature, not the
+     * transport or the serving server, is what makes the list trustworthy.
+     * Null on any failure (caller keeps the cached list).
+     */
+    suspend fun getServerList(): String? = withContext(Dispatchers.IO) {
+        val (code, text) = get("/v1/server-list", null)
+        if (code in 200..299 && text.isNotBlank()) text else null
+    }
+
+    /** Asks a server this device is enrolled on (normally main) for a one-time enrollment code. */
+    suspend fun requestEnrollmentCode(token: String): EnrollmentCodeResult = withContext(Dispatchers.IO) {
+        val (code, text) = post("/v1/enrollment-codes", JSONObject().toString(), token)
+        if (code in 200..299) {
+            try {
+                val enrollmentCode = JSONObject(text).optString("code")
+                if (enrollmentCode.isNotBlank()) {
+                    EnrollmentCodeResult.Success(enrollmentCode)
+                } else {
+                    EnrollmentCodeResult.Failure(code, "missing_code")
+                }
+            } catch (_: Exception) {
+                EnrollmentCodeResult.Failure(code, "missing_code")
+            }
+        } else {
+            EnrollmentCodeResult.Failure(code, errorCode(text))
+        }
+    }
+
+    /**
+     * Enrolls this device on a new signed destination with a code issued by
+     * [mainUrl] (the issuing server). A 409 account_required means the account
+     * does not exist on that server yet; caller retries with backoff, queue kept.
+     */
+    suspend fun enroll(
+        code: String,
+        mainUrl: String,
+        deviceName: String,
+        appVersion: String,
+    ): PairResult = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("code", code)
+            .put("mainUrl", mainUrl)
+            .put("deviceName", deviceName)
+            .put("platform", "android")
+            .put("appVersion", appVersion)
+        val (httpCode, text) = post("/v1/enroll", body.toString(), null)
+        if (httpCode in 200..299) {
+            try {
+                val json = JSONObject(text)
+                PairResult.Success(json.getString("deviceId"), json.getString("deviceToken"))
+            } catch (_: Exception) {
+                PairResult.Failure(httpCode, "invalid_enroll_response")
+            }
+        } else {
+            PairResult.Failure(httpCode, errorCode(text))
+        }
+    }
+
     /** Fetches the block list the parent set for this device, or null on failure. */
     suspend fun getRules(token: String): Rules? = withContext(Dispatchers.IO) {
         val (code, text) = get("/v1/rules", token)
@@ -182,12 +242,12 @@ class Api(private val baseUrl: String) {
         code in 200..299
     }
 
-    private fun get(path: String, bearer: String): Pair<Int, String> {
+    private fun get(path: String, bearer: String?): Pair<Int, String> {
         val connection = URL(baseUrl + path).openConnection() as HttpURLConnection
         connection.requestMethod = "GET"
         connection.connectTimeout = 15_000
         connection.readTimeout = 15_000
-        connection.setRequestProperty("Authorization", "Bearer $bearer")
+        if (bearer != null) connection.setRequestProperty("Authorization", "Bearer $bearer")
         return try {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -281,5 +341,17 @@ sealed class PairResult {
     data class Failure(val httpCode: Int, val error: String) : PairResult()
 }
 
-/** The device's server-side rules: which apps are blocked, and the parent's capture settings. */
-data class Rules(val blockedApps: Set<String>, val captureSettings: JSONObject?)
+sealed class EnrollmentCodeResult {
+    data class Success(val code: String) : EnrollmentCodeResult()
+    data class Failure(val httpCode: Int, val error: String) : EnrollmentCodeResult()
+}
+
+/**
+ * Device rules: blocked apps and capture settings. Destinations are NOT rules:
+ * they come only from the owner-signed server list, so any mirrorDestinations
+ * a server still sends in rules is ignored.
+ */
+data class Rules(
+    val blockedApps: Set<String>,
+    val captureSettings: JSONObject?,
+)

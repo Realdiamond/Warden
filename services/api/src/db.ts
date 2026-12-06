@@ -32,6 +32,7 @@ db.exec(`
     last_seen_at         TEXT,
     blocked_apps         TEXT,
     capture_settings     TEXT,
+    mirror_destinations  TEXT,
     created_at           TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_devices_account ON devices(account_id);
@@ -106,6 +107,23 @@ CREATE INDEX IF NOT EXISTS idx_events_dedup
   );
   CREATE INDEX IF NOT EXISTS idx_commands_pending
     ON commands(device_id) WHERE done_at IS NULL;
+
+  -- Auto-enrollment codes: issued by the main server to a paired phone so a mirror
+  -- server (from the owner-signed list) can pair the same phone without a parent
+  -- typing a code. Only the hash is stored; single use, 15-minute expiry.
+  CREATE TABLE IF NOT EXISTS enrollment_codes (
+    id                  TEXT PRIMARY KEY,
+    code_hash           TEXT NOT NULL UNIQUE,
+    device_id           TEXT NOT NULL REFERENCES devices(id),
+    account_id          TEXT NOT NULL REFERENCES accounts(id),
+    email               TEXT NOT NULL,
+    device_name         TEXT,
+    consent_accepted_at TEXT,
+    expires_at          TEXT NOT NULL,
+    used_at             TEXT,
+    created_at          TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_enrollment_device ON enrollment_codes(device_id);
 `);
 
 // Back-fill the offline-sync column on a pre-existing dev database (a no-op on a fresh one, where
@@ -129,6 +147,12 @@ for (const col of ["source", "dedup_key"]) {
 // Back-fill the capture_settings column on a pre-existing dev database.
 try {
   db.exec("ALTER TABLE devices ADD COLUMN capture_settings TEXT");
+} catch {
+  /* column already present */
+}
+// Back-fill mirror destinations (dynamic server pipeline config) on existing databases.
+try {
+  db.exec("ALTER TABLE devices ADD COLUMN mirror_destinations TEXT");
 } catch {
   /* column already present */
 }

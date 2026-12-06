@@ -1,4 +1,158 @@
-const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
+import {
+  cacheSignedServerList,
+  fetchNewerSignedServerList,
+  loadInitialSignedServerList,
+  type SignedServer,
+  type SignedServerList,
+  type ServerRole,
+} from "./serverList.ts";
+
+export type { SignedServer, SignedServerList, ServerRole };
+
+const PRIMARY_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? "").replace(/\/+$/, "");
+
+// Owner-signed server pipeline: the switcher only ever offers servers from the
+// verified signed list (bundled v1, then the last good cached list, then any newer
+// signed list fetched from a known server). Parents cannot add or remove servers.
+// Each server id keeps its own login token and browser cache, so the existing
+// "cloudflare" / "aws" ids and their saved state carry over unchanged.
+export type ServerId = string;
+
+export interface ServerEntry {
+  id: ServerId;
+  /** Display label: the signed name, with the role appended if the name lacks it. */
+  label: string;
+  name: string;
+  url: string;
+  role: ServerRole;
+  /** Base for API calls ("" = same origin). */
+  base: string;
+}
+
+let signedList: SignedServerList = loadInitialSignedServerList();
+
+// Legacy parent-added servers are no longer honoured; drop the old list so it can
+// never resurface. A stored selection pointing at one falls back to main below.
+try {
+  localStorage.removeItem("andsv_custom_servers");
+} catch {
+  // storage unavailable; the signed list still governs the switcher
+}
+
+function mainSignedServer(): SignedServer {
+  // Validation guarantees exactly one main.
+  return signedList.servers.find((entry) => entry.role === "main") ?? signedList.servers[0];
+}
+
+function resolveBase(entry: SignedServer): string {
+  // Preserve the existing PRIMARY_BASE behaviour for the cloudflare id: an explicit
+  // VITE_API_BASE wins, and on an origin that is not itself a signed server (local
+  // dev / E2E against the Node API, or a static host) cloudflare means same origin.
+  if (entry.id === "cloudflare" && PRIMARY_BASE) return PRIMARY_BASE;
+  const url = new URL(entry.url);
+  const origin = window.location.origin;
+  const atRoot = url.pathname === "/" || url.pathname === "";
+  if (atRoot && url.origin === origin) return ""; // served by this server: same origin
+  if (entry.id === "cloudflare" && atRoot && !signedList.servers.some((s) => new URL(s.url).origin === origin)) {
+    return "";
+  }
+  return entry.url.replace(/\/+$/, "");
+}
+
+function toEntry(entry: SignedServer): ServerEntry {
+  const label = new RegExp(`\\(${entry.role}\\)`, "i").test(entry.name)
+    ? entry.name
+    : `${entry.name} (${entry.role})`;
+  return { id: entry.id, label, name: entry.name, url: entry.url, role: entry.role, base: resolveBase(entry) };
+}
+
+export function listServers(): ServerEntry[] {
+  return signedList.servers.map(toEntry);
+}
+
+export function getSignedServerList(): SignedServerList {
+  return { ...signedList, servers: [...signedList.servers] };
+}
+
+let server: ServerId = localStorage.getItem("andsv_server") ?? mainSignedServer().id;
+if (!signedList.servers.some((entry) => entry.id === server)) {
+  // Selected server is gone from the signed list (or was a legacy custom server).
+  server = mainSignedServer().id;
+  localStorage.setItem("andsv_server", server);
+}
+
+const serverListeners = new Set<() => void>();
+
+function notifyServerChange(): void {
+  for (const listener of [...serverListeners]) listener();
+}
+
+/** Subscribe to signed-list / selection changes. Returns an unsubscribe function. */
+export function subscribeServers(listener: () => void): () => void {
+  serverListeners.add(listener);
+  return () => {
+    serverListeners.delete(listener);
+  };
+}
+
+export function getServer(): ServerId {
+  return server;
+}
+
+export function currentServerEntry(): ServerEntry {
+  return listServers().find((entry) => entry.id === server) ?? toEntry(mainSignedServer());
+}
+
+export function setServer(next: ServerId): void {
+  server = signedList.servers.some((entry) => entry.id === next) ? next : mainSignedServer().id;
+  localStorage.setItem("andsv_server", server);
+  token = localStorage.getItem(tokenKey(server));
+  notifyServerChange();
+}
+
+let refreshInFlight: Promise<boolean> | null = null;
+
+/**
+ * On-load refresh: ask every server in the current signed list for
+ * /v1/server-list and apply the newest validly signed list with a higher version,
+ * caching it as the last good list. Tampered, older or unreachable lists leave the
+ * current (bundled/cached) list in place. If the selected server was removed by
+ * the new list, fall back to main. Resolves true when a newer list was applied.
+ */
+export function refreshServerList(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const candidate = await fetchNewerSignedServerList(
+        listServers().map((entry) => entry.base),
+        signedList.version,
+      );
+      if (!candidate || candidate.version <= signedList.version) return false;
+      signedList = candidate;
+      cacheSignedServerList(candidate);
+      if (!signedList.servers.some((entry) => entry.id === server)) {
+        server = mainSignedServer().id;
+        localStorage.setItem("andsv_server", server);
+      }
+      token = localStorage.getItem(tokenKey(server));
+      notifyServerChange();
+      return true;
+    } catch {
+      return false;
+    }
+  })().finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
+export function apiBase(): string {
+  return currentServerEntry().base || window.location.origin;
+}
+
+function tokenKey(s: ServerId): string {
+  return `andsv_token_${encodeURIComponent(s)}`;
+}
 
 export interface CaptureSettings {
   mediaWifiOnly: boolean;
@@ -80,6 +234,20 @@ export interface StatusPayload {
     diag?: string[];
     outboxCount?: number;
     outboxOldestAt?: string | null;
+    mirrorPaired?: boolean;
+    mirrorOutboxCount?: number;
+    // Per-server phone status for the signed server list. id/url/last-sync fields are
+    // optional so older phone builds (name + primary flag only) still match up.
+    destinations?: {
+      id?: string;
+      name: string;
+      url?: string;
+      primary: boolean;
+      paired: boolean;
+      outboxCount: number;
+      lastSeenAt?: string | null;
+      lastSyncAt?: string | null;
+    }[];
   };
   appVersion?: string;
 }
@@ -161,12 +329,18 @@ export class ApiError extends Error {
   }
 }
 
-let token: string | null = localStorage.getItem("andsv_token");
+// Separate auth token per server: the AWS account is its own account, so a Cloudflare
+// token must never be sent to AWS or the other way round. Migrate the old single token
+// to the Cloudflare slot.
+if (!localStorage.getItem(tokenKey("cloudflare")) && localStorage.getItem("andsv_token")) {
+  localStorage.setItem(tokenKey("cloudflare"), localStorage.getItem("andsv_token") as string);
+}
+let token: string | null = localStorage.getItem(tokenKey(server));
 
 export function setToken(t: string | null): void {
   token = t;
-  if (t) localStorage.setItem("andsv_token", t);
-  else localStorage.removeItem("andsv_token");
+  if (t) localStorage.setItem(tokenKey(server), t);
+  else localStorage.removeItem(tokenKey(server));
 }
 
 export function getToken(): string | null {
@@ -179,7 +353,7 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   // carrying a JSON content-type (e.g. the bodyless pair-code / delete requests).
   if (init.body != null) headers["content-type"] = "application/json";
   if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(BASE + path, { ...init, headers });
+  const res = await fetch(currentServerEntry().base + path, { ...init, headers });
   const body: unknown = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
     const code =

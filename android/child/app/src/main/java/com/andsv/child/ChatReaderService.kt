@@ -173,7 +173,7 @@ class ChatReaderService : AccessibilityService() {
         }
 
         if (pkg !in MESSAGING_APPS) return
-        val token = store.deviceToken ?: return
+        if (!store.hasAnyPairedDestination) return
 
         // Reading the screen tree is best-effort and touches app-specific layouts; never let a hiccup
         // here (a recycled node, an odd layout) crash the whole app process.

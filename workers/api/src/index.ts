@@ -10,6 +10,11 @@ import {
   randomPairCode,
 } from "./crypto.ts";
 import { signAccountToken, verifyAccountToken, bearer } from "./auth.ts";
+import {
+  ENROLLMENT_CODE_TTL_MS,
+  findServerByUrl,
+  resolveSignedServerList,
+} from "../../../packages/shared/src/server-list.ts";
 
 import { ASSETS } from "./assets.ts";
 
@@ -23,6 +28,16 @@ interface Env {
   // Flip back to "0" (or remove) before any real user — while on, message text is readable to
   // anyone with database access. Location and call events are always encrypted regardless.
   MESSAGES_PLAINTEXT?: string;
+  // Daily D1 rows-read budget for Andsv alone (default 3.5M = 70% of the 5M free-tier
+  // account-wide allowance, leaving headroom for other projects in the account).
+  D1_DAILY_READ_BUDGET?: string;
+  // Owner-signed server list override (JSON from tools/owner-server-list.mjs).
+  // Unset/invalid = bundled v1. Clients verify the signature, so a bad value
+  // here cannot redirect phones to an unsigned server.
+  ANDSV_SERVER_LIST_JSON?: string;
+  // TESTS/LOCAL ONLY, never production: replaces the enrollment callback base
+  // URL (the main server) so a local main can be called back.
+  ANDSV_ENROLL_MAIN_OVERRIDE?: string;
   // Object storage for captured media (photos, voice notes, call recordings). Optional at the type
   // level so the Worker still type-checks and runs before the bucket is provisioned; the media
   // endpoints return 503 when it is absent.
@@ -127,6 +142,115 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const app = new Hono<{ Bindings: Env }>();
 app.use("*", cors({ origin: "*" }));
 
+
+// --- D1 daily read-budget guard ---------------------------------------------
+// Estimates Andsv's own rows read from D1 result meta (first() exposes no meta, so it
+// counts as 1). The counter lives in-isolate and is persisted occasionally to a tiny
+// table so restarts do not reset it fully. It cannot see other projects' usage.
+const budgetState = { day: "", rows: 0, persisted: 0, loaded: false };
+const utcDay = () => new Date().toISOString().slice(0, 10);
+const nextUtcMidnight = () => { const d = new Date(); d.setUTCHours(24, 0, 0, 0); return d.toISOString(); };
+const readBudget = (env: Env) => {
+  const n = parseInt(env.D1_DAILY_READ_BUDGET ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : 3_500_000;
+};
+function countMeta(r: unknown) {
+  const m = (r as { meta?: { rows_read?: number } } | null)?.meta;
+  if (m && typeof m.rows_read === "number") budgetState.rows += m.rows_read;
+}
+const rawStatements = new WeakMap<object, D1PreparedStatement>();
+function wrapStatement(stmt: D1PreparedStatement): D1PreparedStatement {
+  const wrapped = {
+    bind: (...a: unknown[]) => wrapStatement(stmt.bind(...a)),
+    first: async (...a: unknown[]) => { budgetState.rows += 1; return (stmt.first as (...x: unknown[]) => Promise<unknown>)(...a); },
+    all: async (...a: unknown[]) => { const r = await (stmt.all as (...x: unknown[]) => Promise<unknown>)(...a); countMeta(r); return r; },
+    run: async (...a: unknown[]) => { const r = await (stmt.run as (...x: unknown[]) => Promise<unknown>)(...a); countMeta(r); return r; },
+    raw: async (...a: unknown[]) => { const r = await (stmt.raw as (...x: unknown[]) => Promise<unknown[]>)(...a); budgetState.rows += r.length; return r; },
+  } as D1PreparedStatement;
+  rawStatements.set(wrapped, stmt);
+  return wrapped;
+}
+function wrapDb(db: D1Database): D1Database {
+  return {
+    prepare: (q: string) => wrapStatement(db.prepare(q)),
+    batch: async (stmts: D1PreparedStatement[]) => {
+      const out = await db.batch(stmts.map((st) => rawStatements.get(st) ?? st));
+      for (const r of out) countMeta(r);
+      return out;
+    },
+    exec: (q: string) => db.exec(q),
+    dump: () => db.dump(),
+  } as D1Database;
+}
+async function loadBudget(db: D1Database) {
+  const day = utcDay();
+  if (budgetState.day !== day) { budgetState.day = day; budgetState.rows = 0; budgetState.persisted = 0; budgetState.loaded = false; }
+  if (budgetState.loaded) return;
+  budgetState.loaded = true;
+  try {
+    await db.prepare("CREATE TABLE IF NOT EXISTS d1_read_budget (day TEXT PRIMARY KEY, rows_read INTEGER NOT NULL)").run();
+    const row = await db.prepare("SELECT rows_read FROM d1_read_budget WHERE day = ?").bind(day).first<{ rows_read: number }>();
+    if (row) { budgetState.rows = Math.max(budgetState.rows, row.rows_read); budgetState.persisted = budgetState.rows; }
+  } catch { /* counter still works in-isolate */ }
+}
+async function persistBudget(db: D1Database, force = false) {
+  if (!force && budgetState.rows - budgetState.persisted < 5000) return;
+  try {
+    await db.prepare(
+      "INSERT INTO d1_read_budget (day, rows_read) VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET rows_read = MAX(rows_read, excluded.rows_read)",
+    ).bind(budgetState.day, budgetState.rows).run();
+    budgetState.persisted = budgetState.rows;
+  } catch { /* best effort */ }
+}
+// Live D1 predates mirror_destinations; add the column once per isolate.
+let mirrorColumnReady: Promise<unknown> | null = null;
+function ensureMirrorColumn(db: D1Database) {
+  mirrorColumnReady ??= db.prepare("ALTER TABLE devices ADD COLUMN mirror_destinations TEXT").run().catch(() => null);
+  return mirrorColumnReady;
+}
+// Auto-enrollment codes table; create once per isolate (also in schema.sql).
+let enrollmentTableReady: Promise<unknown> | null = null;
+function ensureEnrollmentTable(db: D1Database) {
+  enrollmentTableReady ??= db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS enrollment_codes (
+         id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE,
+         device_id TEXT NOT NULL REFERENCES devices(id),
+         account_id TEXT NOT NULL REFERENCES accounts(id),
+         email TEXT NOT NULL, device_name TEXT, consent_accepted_at TEXT,
+         expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL)`,
+    )
+    .run()
+    .catch(() => null);
+  return enrollmentTableReady;
+}
+const GUARDED = [
+  /^POST \/v1\/events(\/batch)?$/,
+  /^POST \/v1\/media$/,
+  /^GET \/v1\/devices\/[^/]+\/(events|sync|watch-matches)$/,
+  /^GET \/v1\/devices\/[^/]+\/media\/[^/]+$/,
+  /^GET \/v1\/(commands|rules)$/,
+];
+app.use("*", async (c, next) => {
+  const path = new URL(c.req.url).pathname;
+  if (!path.startsWith("/v1/")) return next();
+  // The signed server list must never be blocked by the D1 budget guard (or a
+  // D1 outage): it is served from config/bundled constant, no DB touch at all.
+  if (c.req.method === "GET" && path === "/v1/server-list") return next();
+  const rawDb = c.env.DB;
+  await loadBudget(rawDb);
+  await ensureMirrorColumn(rawDb);
+  await ensureEnrollmentTable(rawDb);
+  const key = `${c.req.method} ${path}`;
+  if (GUARDED.some((re) => re.test(key)) && budgetState.rows >= readBudget(c.env)) {
+    return c.json({ error: "d1_budget_reached", retryAfter: nextUtcMidnight() }, 503);
+  }
+  c.env.DB = wrapDb(rawDb);
+  await next();
+  c.env.DB = rawDb;
+  await persistBudget(rawDb, budgetState.rows >= readBudget(c.env));
+});
+
 app.get("/health", (c) => c.json({ ok: true }));
 
 // --- Accounts ---------------------------------------------------------------
@@ -182,6 +306,7 @@ interface DeviceRow {
   last_seen_at: string | null;
   blocked_apps: string | null;
   capture_settings: string | null;
+  mirror_destinations: string | null;
 }
 
 function parseBlocked(raw: string | null): string[] {
@@ -193,6 +318,9 @@ function parseBlocked(raw: string | null): string[] {
     return [];
   }
 }
+
+interface MirrorDestination { id: string; name: string; url: string; pairCode?: string }
+// Legacy parent-managed mirrors are ignored; servers come from the owner-signed list.
 
 interface CaptureSettings {
   mediaWifiOnly: boolean;
@@ -253,11 +381,14 @@ function toSummary(r: DeviceRow) {
     lastSeenAt: r.last_seen_at,
     blockedApps: parseBlocked(r.blocked_apps),
     captureSettings: parseCapture(r.capture_settings),
+    // Legacy field: servers come from the owner-signed list now, parents cannot
+    // add/remove them. Always [] (column kept for backward compatibility).
+    mirrorDestinations: [] as MirrorDestination[],
   };
 }
 
 const DEVICE_COLS =
-  "id, name, platform, paired_at, consent_accepted_at, last_seen_at, blocked_apps, capture_settings";
+  "id, name, platform, paired_at, consent_accepted_at, last_seen_at, blocked_apps, capture_settings, mirror_destinations";
 
 // --- Devices ----------------------------------------------------------------
 
@@ -342,6 +473,7 @@ app.delete("/v1/devices/:id", async (c) => {
     c.env.DB.prepare("DELETE FROM events WHERE device_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM commands WHERE device_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM watch_terms WHERE device_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM enrollment_codes WHERE device_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM devices WHERE id = ?").bind(id),
   ]);
   // Remove the device's uploaded media from R2 too, so files are not orphaned.
@@ -398,6 +530,200 @@ app.post("/v1/pairing", async (c) => {
     .run();
 
   return c.json({ deviceId: device.id, deviceToken: token }, 201);
+});
+
+// --- Owner-signed server list + auto-enrollment ------------------------------
+// GET /v1/server-list serves the signed list (bundled v1 or the operator's
+// ANDSV_SERVER_LIST_JSON override). No auth: the signature is the trust anchor
+// and clients verify it. A phone paired on main gets a one-time enrollment
+// code and presents it to a mirror, which calls back to main to verify
+// (peek first, so 409 account_required does not consume the code), then
+// consumes it and creates its own paired device row.
+
+app.get("/v1/server-list", (c) => {
+  c.header("cache-control", "public, max-age=300");
+  return c.json(resolveSignedServerList(c.env.ANDSV_SERVER_LIST_JSON));
+});
+
+interface EnrollmentRow {
+  id: string;
+  email: string;
+  device_name: string | null;
+  consent_accepted_at: string | null;
+  expires_at: string;
+  used_at: string | null;
+}
+
+type VerifyResult =
+  | { ok: true; email: string; deviceName: string | null; consentAcceptedAt: string | null }
+  | { ok: false; status: 401 | 410 | 502; error: string };
+
+async function verifyEnrollmentCode(env: Env, code: string, peek: boolean): Promise<VerifyResult> {
+  const row = await env.DB.prepare(
+    "SELECT id, email, device_name, consent_accepted_at, expires_at, used_at FROM enrollment_codes WHERE code_hash = ?",
+  )
+    .bind(await hashToken(code))
+    .first<EnrollmentRow>();
+  if (!row) return { ok: false, status: 401, error: "invalid_enrollment_code" };
+  if (row.used_at) return { ok: false, status: 410, error: "enrollment_code_used" };
+  const now = new Date().toISOString();
+  if (row.expires_at <= now) return { ok: false, status: 410, error: "enrollment_code_expired" };
+  if (!peek) {
+    // Atomic single-use consume: only the first caller flips used_at.
+    const res = await env.DB.prepare(
+      "UPDATE enrollment_codes SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?",
+    )
+      .bind(now, row.id, now)
+      .run();
+    if (res.meta.changes !== 1) return { ok: false, status: 410, error: "enrollment_code_used" };
+  }
+  return { ok: true, email: row.email, deviceName: row.device_name, consentAcceptedAt: row.consent_accepted_at };
+}
+
+async function callMainVerify(env: Env, mainUrl: string, code: string, peek: boolean): Promise<VerifyResult> {
+  const base = (env.ANDSV_ENROLL_MAIN_OVERRIDE || mainUrl).replace(/\/+$/, "");
+  let res: Response;
+  try {
+    res = await fetch(`${base}/v1/enrollment-codes/verify`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code, peek }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return { ok: false, status: 502, error: "main_unreachable" };
+  }
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 410) {
+      return {
+        ok: false,
+        status: res.status,
+        error: typeof body?.error === "string" ? body.error : "invalid_enrollment_code",
+      };
+    }
+    return { ok: false, status: 502, error: "main_verify_failed" };
+  }
+  if (!body || typeof body.email !== "string" || !body.email) {
+    return { ok: false, status: 502, error: "main_verify_failed" };
+  }
+  return {
+    ok: true,
+    email: body.email,
+    deviceName: typeof body.deviceName === "string" ? body.deviceName : null,
+    consentAcceptedAt: typeof body.consentAcceptedAt === "string" ? body.consentAcceptedAt : null,
+  };
+}
+
+// A paired phone (device-token auth) asks main for a one-time enrollment code
+// bound to device + account email + device name + consent. A new code
+// supersedes unused older ones for the same device.
+app.post("/v1/enrollment-codes", async (c) => {
+  const token = bearer(c.req.header("authorization"));
+  if (!token) return c.json({ error: "invalid_device_token" }, 401);
+  const device = await c.env.DB.prepare(
+    `SELECT d.id, d.account_id, d.name, d.consent_accepted_at, a.email
+       FROM devices d JOIN accounts a ON a.id = d.account_id
+      WHERE d.device_token_hash = ?`,
+  )
+    .bind(await hashToken(token))
+    .first<{ id: string; account_id: string; name: string | null; consent_accepted_at: string | null; email: string }>();
+  if (!device) return c.json({ error: "invalid_device_token" }, 401);
+  if (!device.consent_accepted_at) return c.json({ error: "consent_not_recorded" }, 403);
+
+  const code = randomToken(32); // 256-bit, stored only as a hash
+  const now = Date.now();
+  const expiresAt = new Date(now + ENROLLMENT_CODE_TTL_MS).toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE enrollment_codes SET used_at = ? WHERE device_id = ? AND used_at IS NULL")
+      .bind(new Date(now).toISOString(), device.id),
+    c.env.DB.prepare(
+      `INSERT INTO enrollment_codes
+         (id, code_hash, device_id, account_id, email, device_name, consent_accepted_at, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      crypto.randomUUID(),
+      await hashToken(code),
+      device.id,
+      device.account_id,
+      device.email,
+      device.name,
+      device.consent_accepted_at,
+      expiresAt,
+      new Date(now).toISOString(),
+    ),
+  ]);
+  return c.json({ code, expiresAt }, 201);
+});
+
+// Server-to-server: a mirror verifies a code against main. { peek: true }
+// returns the bound identity WITHOUT consuming; without peek it consumes.
+app.post("/v1/enrollment-codes/verify", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const code = typeof body?.code === "string" ? body.code : "";
+  if (!code || code.length > 200) return c.json({ error: "invalid_body" }, 400);
+  const result = await verifyEnrollmentCode(c.env, code, body?.peek === true);
+  if (!result.ok) return c.json({ error: result.error }, result.status);
+  return c.json({
+    email: result.email,
+    deviceName: result.deviceName,
+    consentAcceptedAt: result.consentAcceptedAt,
+  });
+});
+
+// The phone enrolls itself on this (mirror) server: mainUrl must exactly match
+// a server in the signed list (the code issuer; main normally, old main after a role swap), which is also the only URL this server
+// will call back to (no SSRF via a phone-supplied URL).
+app.post("/v1/enroll", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const code = typeof body?.code === "string" ? body.code : "";
+  const mainUrl = typeof body?.mainUrl === "string" ? body.mainUrl : "";
+  if (!code || code.length > 200 || !mainUrl || mainUrl.length > 300) {
+    return c.json({ error: "invalid_body" }, 400);
+  }
+  const main = findServerByUrl(resolveSignedServerList(c.env.ANDSV_SERVER_LIST_JSON), mainUrl);
+  if (!main) return c.json({ error: "invalid_main_url" }, 400);
+
+  // Peek first: no local account yet -> 409 WITHOUT consuming the code.
+  const peeked = await callMainVerify(c.env, mainUrl, code, true);
+  if (!peeked.ok) return c.json({ error: peeked.error }, peeked.status);
+  if (!peeked.consentAcceptedAt || Number.isNaN(Date.parse(peeked.consentAcceptedAt))) {
+    return c.json({ error: "main_verify_failed" }, 502);
+  }
+  const account = await c.env.DB.prepare("SELECT id FROM accounts WHERE email = ?")
+    .bind(peeked.email.toLowerCase())
+    .first<{ id: string }>();
+  if (!account) return c.json({ error: "account_required" }, 409);
+
+  const consumed = await callMainVerify(c.env, mainUrl, code, false);
+  if (!consumed.ok) return c.json({ error: consumed.error }, consumed.status);
+  if (consumed.email.toLowerCase() !== peeked.email.toLowerCase()) {
+    return c.json({ error: "main_verify_failed" }, 502);
+  }
+
+  const deviceId = crypto.randomUUID();
+  const token = randomToken();
+  const now = new Date().toISOString();
+  await c.env.DB.prepare(
+    `INSERT INTO devices
+       (id, account_id, name, platform, app_version, device_token_hash, paired_at,
+        consent_accepted_at, last_seen_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      deviceId,
+      account.id,
+      typeof body?.deviceName === "string" && body.deviceName ? body.deviceName.slice(0, 100) : consumed.deviceName,
+      typeof body?.platform === "string" && body.platform ? body.platform.slice(0, 32) : "android",
+      typeof body?.appVersion === "string" && body.appVersion ? body.appVersion.slice(0, 64) : null,
+      await hashToken(token),
+      now,
+      consumed.consentAcceptedAt,
+      now,
+      now,
+    )
+    .run();
+  return c.json({ deviceId, deviceToken: token }, 201);
 });
 
 // --- Events -----------------------------------------------------------------
@@ -1160,12 +1486,15 @@ app.put("/v1/devices/:id/rules", async (c) => {
       .bind(JSON.stringify(merged), deviceId)
       .run();
   }
+  // mirrorDestinations writes are IGNORED: parents cannot add/remove servers.
+  // The phone takes its servers from the owner-signed list (GET /v1/server-list).
   const row = await c.env.DB.prepare("SELECT blocked_apps, capture_settings FROM devices WHERE id = ?")
     .bind(deviceId)
     .first<{ blocked_apps: string | null; capture_settings: string | null }>();
   return c.json({
     blockedApps: parseBlocked(row?.blocked_apps ?? null),
     captureSettings: parseCapture(row?.capture_settings ?? null),
+    mirrorDestinations: [],
   });
 });
 
@@ -1182,6 +1511,9 @@ app.get("/v1/rules", async (c) => {
   return c.json({
     blockedApps: parseBlocked(row.blocked_apps),
     captureSettings: parseCapture(row.capture_settings),
+    // Legacy: servers come from the owner-signed list (GET /v1/server-list),
+    // never from parent-managed rules. Always [].
+    mirrorDestinations: [],
   });
 });
 

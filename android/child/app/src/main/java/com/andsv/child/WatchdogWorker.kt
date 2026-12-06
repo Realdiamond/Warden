@@ -24,7 +24,7 @@ class WatchdogWorker(appContext: Context, params: WorkerParameters) :
 
     override suspend fun doWork(): Result {
         try {
-            if (Store(applicationContext).isPaired) {
+            if (Store(applicationContext).hasAnyPairedDestination) {
                 // startForegroundService on a running service just re-delivers onStartCommand, which
                 // re-asserts the foreground notice; on a killed service it brings monitoring back.
                 AndsvService.start(applicationContext)

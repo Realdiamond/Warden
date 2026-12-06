@@ -1,11 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Image as ImageIcon, Mic, Phone, Play, Download, FileText } from "lucide-react";
-import { getToken, type EventEnvelope, type MediaPayload } from "../api";
+import { apiBase, getToken, type EventEnvelope, type MediaPayload } from "../api";
 import { appName, dayLabel, shortTime, pluralize } from "../lib/format";
-
-function apiBase(): string {
-  return (import.meta.env.VITE_API_BASE as string | undefined) || window.location.origin;
-}
 
 /** Fetch a media file (with auth) and hand back a blob URL, revoking it on cleanup. */
 function useMediaBlob(deviceId: string, id: string, enabled: boolean): string | null {

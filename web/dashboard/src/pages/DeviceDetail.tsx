@@ -36,6 +36,7 @@ import {
   LogOut,
   CircleHelp,
   Smartphone,
+  Server,
   AlertTriangle,
   Image as ImageIcon,
   ChevronsDown,
@@ -57,6 +58,7 @@ import {
   type GeofencePayload,
   type MediaPayload,
   type CaptureSettings,
+  type ServerEntry,
   DEFAULT_CAPTURE_SETTINGS,
   type WatchTerm,
 } from "../api.ts";
@@ -544,7 +546,7 @@ function DaySelect({ value, onChange, days }: { value: string; onChange: (v: str
 export function DeviceDetail() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const { signOut } = useAuth();
+  const { signOut, server: currentServerId, servers, serverListVersion } = useAuth();
   const [device, setDevice] = useState<DeviceSummary | null>(null);
   // Mobile navigation drawer (hamburger): device switcher + secondary sections + account actions.
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -1017,6 +1019,7 @@ export function DeviceDetail() {
     setCapture(next);
     api.setCaptureSettings(id, next).catch(() => {});
   }
+
   // How many matches landed today, for the Watchlist nav badge. Recomputed, never stored, so it
   // follows the local day without any reset.
   const watchToday = useMemo(() => {
@@ -1302,6 +1305,36 @@ export function DeviceDetail() {
   const setupOn = setupRows.filter((r) => r.on).length;
   const setupOff = setupRows.length - setupOn;
   const setupComplete = !!perms && setupOff === 0;
+
+  // Read-only signed server list status. The phone reports per-destination pairing and
+  // queue size in its status events; match those to signed servers by id/url when the
+  // phone provides them, else by the primary flag (main) or exact name (mirrors).
+  const phoneDestinations = perms?.destinations ?? [];
+  function serverStatus(entry: ServerEntry): { badge: string; behind: boolean; detail: string } {
+    const dest =
+      phoneDestinations.find((d) => d.id && d.id === entry.id) ??
+      phoneDestinations.find(
+        (d) => d.url && d.url.replace(/\/+$/, "") === entry.url.replace(/\/+$/, ""),
+      ) ??
+      phoneDestinations.find((d) => (entry.role === "main" ? d.primary : !d.primary && d.name === entry.name));
+    const lastSync = dest?.lastSyncAt ?? dest?.lastSeenAt;
+    const syncNote = lastSync ? ` Last sync ${new Date(lastSync).toLocaleString()}.` : "";
+    if (dest && !dest.paired) {
+      return { badge: "Not paired", behind: true, detail: `The phone has not paired with this server yet.${syncNote}` };
+    }
+    if (dest && dest.outboxCount > 0) {
+      return {
+        badge: "Behind",
+        behind: true,
+        detail: `Behind — ${dest.outboxCount} captured event(s) still waiting on the phone for this server.${syncNote}`,
+      };
+    }
+    if (dest) {
+      const checkedIn = statusEvt ? ` at the phone's last check-in (${new Date(statusEvt.capturedAt).toLocaleString()})` : "";
+      return { badge: "Up to date", behind: false, detail: `Up to date — nothing waiting on the phone${checkedIn}.${syncNote}` };
+    }
+    return { badge: "No report", behind: false, detail: "The phone has not reported status for this server yet." };
+  }
 
   const tabCount: Partial<Record<TabId, number>> = {
     chats: conversations.length,
@@ -2408,6 +2441,43 @@ export function DeviceDetail() {
                       aria-label="Max media size in MB" style={{ maxWidth: 160 }} />
                   </li>
                 )}
+              </ul>
+            </section>
+            <section className="panel" data-testid="server-list">
+              <div className="panel-head">
+                <Server size={18} />
+                <h2>Servers</h2>
+              </div>
+              <p className="muted" style={{ marginBottom: "0.9rem" }}>
+                Set by the owner in the signed server list (version {serverListVersion}). Servers
+                can't be added or removed here — the phone sends the main copy to the main server
+                and a mirror copy to each mirror.
+              </p>
+              <ul className="toggle-list">
+                {servers.map((entry) => {
+                  const status = serverStatus(entry);
+                  const viewing = entry.id === currentServerId;
+                  return (
+                    <li className="toggle-row" key={entry.id} data-testid={`server-row-${entry.id}`}>
+                      <div>
+                        <div className="toggle-title">
+                          {entry.name}
+                          {viewing ? " · viewing this server" : ""}
+                        </div>
+                        <div className="toggle-sub server-url">{entry.url}</div>
+                        <div className="toggle-sub" data-testid={`server-status-${entry.id}`}>
+                          {entry.role === "main" ? "Main" : "Mirror"} — {status.detail}
+                          {viewing
+                            ? ` Last seen on this server: ${
+                                device?.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : "never"
+                              }.`
+                            : ""}
+                        </div>
+                      </div>
+                      <span className={`setup-state ${status.behind ? "off" : "on"}`}>{status.badge}</span>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
             <section className="panel" data-testid="local-cache">

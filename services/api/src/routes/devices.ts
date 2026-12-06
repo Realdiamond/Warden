@@ -19,6 +19,7 @@ interface DeviceRow {
   last_seen_at: string | null;
   blocked_apps: string | null;
   capture_settings: string | null;
+  mirror_destinations: string | null;
 }
 
 export function parseBlocked(raw: string | null): string[] {
@@ -41,11 +42,14 @@ export function toSummary(r: DeviceRow): DeviceSummary {
     lastSeenAt: r.last_seen_at,
     blockedApps: parseBlocked(r.blocked_apps),
     captureSettings: parseCaptureSettings(r.capture_settings),
+    // Legacy field: servers come from the owner-signed list now, parents cannot
+    // add/remove them. Always [] (column kept for backward compatibility).
+    mirrorDestinations: [],
   };
 }
 
 export const SELECT_COLS =
-  "id, name, platform, paired_at, consent_accepted_at, last_seen_at, blocked_apps, capture_settings";
+  "id, name, platform, paired_at, consent_accepted_at, last_seen_at, blocked_apps, capture_settings, mirror_destinations";
 
 export function registerDeviceRoutes(app: FastifyInstance): void {
   // Parent creates a device slot and gets a pair code to type into the monitored app.
@@ -129,6 +133,7 @@ export function registerDeviceRoutes(app: FastifyInstance): void {
       db.prepare("DELETE FROM events WHERE device_id = ?").run(id);
       db.prepare("DELETE FROM commands WHERE device_id = ?").run(id);
       db.prepare("DELETE FROM watch_terms WHERE device_id = ?").run(id);
+      db.prepare("DELETE FROM enrollment_codes WHERE device_id = ?").run(id);
       db.prepare("DELETE FROM devices WHERE id = ?").run(id);
       db.exec("COMMIT");
     } catch (err) {
@@ -153,6 +158,7 @@ export function registerDeviceRoutes(app: FastifyInstance): void {
       .object({
         blockedApps: z.array(z.string()).max(200).optional(),
         captureSettings: z.record(z.unknown()).optional(),
+        mirrorDestinations: z.array(z.record(z.unknown())).max(10).optional(),
       })
       .safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: "invalid_body" });
@@ -168,12 +174,15 @@ export function registerDeviceRoutes(app: FastifyInstance): void {
       );
       db.prepare("UPDATE devices SET capture_settings = ? WHERE id = ?").run(JSON.stringify(merged), id);
     }
+    // mirrorDestinations writes are IGNORED: parents cannot add/remove servers.
+    // The phone takes its servers from the owner-signed list (GET /v1/server-list).
     const row = db.prepare("SELECT blocked_apps, capture_settings FROM devices WHERE id = ?").get(id) as
       | { blocked_apps: string | null; capture_settings: string | null }
       | undefined;
     return reply.send({
       blockedApps: parseBlocked(row?.blocked_apps ?? null),
       captureSettings: parseCaptureSettings(row?.capture_settings ?? null),
+      mirrorDestinations: [],
     });
   });
 

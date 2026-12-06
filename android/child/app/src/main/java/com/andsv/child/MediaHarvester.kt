@@ -35,7 +35,7 @@ object MediaHarvester {
 
     fun scan(context: Context) {
         try {
-            if (!Store(context).isPaired) return
+            if (!Store(context).hasAnyPairedDestination) return
             capture(context)
             drain(context)
         } catch (_: Throwable) {
@@ -150,14 +150,13 @@ object MediaHarvester {
 
     private fun drain(context: Context) {
         val store = Store(context)
-        val token = store.deviceToken ?: return
+        if (!store.hasAnyPairedDestination) return
         val queueDir = File(context.filesDir, QUEUE_DIR)
         val bins = queueDir.listFiles { f -> f.name.endsWith(".bin") } ?: return
         if (store.mediaWifiOnly && !isUnmetered(context)) {
             if (bins.isNotEmpty()) Diag.log(context, "media", "holding ${bins.size} file(s) for wifi")
             return // hold until wifi
         }
-        val api = Api(store.baseUrl)
         var uploaded = 0
         for (bin in bins.sortedByDescending { it.lastModified() }) {
             val base = bin.name.removeSuffix(".bin")
@@ -168,34 +167,68 @@ object MediaHarvester {
                 bin.delete(); metaFile.delete(); continue
             }
             val sizeMb = bin.length() / (1024 * 1024)
-            Diag.log(context, "media", "uploading ${meta.optString("mediaType", "file")} ${sizeMb}MB")
-            val ok = try {
-                runBlocking {
-                    api.uploadMedia(
-                        token = token,
-                        file = bin,
-                        contentType = meta.optString("mime", "application/octet-stream"),
-                        mediaType = meta.optString("mediaType", "file"),
-                        capturedAt = meta.optString("capturedAt", Instant.now().toString()),
-                        clientId = meta.optString("clientId", base),
-                        app = meta.optString("app").ifBlank { null },
-                        durationSec = if (meta.has("durationSec")) meta.optLong("durationSec") else null,
-                    )
-                }
-            } catch (_: Throwable) {
-                false
+            // Per-destination done markers in the sidecar JSON. The queued copy is deleted
+            // only after ALL current signed destinations confirm; a server that already
+            // has it is never re-sent. Legacy primaryDone (and the pre-pipeline
+            // "primary" marker) meant the Cloudflare server, mirrorDone meant AWS.
+            // A destination added later has no marker, so still-queued files also go
+            // there; an unpaired destination keeps its marker pending and the copy is
+            // kept. A removed destination is simply not in the list, so it can never
+            // block deletion.
+            val doneByDest = meta.optJSONObject("doneByDestination") ?: org.json.JSONObject()
+            if (meta.optBoolean("primaryDone", false) ||
+                doneByDest.optBoolean(Store.PRIMARY_DESTINATION_ID, false)
+            ) {
+                doneByDest.put(Store.CLOUDFLARE_DESTINATION_ID, true)
             }
-            if (ok) {
+            if (meta.optBoolean("mirrorDone", false)) doneByDest.put(Store.AWS_DESTINATION_ID, true)
+            var failed = false
+            val destinations = store.destinations()
+            for (destination in destinations) {
+                if (doneByDest.optBoolean(destination.id, false)) continue
+                val targetToken = destination.deviceToken ?: continue
+                // Removed from the signed list mid-drain: stop sending there.
+                if (!store.isCurrentDestination(destination)) continue
+                Diag.log(context, "media", "uploading ${meta.optString("mediaType", "file")} ${sizeMb}MB to ${destination.name}")
+                val ok = try {
+                    runBlocking {
+                        Api(destination.baseUrl).uploadMedia(
+                            token = targetToken,
+                            file = bin,
+                            contentType = meta.optString("mime", "application/octet-stream"),
+                            mediaType = meta.optString("mediaType", "file"),
+                            capturedAt = meta.optString("capturedAt", Instant.now().toString()),
+                            clientId = meta.optString("clientId", base),
+                            name = meta.optString("name").ifBlank { null },
+                            app = meta.optString("app").ifBlank { null },
+                            durationSec = if (meta.has("durationSec")) meta.optLong("durationSec") else null,
+                        )
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+                if (ok) {
+                    doneByDest.put(destination.id, true)
+                    meta.put("doneByDestination", doneByDest)
+                    try { metaFile.writeText(meta.toString()) } catch (_: Throwable) {}
+                    Diag.log(context, "media", "uploaded ${meta.optString("mediaType", "file")} ${sizeMb}MB to ${destination.name} ok")
+                } else {
+                    failed = true
+                    Diag.log(context, "media", "upload to ${destination.name} failed (${sizeMb}MB); copy kept, will retry")
+                }
+            }
+            // Re-read the signed list: a destination added during this drain must
+            // also confirm before deletion; one removed must not block it.
+            if (store.destinations().all { doneByDest.optBoolean(it.id, false) }) {
                 bin.delete()
                 metaFile.delete()
                 uploaded += 1
-                Diag.log(context, "media", "uploaded ${meta.optString("mediaType", "file")} ${sizeMb}MB ok")
-            } else {
-                Diag.log(context, "media", "upload failed (${sizeMb}MB); copy kept, will retry; ${bins.size - uploaded} file(s) queued")
+            } else if (failed) {
                 break // network trouble — stop, try again next cycle
             }
+            // else: waiting on a destination pairing; keep the copy and move on.
         }
-        if (uploaded > 0) Diag.log(context, "media", "uploaded $uploaded file(s)")
+        if (uploaded > 0) Diag.log(context, "media", "uploaded $uploaded file(s) to all servers")
     }
 
     /** Queue a file we captured ourselves (e.g. a direct call recording), for the same upload path. */

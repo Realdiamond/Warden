@@ -16,7 +16,7 @@ import java.time.Instant
 class UsageReporter(private val context: Context, private val store: Store) {
 
     suspend fun reportNow(): Unit = withContext(Dispatchers.IO) {
-        val token = store.deviceToken ?: return@withContext
+        if (!store.hasAnyPairedDestination) return@withContext
         if (!hasUsageAccess(context)) return@withContext
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return@withContext

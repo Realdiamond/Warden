@@ -9,8 +9,8 @@ import android.database.sqlite.SQLiteOpenHelper
  * On-device buffer of captured events waiting to reach the server. Everything is written here first
  * and only removed once the server confirms receipt, so a dropped connection never loses data.
  */
-class Outbox private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "andsv_outbox.db", null, 1) {
+class Outbox private constructor(context: Context, dbName: String) :
+    SQLiteOpenHelper(context.applicationContext, dbName, null, 1) {
 
     data class Row(
         val id: Long,
@@ -93,12 +93,40 @@ class Outbox private constructor(context: Context) :
         }
 
     companion object {
-        @Volatile
-        private var instance: Outbox? = null
+        private val instances = HashMap<String, Outbox>()
 
-        fun get(context: Context): Outbox =
-            instance ?: synchronized(this) {
-                instance ?: Outbox(context).also { instance = it }
+        /**
+         * Queue database per signed destination. Cloudflare keeps the legacy
+         * primary file and AWS the legacy mirror file, so existing backlogs
+         * survive the owner-signed transform; other ids get their own file.
+         * Signed ids are restricted to [A-Za-z0-9_-], so names cannot collide.
+         */
+        fun dbNameFor(destination: Destination): String = when (destination.id) {
+            Store.PRIMARY_DESTINATION_ID, Store.CLOUDFLARE_DESTINATION_ID -> "andsv_outbox.db"
+            Store.AWS_DESTINATION_ID -> "andsv_mirror_outbox.db"
+            else -> "andsv_dest_" + destination.id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(100) + ".db"
+        }
+
+        fun getFor(context: Context, destination: Destination): Outbox {
+            val name = dbNameFor(destination)
+            return synchronized(instances) {
+                instances[name] ?: Outbox(context, name).also { instances[name] = it }
             }
+        }
+
+        /** Explicit destination removal: close and delete only that queue. */
+        fun deleteFor(context: Context, destination: Destination) {
+            val name = dbNameFor(destination)
+            synchronized(instances) { instances.remove(name)?.close() }
+            context.applicationContext.deleteDatabase(name)
+        }
+
+        /** The legacy primary queue, now the cloudflare destination's queue. */
+        fun get(context: Context): Outbox =
+            getFor(context, Destination(Store.CLOUDFLARE_DESTINATION_ID, "Cloudflare (main)", "", role = ServerList.ROLE_MAIN))
+
+        /** The AWS mirror queue (legacy accessor). */
+        fun getMirror(context: Context): Outbox =
+            getFor(context, Destination(Store.AWS_DESTINATION_ID, "AWS (mirror)", ""))
     }
 }

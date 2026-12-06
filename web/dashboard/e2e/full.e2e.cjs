@@ -95,8 +95,33 @@ async function noOverflow(page, label) {
   const page = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   const errs = []; page.on('pageerror', e => errs.push('' + e));
 
-  // Login
+  // Login (server selector comes only from the owner-signed list: a tampered
+  // higher-version list served by every known server must be rejected, the bundled
+  // Cloudflare + AWS list stays, and there is no add/remove server UI)
+  await page.route('**/v1/server-list', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      version: 99,
+      servers: [{ id: 'evil', name: 'Evil (main)', url: 'https://evil.example.com', role: 'main' }],
+      signature: 'QOyIPAPJB6yH9eM6u/N90rqxeojggAvHAu0UBkkLv/hISCD2gVKnFE8vM1L3/8h3BUINJyQYHIRB59+ADqonAQ==',
+    }),
+  }));
   await page.goto(BASE + '/login', { waitUntil: 'networkidle' });
+  await sleep(800);
+  check(await page.locator('[data-testid=server-select]').count() === 1, 'server: selector shows on login');
+  const serverOptions = await page.locator('[data-testid=server-select] option').evaluateAll(
+    (opts) => opts.map((o) => `${o.value}:${o.textContent.trim()}`));
+  check(serverOptions.join('|') === 'cloudflare:Cloudflare (main)|aws:AWS (mirror)',
+    `server: switcher shows only the signed Cloudflare + AWS list, tampered list rejected (${serverOptions.join('|')})`);
+  check(await page.locator('[data-testid=server-add-open], [data-testid=server-add], [data-testid=server-remove]').count() === 0,
+    'server: no add/remove server UI on login');
+  await page.unroute('**/v1/server-list');
+  // AWS choice persists across reload, then back to Cloudflare.
+  await page.selectOption('[data-testid=server-select]', 'aws');
+  await page.reload({ waitUntil: 'networkidle' });
+  check(await page.locator('[data-testid=server-select]').inputValue() === 'aws', 'server: AWS selection persists across reload');
+  await page.selectOption('[data-testid=server-select]', 'cloudflare');
   await page.fill('input[name=email]', email); await page.fill('input[name=password]', password);
   await page.click('button[type=submit]');
   await page.waitForURL('**/devices', { timeout: 10000 }).catch(() => {});
@@ -217,6 +242,14 @@ async function noOverflow(page, label) {
   await page.goto(BASE + `/devices/${deviceId}?tab=device`, { waitUntil: 'networkidle' });
   await sleep(600);
   check(await page.locator('[data-testid=capture-settings]').count() > 0, 'capture: settings panel renders in the Device tab');
+  // Signed server list is read-only here: both servers with roles, no mirror add/remove.
+  check(await page.locator('[data-testid=server-list]').count() === 1, 'server: read-only signed server list panel renders');
+  check((await page.locator('[data-testid=server-row-cloudflare]').innerText()).includes('Cloudflare (main)'),
+    'server: panel lists Cloudflare as main');
+  check((await page.locator('[data-testid=server-row-aws]').innerText()).includes('AWS (mirror)'),
+    'server: panel lists AWS as mirror');
+  check(await page.locator('[data-testid=mirror-add], [data-testid=mirror-name], [data-testid=mirror-url], [data-testid=mirror-code], [data-testid^=mirror-remove-], [data-testid=server-add-open]').count() === 0,
+    'server: no mirror add/remove UI in the Device tab');
   check(await page.locator('[data-testid=local-cache]').count() > 0, 'cache: local cache panel renders (on by default)');
   await sleep(1500);
   await page.reload({ waitUntil: 'networkidle' });

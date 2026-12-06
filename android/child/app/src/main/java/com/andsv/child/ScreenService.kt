@@ -141,6 +141,7 @@ class ScreenService : Service() {
     }
 
     private fun connect() {
+        // Live screen goes to the signed main destination only (legacy fields follow it).
         val token = store.deviceToken ?: return
         val base = store.baseUrl.replace("https://", "wss://").replace("http://", "ws://")
         val request = Request.Builder().url("$base/v1/stream/source?token=$token").build()

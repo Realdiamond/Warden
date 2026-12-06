@@ -18,7 +18,7 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == "android.intent.action.QUICKBOOT_POWERON" ||
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
-        if (relevant && Store(context).isPaired) {
+        if (relevant && Store(context).hasAnyPairedDestination) {
             // Register the watchdog first, so even if starting the service is refused from this
             // background state, the periodic job will revive monitoring shortly after.
             WatchdogWorker.schedulePeriodic(context)

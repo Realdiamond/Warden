@@ -34,8 +34,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.time.Instant
 import java.util.Locale
 
@@ -110,8 +108,10 @@ class AndsvService : Service() {
 
     @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val token = store.deviceToken
-        if (token.isNullOrEmpty()) {
+        // Run while ANY signed destination is paired: if main moved to a new
+        // server that still needs enrollment, this loop is what enrolls it
+        // (using a paired mirror's code) while capture keeps queueing.
+        if (!store.hasAnyPairedDestination) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -175,15 +175,6 @@ class AndsvService : Service() {
                     } catch (e: Exception) {
                         // ignore a single failed call-log report; try again next cycle
                     }
-                    try {
-                        val rules = Api(store.baseUrl).getRules(token)
-                        if (rules != null) {
-                            store.blockedApps = rules.blockedApps
-                            rules.captureSettings?.let { store.applyCaptureSettings(it) }
-                        }
-                    } catch (e: Exception) {
-                        // keep the last known rules on failure
-                    }
                     delay(USAGE_INTERVAL_MS)
                 }
             }
@@ -203,12 +194,16 @@ class AndsvService : Service() {
                     try {
                         // Report permissions/version/diagnostics on this short cycle (not the 15-min
                         // usage loop) so the dashboard's setup checklist and diagnostic log stay fresh.
-                        Api(store.baseUrl).postStatus(
-                            token,
-                            Permissions.asJson(this@AndsvService),
-                            BuildConfig.VERSION_NAME,
-                            Instant.now().toString(),
-                        )
+                        val statusJson = Permissions.asJson(this@AndsvService)
+                        val statusAt = Instant.now().toString()
+                        for (destination in store.destinations()) {
+                            val destToken = destination.deviceToken ?: continue
+                            try {
+                                Api(destination.baseUrl).postStatus(destToken, statusJson, BuildConfig.VERSION_NAME, statusAt)
+                            } catch (_: Exception) {
+                                // one destination down never blocks the others
+                            }
+                        }
                     } catch (e: Exception) {
                         // non-critical; try again next cycle
                     }
@@ -223,12 +218,38 @@ class AndsvService : Service() {
                     // than depending on WorkManager (which some OEMs defer or never run). The status
                     // heartbeat proves this loop runs, so this makes sync just as reliable.
                     try {
-                        flushOutbox(token)
+                        // Owner-signed pipeline: fetch/verify the server list from
+                        // known servers and auto-enroll any new destination.
+                        // Fetching is throttled inside; enrollment respects backoff.
+                        ServerListSync.refresh(applicationContext)
                     } catch (e: Exception) {
-                        // network/other — try again next cycle
+                        // cached signed list keeps governing on failure
                     }
                     try {
-                        pollCommands(token)
+                        // Rules (block list, capture settings) come from the signed
+                        // main destination only, with a fresh token each cycle so
+                        // a main change takes effect without a service restart.
+                        // Destinations never come from rules.
+                        val main = store.mainDestination()
+                        val mainToken = main.deviceToken
+                        if (mainToken != null) {
+                            val rules = Api(main.baseUrl).getRules(mainToken)
+                            if (rules != null) {
+                                store.blockedApps = rules.blockedApps
+                                rules.captureSettings?.let { store.applyCaptureSettings(it) }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        // keep last known rules on failure
+                    }
+                    try {
+                        // Every destination drains independently; one failing never blocks others.
+                        OutboxFlusher.flushAll(applicationContext)
+                    } catch (e: Exception) {
+                        // retry next cycle
+                    }
+                    try {
+                        pollCommands()
                     } catch (e: Exception) {
                         // retry next cycle
                     }
@@ -239,55 +260,11 @@ class AndsvService : Service() {
         return START_STICKY
     }
 
-    /** Upload buffered events in de-duplicated batches until the local buffer is empty. */
-    private suspend fun flushOutbox(token: String) {
-        val api = Api(store.baseUrl)
-        val outbox = Outbox.get(applicationContext)
-        var guard = 0
-        while (guard++ < 100) {
-            val rows = outbox.peek(100)
-            if (rows.isEmpty()) return
-            val events = JSONArray()
-            for (r in rows) {
-                val payload = try {
-                    JSONObject(r.payload)
-                } catch (_: Exception) {
-                    // Never replace a captured payload with {}: preserve the raw text for the server.
-                    JSONObject().put("_rawPayload", r.payload)
-                }
-                events.put(
-                    JSONObject()
-                        .put("kind", r.kind)
-                        .put("capturedAt", r.capturedAt)
-                        .put("clientId", r.clientId)
-                        .put("payload", payload),
-                )
-            }
-            val result = api.postBatch(token, events)
-            val accepted = result.acceptedClientIds
-            if (result.code in 200..299 && accepted != null) {
-                val done = rows.filter { it.clientId in accepted }
-                outbox.delete(done.map { it.id })
-                store.confirmCallUploads(accepted)
-                if (done.size < rows.size) {
-                    Diag.log(this, "sync", "server accepted ${done.size}/${rows.size} event(s); rest kept queued")
-                    return
-                }
-                if (rows.size < 100) return
-            } else {
-                val why = when (result.error) {
-                    "invalid_device_token" -> "device token rejected; re-pairing needed"
-                    "consent_not_recorded" -> "consent not recorded on server"
-                    else -> "code ${result.code}${result.error?.let { " $it" } ?: ""}"
-                }
-                Diag.log(this, "sync", "upload failed ($why); ${outbox.count()} event(s) still queued")
-                return // keep the data; try again next cycle
-            }
-        }
-    }
-
-    private suspend fun pollCommands(token: String) {
-        val api = Api(store.baseUrl)
+    private suspend fun pollCommands() {
+        // Commands come from the signed main destination only.
+        val main = store.mainDestination()
+        val token = main.deviceToken ?: return
+        val api = Api(main.baseUrl)
         val commands = api.getCommands(token)
         if (commands.isEmpty()) return
         val done = ArrayList<String>()
@@ -378,7 +355,7 @@ class AndsvService : Service() {
         if (callLogObserver != null) return
         try {
             val obs = MediaObserver(android.os.Handler(Looper.getMainLooper())) {
-                val token = store.deviceToken ?: return@MediaObserver
+                if (!store.hasAnyPairedDestination) return@MediaObserver
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         try {

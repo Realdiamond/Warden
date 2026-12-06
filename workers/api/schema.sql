@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS devices (
   blocked_apps         TEXT,
   -- JSON capture settings the phone reads: wifi-only uploads, which media types, max size.
   capture_settings     TEXT,
+  -- JSON mirror destinations for the dynamic server pipeline.
+  mirror_destinations  TEXT,
   created_at           TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_devices_account ON devices(account_id);
@@ -106,3 +108,27 @@ CREATE TABLE IF NOT EXISTS commands (
 );
 CREATE INDEX IF NOT EXISTS idx_commands_pending
   ON commands(device_id) WHERE done_at IS NULL;
+
+-- Auto-enrollment codes: issued by the main server to a paired phone so a mirror
+-- server (from the owner-signed list) can pair the same phone without a parent
+-- typing a code. Only the hash is stored; single use, 15-minute expiry. The
+-- Worker also creates this lazily, so live D1 does not need a manual migration.
+CREATE TABLE IF NOT EXISTS enrollment_codes (
+  id                  TEXT PRIMARY KEY,
+  code_hash           TEXT NOT NULL UNIQUE,
+  device_id           TEXT NOT NULL REFERENCES devices(id),
+  account_id          TEXT NOT NULL REFERENCES accounts(id),
+  email               TEXT NOT NULL,
+  device_name         TEXT,
+  consent_accepted_at TEXT,
+  expires_at          TEXT NOT NULL,
+  used_at             TEXT,
+  created_at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_enrollment_device ON enrollment_codes(device_id);
+
+-- Estimated Andsv D1 rows read per UTC day, for the daily read-budget guard.
+CREATE TABLE IF NOT EXISTS d1_read_budget (
+  day       TEXT PRIMARY KEY,
+  rows_read INTEGER NOT NULL
+);

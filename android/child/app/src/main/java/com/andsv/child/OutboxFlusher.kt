@@ -1,0 +1,99 @@
+package com.andsv.child
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Drains one destination's outbox to its server. Shared by the foreground service loop
+ * and SyncWorker so both paths follow the same no-loss rule: a row is deleted only when
+ * that server names its clientId in acceptedClientIds. Destinations flush independently;
+ * one server failing never touches another's queue.
+ */
+object OutboxFlusher {
+
+    /** Returns true when the queue drained (or had nothing sendable), false to retry later. */
+    /** Flush every destination independently; true only when all drained. */
+    suspend fun flushAll(context: Context): Boolean {
+        var allDone = true
+        for (destination in Store(context).destinations()) {
+            val done = try {
+                flush(context, destination)
+            } catch (_: Exception) {
+                false
+            }
+            if (!done) allDone = false
+        }
+        return allDone
+    }
+
+    suspend fun flush(context: Context, destination: Destination): Boolean {
+        val store = Store(context)
+        val token = destination.deviceToken ?: return true
+        val api = Api(destination.baseUrl)
+        val outbox = Outbox.getFor(context, destination)
+        val label = if (destination.primary) "sync" else "mirror sync (${destination.name})"
+        var guard = 0
+        while (guard++ < 100) {
+            // A destination removed from the signed list stops sending at once,
+            // even if this flush started from an older snapshot.
+            if (!store.isCurrentDestination(destination)) return true
+            val rows = outbox.peek(100)
+            if (rows.isEmpty()) return true
+            val events = JSONArray()
+            for (r in rows) {
+                val payload = try {
+                    JSONObject(r.payload)
+                } catch (_: Exception) {
+                    // Never replace a captured payload with {}: preserve the raw text.
+                    JSONObject().put("_rawPayload", r.payload)
+                }
+                events.put(
+                    JSONObject()
+                        .put("kind", r.kind)
+                        .put("capturedAt", r.capturedAt)
+                        .put("clientId", r.clientId)
+                        .put("payload", payload),
+                )
+            }
+            val result = api.postBatch(token, events)
+            val accepted = result.acceptedClientIds
+            if (result.code in 200..299 && accepted != null) {
+                val done = rows.filter { it.clientId in accepted }
+                outbox.delete(done.map { it.id })
+                // Call-log confirmation is main-only: the marker guards re-reading the
+                // phone call log for the main record, so mirror acceptance must not move it.
+                if (destination.primary) store.confirmCallUploads(accepted)
+                if (done.size < rows.size) {
+                    Diag.log(context, label, "server accepted ${done.size}/${rows.size} event(s); rest kept queued")
+                    return false
+                }
+                if (rows.size < 100) return true
+            } else {
+                if (result.error == "invalid_device_token" &&
+                    store.destinations().any { it.id != destination.id && it.isPaired }
+                ) {
+                    // Token rejected (e.g. server moved/rebuilt) but another
+                    // paired destination can issue an enrollment code: drop the
+                    // token so auto-enrollment re-pairs. Queue is kept. With no
+                    // other paired destination the token is kept for manual
+                    // re-pairing instead of stranding the phone unpaired.
+                    store.clearDestinationToken(destination.id)
+                    Diag.log(
+                        context, label,
+                        "device token rejected by ${destination.name}; will re-enroll, ${outbox.count()} event(s) kept queued",
+                    )
+                    return false
+                }
+                val why = when (result.error) {
+                    "invalid_device_token" -> "device token rejected; re-pairing needed"
+                    "consent_not_recorded" -> "consent not recorded on server"
+                    else -> "code ${result.code}${result.error?.let { " $it" } ?: ""}"
+                }
+                Diag.log(context, label, "upload failed ($why); ${outbox.count()} event(s) still queued")
+                return false
+            }
+        }
+        return false
+    }
+}

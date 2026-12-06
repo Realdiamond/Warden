@@ -2577,3 +2577,10 @@ input:focus {
 }
 .live-type .primary { white-space: nowrap; }
 .live-hint { font-size: 0.8rem; }
+
+.server-select { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.server-select select { width: 100%; }
+.auth-card .server-select { margin-bottom: 12px; }
+.server-select-wrap { display: flex; flex-direction: column; gap: 8px; }
+.auth-card .server-select-wrap { margin-bottom: 12px; }
+.server-url { word-break: break-all; max-width: none; }

@@ -4,7 +4,7 @@
 
     <string name="pairing_explainer">Enter the code and connect</string>
 
-    <string name="server_label">Server address</string>
+    <string name="server_label">Main server (set by owner)</string>
     <string name="server_hint">https://your-andsv-server</string>
     <string name="code_label">Pairing code</string>
     <string name="code_hint">8-digit code</string>
@@ -47,6 +47,14 @@
     <string name="icon_shown">Icon is now visible in the app drawer.</string>
     <string name="confirm">Continue</string>
     <string name="cancel">Cancel</string>
+
+    <string name="destinations_label">Servers</string>
+    <string name="destinations_owner_note">This list is signed by the owner and updates automatically. It cannot be changed on this phone.</string>
+    <string name="destination_role_main">main</string>
+    <string name="destination_role_mirror">mirror</string>
+    <string name="destination_status">%1$s (%2$s) — %3$s — %4$d queued</string>
+    <string name="destination_connected">Connected</string>
+    <string name="destination_not_connected">Not connected yet</string>
 
     <string name="view_error">View last error log</string>
     <string name="no_error">No error has been recorded. If screen sharing closes the app, come back here and the error will show.</string>

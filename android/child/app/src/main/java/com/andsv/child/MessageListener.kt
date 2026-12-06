@@ -66,7 +66,7 @@ class MessageListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         // A system callback: any uncaught exception here would crash the whole app, so never throw.
         try {
-            store.deviceToken ?: return
+            if (!store.hasAnyPairedDestination) return
             val pkg = sbn.packageName ?: return
             if (pkg == packageName || pkg !in MESSAGING_APPS) return
 

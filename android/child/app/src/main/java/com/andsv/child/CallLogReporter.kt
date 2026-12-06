@@ -23,7 +23,7 @@ import java.time.Instant
 class CallLogReporter(private val context: Context, private val store: Store) {
 
     suspend fun reportNew(): Unit = withContext(Dispatchers.IO) {
-        store.deviceToken ?: return@withContext
+        if (!store.hasAnyPairedDestination) return@withContext
         val since = store.lastCallMillis
         val lookbackStart = System.currentTimeMillis() - LOOKBACK_MS
         val queryFrom = minOf(since, lookbackStart)
@@ -48,7 +48,7 @@ class CallLogReporter(private val context: Context, private val store: Store) {
             return@withContext // READ_CALL_LOG not granted yet
         } ?: return@withContext
 
-        val outbox = Outbox.get(context)
+        val outbox = Outbox.getFor(context, store.mainDestination())
         val confirmed = store.confirmedCallIds()
         val pendingIds = ArrayList<String>()
         var maxDate = since

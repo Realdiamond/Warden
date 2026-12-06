@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { useAuth } from "../auth.tsx";
 import { ApiError } from "../api.ts";
 import { Logo } from "../components/Logo.tsx";
+import { ServerSelect } from "../components/ServerSelect.tsx";
 
 function friendly(code: string): string {
   switch (code) {
@@ -61,6 +62,7 @@ export function Login() {
       <div className="auth-main">
         <div className="auth-card">
           <h2>{signup ? "Create your account" : "Welcome back"}</h2>
+          <ServerSelect />
           <form onSubmit={submit} noValidate>
             <label>
               Email

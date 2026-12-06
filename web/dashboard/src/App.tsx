@@ -7,6 +7,7 @@ import { Devices } from "./pages/Devices.tsx";
 import { DeviceDetail } from "./pages/DeviceDetail.tsx";
 import { Help } from "./pages/Help.tsx";
 import { Logo } from "./components/Logo.tsx";
+import { ServerSelect } from "./components/ServerSelect.tsx";
 import { currentTheme, toggleTheme, type Theme } from "./theme.ts";
 
 // Keying DeviceDetail by device id forces a full remount when switching devices. Without this,
@@ -14,7 +15,8 @@ import { currentTheme, toggleTheme, type Theme } from "./theme.ts";
 // settings, searches and polling state can leak into the next device's page.
 function DeviceDetailRoute() {
   const { id = "" } = useParams();
-  return <DeviceDetail key={id} />;
+  const { server } = useAuth();
+  return <DeviceDetail key={`${server}:${id}`} />;
 }
 
 export function App() {
@@ -57,6 +59,7 @@ export function App() {
           </Link>
         </nav>
         <div className="sidebar-footer">
+          <ServerSelect />
           <button
             className="secondary"
             onClick={() => setThemeState(toggleTheme())}

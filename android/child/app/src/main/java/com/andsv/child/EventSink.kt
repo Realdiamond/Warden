@@ -12,9 +12,23 @@ import java.util.UUID
 object EventSink {
 
     private fun enqueue(context: Context, kind: String, capturedAt: String, payload: JSONObject, clientId: String? = null) {
-        // Only buffer once the phone is paired — i.e. consent has been recorded. Nothing before that.
-        if (!Store(context).isPaired) return
-        Outbox.get(context).enqueue(clientId ?: UUID.randomUUID().toString(), kind, capturedAt, payload.toString())
+        val store = Store(context)
+        // Only buffer once the phone is paired somewhere — i.e. consent has been
+        // recorded. Nothing before that. Any-paired (not just main) so capture
+        // keeps queueing while a new main is still enrolling.
+        if (!store.hasAnyPairedDestination) return
+        val id = clientId ?: UUID.randomUUID().toString()
+        // One copy per signed destination, same clientId; each server dedups
+        // independently and each queue drains only on its own server's
+        // confirmation. Unpaired destinations queue too, so enrollment later
+        // drains the backlog. A destination added later starts queueing from
+        // add time (no historical event backfill). Holding the pipeline lock
+        // means a removal cannot interleave and resurrect a deleted queue.
+        synchronized(Store.destinationLock) {
+            for (destination in store.destinations()) {
+                Outbox.getFor(context, destination).enqueue(id, kind, capturedAt, payload.toString())
+            }
+        }
         SyncWorker.scheduleNow(context)
     }
 

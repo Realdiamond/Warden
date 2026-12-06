@@ -35,15 +35,18 @@ gradle assembleDebug          # or ./gradlew assembleDebug once the wrapper is g
 1. On the phone, allow installing from unknown sources (the app is distributed outside the Play
    Store on purpose).
 2. Copy `app-debug.apk` to the phone and open it to install.
-3. Open **Andsv**, set the **Server address** to your deployed API, enter the pairing code from
-   the dashboard, tick consent, and pair.
+3. Open **Andsv**, enter the pairing code from the dashboard, tick consent, and pair. The main
+   server address is shown read-only: destinations come only from the owner-signed server list
+   (bundled v1: Cloudflare main + AWS mirror) and cannot be edited on the phone.
 4. Grant location and notification permissions when asked.
 
-## Settings
+## Server pipeline
 
-- `Store.DEFAULT_BASE_URL` in `app/src/main/java/com/andsv/child/Store.kt` is the default API
-  address shown on the pairing screen. Change it to your deployed server (it can also be typed on
-  the pairing screen during testing).
+- Destinations are derived only from the owner-signed server list (`ServerList.kt` pins the
+  owner's Ed25519 public key and the bundled v1 list). The app periodically fetches
+  `/v1/server-list` from known servers, verifies the signature and version, and auto-enrolls
+  new destinations with a code from a paired server. Neither the dashboard nor the phone can
+  add, remove, or redirect a server; only a newer owner-signed list can.
 
 ## Notes / follow-ups
 

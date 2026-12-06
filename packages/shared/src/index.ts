@@ -1,6 +1,8 @@
 // Shared contracts for Andsv. Owned here, used by every part — change rules here, not in the
 // apps.
 
+export * from "./server-list.ts";
+
 /**
  * Every signal a monitored phone reports is an "event" of one kind.
  */
@@ -141,6 +143,52 @@ export function parseCaptureSettings(
   }
 }
 
+/**
+ * LEGACY parent-managed mirror destination. Superseded by the owner-signed
+ * server list (see server-list.ts): parents can no longer add/remove servers,
+ * servers ignore mirrorDestinations writes and always return [] for it, and
+ * the phone takes its servers from the signed list + auto-enrollment instead.
+ * The type/parser/DB column stay only for backward compatibility.
+ */
+export interface MirrorDestination {
+  id: string;
+  name: string;
+  url: string;
+  pairCode?: string;
+}
+
+/** Validate/normalize mirror destinations. HTTPS only; invalid entries are dropped. */
+export function parseMirrorDestinations(raw: unknown): MirrorDestination[] {
+  let v: unknown = raw;
+  if (typeof raw === "string") {
+    try { v = JSON.parse(raw); } catch { return []; }
+  }
+  if (!Array.isArray(v)) return [];
+  const out: MirrorDestination[] = [];
+  const seen = new Set<string>();
+  for (const item of v.slice(0, 10)) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const url = typeof o.url === "string" ? o.url.trim().replace(/\/+$/, "") : "";
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) continue;
+    const id = typeof o.id === "string" && o.id.trim() ? o.id.trim().slice(0, 64) : url;
+    if (seen.has(id) || seen.has(url)) continue;
+    seen.add(id); seen.add(url);
+    const dest: MirrorDestination = {
+      id,
+      name: typeof o.name === "string" && o.name.trim() ? o.name.trim().slice(0, 60) : parsed.hostname,
+      url,
+    };
+    if (typeof o.pairCode === "string" && o.pairCode.trim()) {
+      dest.pairCode = o.pairCode.trim().slice(0, 64);
+    }
+    out.push(dest);
+  }
+  return out;
+}
+
 export interface DeviceSummary {
   id: string;
   name: string | null;
@@ -150,6 +198,7 @@ export interface DeviceSummary {
   lastSeenAt: string | null;
   blockedApps?: string[];
   captureSettings?: CaptureSettings;
+  mirrorDestinations?: MirrorDestination[];
 }
 
 export interface EventEnvelope<P = unknown> {

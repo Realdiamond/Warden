@@ -8,6 +8,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
+import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 
 const here = dirname(fileURLToPath(import.meta.url));
 let mf;
@@ -36,6 +37,9 @@ before(async () => {
       ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
       MESSAGES_PLAINTEXT: "0",
     },
+    // Enrollment enroll-callbacks to the main server are routed back to this
+    // same Worker (it plays both main and mirror in tests).
+    outboundService: async (request) => mf.dispatchFetch(request),
   });
   const db = await mf.getD1Database("DB");
   const schema = readFileSync(join(here, "../schema.sql"), "utf8");
@@ -72,7 +76,7 @@ async function setup() {
   });
   assert.equal(paired.status, 201);
   const deviceToken = (await json(paired)).deviceToken;
-  return { accountToken, deviceId, deviceToken };
+  return { email, accountToken, deviceId, deviceToken };
 }
 
 test("health", async () => {
@@ -220,4 +224,128 @@ test("incremental sync returns only events after the received cursor", async () 
   assert.equal(sync.events.length, 1);
   assert.equal(sync.events[0].payload.text, "second");
   assert.equal(sync.events[0].source, "chat");
+});
+
+test("server-list: bundled v1, signature verifies with owner key, tamper fails", async () => {
+  const res = await req("/v1/server-list");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("cache-control"), /public/);
+  const list = await json(res);
+  assert.equal(list.version, 1);
+  assert.deepEqual(list.servers.map((s) => [s.id, s.role]), [["cloudflare", "main"], ["aws", "mirror"]]);
+  const canonical = (l) => JSON.stringify({
+    version: l.version,
+    servers: l.servers.map((s) => ({ id: s.id, name: s.name, url: s.url, role: s.role })),
+  });
+  const raw = Buffer.from("DpacGyBxsOx53VzEUJQjgpV6/rY7m32BLTGfpqx+s1Q=", "base64");
+  const pub = createPublicKey({
+    key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), raw]),
+    format: "der", type: "spki",
+  });
+  const sig = Buffer.from(list.signature, "base64");
+  assert.equal(cryptoVerify(null, Buffer.from(canonical(list)), pub, sig), true);
+  const tampered = structuredClone(list);
+  tampered.servers[1].url = "https://evil.example.test";
+  assert.equal(cryptoVerify(null, Buffer.from(canonical(tampered)), pub, sig), false);
+});
+
+test("enrollment flow: code issue -> peek -> enroll (callback to main) -> single use", async () => {
+  const { email, accountToken, deviceToken } = await setup();
+  const issued = await req("/v1/enrollment-codes", { method: "POST", token: deviceToken, body: {} });
+  assert.equal(issued.status, 201);
+  const { code, expiresAt } = await json(issued);
+  assert.ok(code.length >= 32 && Date.parse(expiresAt) > Date.now());
+
+  const peek = await req("/v1/enrollment-codes/verify", { method: "POST", body: { code, peek: true } });
+  assert.equal(peek.status, 200);
+  assert.equal((await json(peek)).email, email);
+
+  // mainUrl must exactly match the signed main; callback routes back to this Worker.
+  const badMain = await req("/v1/enroll", { method: "POST", body: { code, mainUrl: "https://evil.example.test" } });
+  assert.equal(badMain.status, 400);
+  const enrolled = await req("/v1/enroll", {
+    method: "POST",
+    body: { code, mainUrl: "https://andsv-api.homegoing.workers.dev", deviceName: "Kid phone", platform: "android", appVersion: "1.0.0" },
+  });
+  assert.equal(enrolled.status, 201);
+  const { deviceId: enrolledId, deviceToken: enrolledToken } = await json(enrolled);
+  assert.ok(enrolledId && enrolledToken);
+  const devices = await json(await req("/v1/devices", { token: accountToken }));
+  assert.ok(devices.devices.some((d) => d.id === enrolledId && d.pairedAt));
+  const rules = await req("/v1/rules", { token: enrolledToken });
+  assert.equal(rules.status, 200);
+  assert.deepEqual((await json(rules)).mirrorDestinations, []);
+
+  const replay = await req("/v1/enroll", {
+    method: "POST", body: { code, mainUrl: "https://andsv-api.homegoing.workers.dev" },
+  });
+  assert.equal(replay.status, 410);
+});
+
+test("parent mirrorDestinations writes are ignored; rules always []", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const put = await req(`/v1/devices/${deviceId}/rules`, {
+    method: "PUT", token: accountToken,
+    body: { mirrorDestinations: [{ id: "evil", name: "Evil", url: "https://evil.example.test", pairCode: "12345678" }] },
+  });
+  assert.equal(put.status, 200);
+  assert.deepEqual((await json(put)).mirrorDestinations, []);
+  const rules = await json(await req("/v1/rules", { token: deviceToken }));
+  assert.deepEqual(rules.mirrorDestinations, []);
+});
+
+test("D1 read budget: ingestion and sync stop with 503, health stays up", async () => {
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-budget-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const mf2 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings: {
+      ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+      ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      MESSAGES_PLAINTEXT: "0", D1_DAILY_READ_BUDGET: "1",
+      ANDSV_SERVER_LIST_JSON: JSON.stringify({
+        version: 9,
+        servers: [
+          { id: "main-test", name: "Main (test)", url: "https://main.example.test", role: "main" },
+          { id: "mirror-test", name: "Mirror (test)", url: "https://mirror.example.test", role: "mirror" },
+        ],
+        signature: Buffer.alloc(64, 1).toString("base64"),
+      }),
+    },
+  });
+  try {
+    const db = await mf2.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const r2 = async (path, { method = "GET", token, body } = {}) => mf2.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const signup = await r2("/v1/accounts", { method: "POST", body: { email: "budget@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const created = await r2("/v1/devices", { method: "POST", token: accountToken, body: { name: "Kid phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r2("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Kid phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    // Setup reads already exceed the 1-row budget, so ingestion must now refuse
+    // (phone keeps its queue) and dashboard sync must 503 (cache shows stale).
+    const batch = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: [{ clientId: "b1", kind: "message", capturedAt: new Date().toISOString(), payload: { text: "hi" } }] } });
+    assert.equal(batch.status, 503);
+    const bb = await json(batch);
+    assert.equal(bb.error, "d1_budget_reached");
+    assert.ok(Date.parse(bb.retryAfter) > Date.now());
+    assert.equal((await r2(`/v1/devices/${deviceId}/sync`, { token: accountToken })).status, 503);
+    assert.equal((await r2("/health")).status, 200);
+    // The signed server list is never budget-blocked, and the env override wins.
+    const listRes = await r2("/v1/server-list");
+    assert.equal(listRes.status, 200);
+    assert.equal((await json(listRes)).version, 9);
+  } finally { await mf2.dispose(); }
 });

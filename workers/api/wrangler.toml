@@ -6,6 +6,8 @@ compatibility_date = "2024-11-01"
 # restored now. Location/call are always encrypted regardless.
 [vars]
 MESSAGES_PLAINTEXT = "0"
+# 70% of the 5M free-tier daily rows-read allowance; leaves 30% for other projects.
+D1_DAILY_READ_BUDGET = "3500000"
 
 # Always re-bundle the latest built dashboard before any deploy, so `wrangler deploy` on its own
 # can never ship a stale UI (build the dashboard first: pnpm --filter @andsv/dashboard build).

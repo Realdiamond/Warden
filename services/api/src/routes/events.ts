@@ -339,6 +339,9 @@ export function registerEventRoutes(app: FastifyInstance): void {
     return reply.send({
       blockedApps: parseBlocked(row?.blocked_apps ?? null),
       captureSettings: parseCaptureSettings(row?.capture_settings ?? null),
+      // Legacy: servers come from the owner-signed list (GET /v1/server-list),
+      // never from parent-managed rules. Always [].
+      mirrorDestinations: [],
     });
   });
 

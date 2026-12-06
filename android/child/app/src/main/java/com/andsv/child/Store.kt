@@ -10,20 +10,445 @@ import android.content.Context
  * SharedPreferences is acceptable for now. Moving to EncryptedSharedPreferences is a hardening
  * follow-up tracked in docs/milestones.md.
  */
-class Store(context: Context) {
+/**
+ * One server the phone sends captured data to, derived ONLY from the owner-signed
+ * server list (see ServerList). The main destination drives commands/rules/live
+ * status; mirrors receive copies. Each destination has its own queue and token,
+ * so one server failing or being removed never touches another's copy.
+ */
+data class Destination(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val deviceToken: String? = null,
+    val deviceId: String? = null,
+    val role: String = ServerList.ROLE_MIRROR,
+    val lastEnrollAttemptAt: Long = 0L,
+    val enrollFailures: Int = 0,
+    val nextEnrollAttemptAt: Long = 0L,
+) {
+    val isPaired: Boolean get() = !deviceToken.isNullOrEmpty()
+    val isMain: Boolean get() = role == ServerList.ROLE_MAIN
+
+    /** Pre-pipeline name for the main destination, kept for existing call sites. */
+    val primary: Boolean get() = isMain
+}
+
+class Store(
+    context: Context,
+    // Injectable only so unit tests can sign test lists with a test key;
+    // production always verifies against the pinned owner key.
+    private val serverListPublicKeyBase64: String = ServerList.OWNER_PUBLIC_KEY_BASE64,
+) {
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("andsv", Context.MODE_PRIVATE)
 
+    /**
+     * Legacy main-server address. It FOLLOWS the signed list's main destination;
+     * manual edits are ignored — only the owner can change where data goes.
+     */
     var baseUrl: String
-        get() = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL
+        get() = mainDestination().baseUrl
         set(value) {
-            prefs.edit().putString(KEY_BASE_URL, value).apply()
+            // Owner-signed pipeline: the phone cannot be pointed at another server.
         }
 
+    /** Legacy main-server token; follows the signed main destination. */
     var deviceToken: String?
-        get() = prefs.getString(KEY_TOKEN, null)
+        get() = mainDestination().deviceToken
         set(value) {
-            prefs.edit().putString(KEY_TOKEN, value).apply()
+            updateDestinationToken(mainDestination().id, value)
         }
+
+    // --- Owner-signed server pipeline -------------------------------------------
+    // destinations() is derived from the cached signed list (bundled v1 until a
+    // newer verified list is fetched). Per-destination credentials/backoff live in
+    // the destinations prefs; cloudflare maps to the legacy primary queue/token
+    // and aws to the legacy mirror queue/token, so existing backlogs and pairing
+    // survive the transform. Other ids get their own queue/token.
+
+    private data class Credential(
+        val deviceToken: String? = null,
+        val deviceId: String? = null,
+        val lastEnrollAttemptAt: Long = 0L,
+        val enrollFailures: Int = 0,
+        val nextEnrollAttemptAt: Long = 0L,
+    )
+
+    private data class PipelineState(
+        val list: ServerList.Parsed,
+        val rawJson: String,
+        val destinations: List<Destination>,
+    )
+
+    enum class ApplyResult { APPLIED, UNCHANGED, REJECTED }
+
+    /** The current verified server list (cached, or bundled v1 as the floor). */
+    fun serverList(): ServerList.Parsed = synchronized(destinationLock) { ensurePipelineLocked().list }
+
+    /** Every signed destination, main first. Never includes unsigned/manual servers. */
+    fun destinations(): List<Destination> = synchronized(destinationLock) {
+        ensurePipelineLocked().destinations.sortedByDescending { it.isMain }
+    }
+
+    fun mainDestination(): Destination = destinations().first { it.isMain }
+
+    /** Signed mirrors only (read-only; there is no manual add/remove any more). */
+    fun mirrorDestinations(): List<Destination> = destinations().filter { !it.isMain }
+
+    /** True when any signed destination is paired (capture may queue even if main is re-enrolling). */
+    val hasAnyPairedDestination: Boolean
+        get() = destinations().any { it.isPaired }
+
+    /** True when [destination] is still in the signed list with the same URL/token. */
+    fun isCurrentDestination(destination: Destination): Boolean =
+        destinations().any {
+            it.id == destination.id && it.baseUrl == destination.baseUrl &&
+                it.deviceToken == destination.deviceToken
+        }
+
+    /**
+     * Verify and apply a fetched signed list. Tampered, non-HTTPS, structurally
+     * invalid, older, or same-version-different lists are rejected and the cached
+     * list keeps governing. On a newer list: removed destinations stop sending,
+     * their queue is deleted and their token dropped; added destinations start
+     * unpaired with a fresh queue (auto-enrollment fills the token); surviving
+     * destinations keep token and queue even across role/URL changes.
+     */
+    fun applyServerList(raw: String): ApplyResult = synchronized(destinationLock) {
+        val candidate = ServerList.parseAndVerify(raw, serverListPublicKeyBase64)
+            ?: return@synchronized ApplyResult.REJECTED
+        val current = ensurePipelineLocked()
+        if (!ServerList.accepts(candidate, current.list)) return@synchronized ApplyResult.REJECTED
+        if (candidate.version == current.list.version) return@synchronized ApplyResult.UNCHANGED
+
+        val oldById = current.list.servers.associateBy { it.id }
+        val newIds = candidate.servers.map { it.id }.toSet()
+        for (removed in current.list.servers.filter { it.id !in newIds }) {
+            Outbox.deleteFor(appContext, Destination(removed.id, removed.name, removed.url, role = removed.role))
+        }
+        val existing = current.destinations.associateBy { it.id }
+        val credentials = candidate.servers.associate { entry ->
+            val old = oldById[entry.id]
+            val dest = existing[entry.id]
+            val credential = when {
+                old == null || dest == null -> Credential() // added: starts unpaired
+                old.url != entry.url -> Credential(
+                    // URL moved: keep the token (the backend may have moved with
+                    // it; if it is rejected, the flusher clears it and auto-enroll
+                    // re-pairs) but reset backoff so enrollment retries promptly.
+                    deviceToken = dest.deviceToken,
+                    deviceId = dest.deviceId,
+                )
+                else -> Credential(
+                    deviceToken = dest.deviceToken,
+                    deviceId = dest.deviceId,
+                    lastEnrollAttemptAt = dest.lastEnrollAttemptAt,
+                    enrollFailures = dest.enrollFailures,
+                    nextEnrollAttemptAt = dest.nextEnrollAttemptAt,
+                )
+            }
+            entry.id to credential
+        }
+        writeStateLocked(candidate, raw, credentials)
+        // Added destinations' queues start now, so capture copies queue for them
+        // even before enrollment completes.
+        for (entry in candidate.servers.filter { it.id !in oldById }) {
+            Outbox.getFor(appContext, Destination(entry.id, entry.name, entry.url, role = entry.role)).count()
+        }
+        ApplyResult.APPLIED
+    }
+
+    /** Record a successful pairing/enrollment. False when the destination left the signed list. */
+    fun updateDestinationCredentials(id: String, deviceId: String?, deviceToken: String?): Boolean =
+        updateCredential(id) { Credential(deviceToken = deviceToken, deviceId = deviceId) }
+
+    fun updateDestinationToken(id: String, deviceToken: String?): Boolean =
+        updateCredential(id) {
+            it.copy(deviceToken = deviceToken, deviceId = if (deviceToken == null) null else it.deviceId)
+        }
+
+    /** Drop a rejected token so auto-enrollment re-pairs; the queue is kept. */
+    fun clearDestinationToken(id: String): Boolean = updateDestinationToken(id, null)
+
+    /**
+     * Record a failed enrollment attempt with exponential backoff
+     * (1, 2, 4, … capped at 60 minutes). Returns the next-attempt time.
+     * The destination's queue is never touched.
+     */
+    fun recordEnrollFailure(id: String, now: Long = System.currentTimeMillis()): Long {
+        var next = now
+        updateCredential(id) { credential ->
+            val failures = credential.enrollFailures + 1
+            val delayMs = minOf(60L * 60 * 1000, (60L * 1000) shl minOf(failures - 1, 6))
+            next = now + delayMs
+            credential.copy(
+                lastEnrollAttemptAt = now,
+                enrollFailures = failures,
+                nextEnrollAttemptAt = next,
+            )
+        }
+        return next
+    }
+
+    private fun updateCredential(id: String, transform: (Credential) -> Credential): Boolean =
+        synchronized(destinationLock) {
+            val state = ensurePipelineLocked()
+            if (state.list.servers.none { it.id == id }) return@synchronized false
+            val credentials = state.destinations.associate { dest ->
+                dest.id to Credential(
+                    deviceToken = dest.deviceToken,
+                    deviceId = dest.deviceId,
+                    lastEnrollAttemptAt = dest.lastEnrollAttemptAt,
+                    enrollFailures = dest.enrollFailures,
+                    nextEnrollAttemptAt = dest.nextEnrollAttemptAt,
+                )
+            }.toMutableMap()
+            credentials[id] = transform(credentials[id] ?: Credential())
+            writeStateLocked(state.list, state.rawJson, credentials)
+            true
+        }
+
+    /** When the signed list was last fetched (epoch ms), for fetch throttling. */
+    var lastServerListFetchAt: Long
+        get() = prefs.getLong(KEY_LAST_SERVER_LIST_FETCH, 0L)
+        set(value) { prefs.edit().putLong(KEY_LAST_SERVER_LIST_FETCH, value).apply() }
+
+    private fun ensurePipelineLocked(): PipelineState {
+        val bundled = ServerList.bundled() ?: fallbackBundled()
+        val cachedRaw = prefs.getString(KEY_SERVER_LIST, null)
+        val cached = cachedRaw?.let { parseAndVerifyCached(it) }
+        val firstMigration = cachedRaw == null
+        // Bundled v1 is the floor: a cached list older than it, or a different
+        // list at the same version, never governs.
+        val current = if (cached != null && ServerList.accepts(cached, bundled)) cached else bundled
+        val currentRaw = if (current === cached && cachedRaw != null) cachedRaw else ServerList.BUNDLED_JSON
+
+        val recordsRaw = prefs.getString(KEY_DESTINATIONS, null)
+        val records = parseCredentialRecords(recordsRaw)
+        if (firstMigration) {
+            // Pre-pipeline manual/dashboard destinations are unsigned: they stop
+            // receiving data, their queues are deleted and tokens dropped. The
+            // legacy primary/aws queues are never deleted here.
+            val signedIds = current.servers.map { it.id }.toSet()
+            for (extraId in records.keys.filter { it !in signedIds }) {
+                if (extraId != PRIMARY_DESTINATION_ID &&
+                    extraId != CLOUDFLARE_DESTINATION_ID &&
+                    extraId != AWS_DESTINATION_ID
+                ) {
+                    Outbox.deleteFor(appContext, Destination(extraId, "", ""))
+                }
+            }
+        }
+
+        val credentials = current.servers.associate { entry ->
+            entry.id to (records[entry.id] ?: seedCredential(entry, firstMigration, records) ?: Credential())
+        }
+        val destinations = current.servers.map { entry ->
+            val credential = credentials[entry.id] ?: Credential()
+            Destination(
+                id = entry.id,
+                name = entry.name,
+                baseUrl = entry.url,
+                deviceToken = credential.deviceToken,
+                deviceId = credential.deviceId,
+                role = entry.role,
+                lastEnrollAttemptAt = credential.lastEnrollAttemptAt,
+                enrollFailures = credential.enrollFailures,
+                nextEnrollAttemptAt = credential.nextEnrollAttemptAt,
+            )
+        }
+
+        val main = current.main
+        val aws = current.servers.firstOrNull { it.id == AWS_DESTINATION_ID }
+        val legacyInSync =
+            prefs.getString(KEY_BASE_URL, null) == main.url &&
+                prefs.getString(KEY_TOKEN, null) == credentials[main.id]?.deviceToken &&
+                prefs.getInt(KEY_SERVER_LIST_VERSION, -1) == current.version &&
+                (if (aws == null) {
+                    prefs.getString(KEY_MIRROR_TOKEN, null) == null
+                } else {
+                    prefs.getString(KEY_MIRROR_BASE_URL, null) == aws.url &&
+                        prefs.getString(KEY_MIRROR_TOKEN, null) == credentials[aws.id]?.deviceToken &&
+                        prefs.getString(KEY_MIRROR_DEVICE_ID, null) == credentials[aws.id]?.deviceId
+                })
+        if (firstMigration || cached == null || recordsRaw == null ||
+            records.keys != current.servers.map { it.id }.toSet() || !legacyInSync
+        ) {
+            writeStateLocked(current, currentRaw, credentials)
+        }
+        return PipelineState(current, currentRaw, destinations)
+    }
+
+    /**
+     * First-migration seeding: cloudflare inherits the legacy primary token and
+     * aws the legacy mirror token. Later, a missing record can only be recovered
+     * from a legacy slot whose URL matches the destination (so a removed
+     * destination re-added later never inherits another server's token).
+     */
+    private fun seedCredential(
+        entry: ServerList.Entry,
+        firstMigration: Boolean,
+        records: Map<String, Credential>,
+    ): Credential? {
+        if (firstMigration) {
+            when (entry.id) {
+                CLOUDFLARE_DESTINATION_ID ->
+                    return Credential(deviceToken = prefs.getString(KEY_TOKEN, null))
+                AWS_DESTINATION_ID -> return Credential(
+                    deviceToken = prefs.getString(KEY_MIRROR_TOKEN, null),
+                    deviceId = prefs.getString(KEY_MIRROR_DEVICE_ID, null),
+                )
+            }
+        }
+        val usedTokens = records.values.mapNotNull { it.deviceToken }.toSet()
+        val mainToken = prefs.getString(KEY_TOKEN, null)
+        if (entry.url == prefs.getString(KEY_BASE_URL, null) &&
+            !mainToken.isNullOrEmpty() && mainToken !in usedTokens
+        ) {
+            return Credential(deviceToken = mainToken)
+        }
+        val mirrorToken = prefs.getString(KEY_MIRROR_TOKEN, null)
+        if (entry.url == prefs.getString(KEY_MIRROR_BASE_URL, null) &&
+            !mirrorToken.isNullOrEmpty() && mirrorToken !in usedTokens
+        ) {
+            return Credential(
+                deviceToken = mirrorToken,
+                deviceId = prefs.getString(KEY_MIRROR_DEVICE_ID, null),
+            )
+        }
+        return null
+    }
+
+    private fun parseCredentialRecords(raw: String?): Map<String, Credential> {
+        if (raw == null) return emptyMap()
+        return try {
+            val arr = org.json.JSONArray(raw)
+            val records = LinkedHashMap<String, Credential>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").ifBlank { continue }
+                if (id in records) continue
+                records[id] = Credential(
+                    deviceToken = optNullableString(o, "deviceToken"),
+                    deviceId = optNullableString(o, "deviceId"),
+                    lastEnrollAttemptAt = o.optLong(
+                        "lastEnrollAttemptAt",
+                        o.optLong("lastPairAttemptAt", 0L),
+                    ),
+                    enrollFailures = o.optInt("enrollFailures", 0),
+                    nextEnrollAttemptAt = o.optLong("nextEnrollAttemptAt", 0L),
+                )
+            }
+            records
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun optNullableString(obj: org.json.JSONObject, key: String): String? =
+        if (!obj.has(key) || obj.isNull(key)) null else obj.optString(key).ifBlank { null }
+
+    /**
+     * Persist list + credentials + legacy main/aws fields in one synchronous
+     * commit, so a crash cannot leave a new list governing with old tokens
+     * (or a removed destination's token still stored).
+     */
+    private fun writeStateLocked(
+        list: ServerList.Parsed,
+        rawJson: String,
+        credentials: Map<String, Credential>,
+    ) {
+        val arr = org.json.JSONArray()
+        for (entry in list.servers) {
+            val credential = credentials[entry.id] ?: Credential()
+            arr.put(
+                org.json.JSONObject()
+                    .put("id", entry.id).put("name", entry.name).put("baseUrl", entry.url)
+                    .put("role", entry.role)
+                    .put("deviceToken", credential.deviceToken ?: org.json.JSONObject.NULL)
+                    .put("deviceId", credential.deviceId ?: org.json.JSONObject.NULL)
+                    .put("lastEnrollAttemptAt", credential.lastEnrollAttemptAt)
+                    .put("enrollFailures", credential.enrollFailures)
+                    .put("nextEnrollAttemptAt", credential.nextEnrollAttemptAt),
+            )
+        }
+        val main = list.main
+        val aws = list.servers.firstOrNull { it.id == AWS_DESTINATION_ID }
+        val editor = prefs.edit()
+            .putString(KEY_SERVER_LIST, rawJson)
+            .putInt(KEY_SERVER_LIST_VERSION, list.version)
+            .putString(KEY_DESTINATIONS, arr.toString())
+            .putString(KEY_BASE_URL, main.url)
+        val mainToken = credentials[main.id]?.deviceToken
+        if (mainToken == null) editor.remove(KEY_TOKEN) else editor.putString(KEY_TOKEN, mainToken)
+        if (aws == null) {
+            editor.remove(KEY_MIRROR_BASE_URL).remove(KEY_MIRROR_TOKEN).remove(KEY_MIRROR_DEVICE_ID)
+        } else {
+            editor.putString(KEY_MIRROR_BASE_URL, aws.url)
+            val awsCredential = credentials[aws.id] ?: Credential()
+            if (awsCredential.deviceToken == null) {
+                editor.remove(KEY_MIRROR_TOKEN)
+            } else {
+                editor.putString(KEY_MIRROR_TOKEN, awsCredential.deviceToken)
+            }
+            if (awsCredential.deviceId == null) {
+                editor.remove(KEY_MIRROR_DEVICE_ID)
+            } else {
+                editor.putString(KEY_MIRROR_DEVICE_ID, awsCredential.deviceId)
+            }
+        }
+        editor.commit()
+    }
+
+    /** Verify the cached list once per process per raw value (destinations() is called per event). */
+    private fun parseAndVerifyCached(raw: String): ServerList.Parsed? {
+        if (verifiedCacheRaw == raw && verifiedCacheKey == serverListPublicKeyBase64) {
+            return verifiedCacheParsed
+        }
+        val parsed = ServerList.parseAndVerify(raw, serverListPublicKeyBase64)
+        verifiedCacheRaw = raw
+        verifiedCacheKey = serverListPublicKeyBase64
+        verifiedCacheParsed = parsed
+        return parsed
+    }
+
+    /** Only if the bundled signed list somehow fails verification; keeps the app crash-free. */
+    private fun fallbackBundled(): ServerList.Parsed = ServerList.Parsed(
+        version = 1,
+        servers = listOf(
+            ServerList.Entry(CLOUDFLARE_DESTINATION_ID, "Cloudflare (main)", DEFAULT_BASE_URL, ServerList.ROLE_MAIN),
+            ServerList.Entry(AWS_DESTINATION_ID, "AWS (mirror)", DEFAULT_MIRROR_BASE_URL, ServerList.ROLE_MIRROR),
+        ),
+        signature = "",
+    )
+
+    // Legacy single-mirror accessors, delegating to the signed aws destination.
+    // The URL is owner-signed and cannot be edited on the phone.
+    var mirrorBaseUrl: String
+        get() = destinations().firstOrNull { it.id == AWS_DESTINATION_ID }?.baseUrl ?: DEFAULT_MIRROR_BASE_URL
+        set(value) {
+            // Owner-signed pipeline: ignored.
+        }
+
+    var mirrorDeviceToken: String?
+        get() = destinations().firstOrNull { it.id == AWS_DESTINATION_ID }?.deviceToken
+        set(value) {
+            if (destinations().any { it.id == AWS_DESTINATION_ID }) {
+                updateDestinationToken(AWS_DESTINATION_ID, value)
+            }
+        }
+
+    var mirrorDeviceId: String?
+        get() = destinations().firstOrNull { it.id == AWS_DESTINATION_ID }?.deviceId
+        set(value) {
+            if (destinations().any { it.id == AWS_DESTINATION_ID }) {
+                updateCredential(AWS_DESTINATION_ID) { it.copy(deviceId = value) }
+            }
+        }
+
+    val isMirrorPaired: Boolean
+        get() = destinations().firstOrNull { it.id == AWS_DESTINATION_ID }?.isPaired == true
 
     var consentAcceptedAt: String?
         get() = prefs.getString(KEY_CONSENT, null)
@@ -128,6 +553,7 @@ class Store(context: Context) {
             prefs.edit().putBoolean(KEY_CRASH_SEEN, value).apply()
         }
 
+    /** Paired to the signed main destination (see hasAnyPairedDestination for capture gating). */
     val isPaired: Boolean
         get() = !deviceToken.isNullOrEmpty()
 
@@ -197,6 +623,35 @@ class Store(context: Context) {
     companion object {
         private const val KEY_BASE_URL = "baseUrl"
         private const val KEY_TOKEN = "deviceToken"
+        private const val KEY_MIRROR_BASE_URL = "mirrorBaseUrl"
+        private const val KEY_MIRROR_TOKEN = "mirrorDeviceToken"
+        private const val KEY_MIRROR_DEVICE_ID = "mirrorDeviceId"
+        private const val KEY_DESTINATIONS = "mirrorDestinations"
+        private const val KEY_SERVER_LIST = "signedServerList"
+        private const val KEY_SERVER_LIST_VERSION = "signedServerListVersion"
+        private const val KEY_LAST_SERVER_LIST_FETCH = "lastServerListFetchAt"
+        const val PRIMARY_DESTINATION_ID = "primary"
+        const val CLOUDFLARE_DESTINATION_ID = "cloudflare"
+        const val AWS_DESTINATION_ID = "aws"
+
+        /** Serializes pipeline reads/transitions and capture enqueue (see EventSink). */
+        internal val destinationLock = Any()
+
+        @Volatile private var verifiedCacheRaw: String? = null
+        @Volatile private var verifiedCacheKey: String? = null
+        @Volatile private var verifiedCacheParsed: ServerList.Parsed? = null
+
+        /** HTTPS-only destination URL, trailing slash stripped; null when invalid. */
+        fun normalizeHttpsUrl(raw: String): String? {
+            val url = raw.trim().trimEnd('/')
+            if (!url.startsWith("https://") || url.any { it.isWhitespace() }) return null
+            return try {
+                val parsed = java.net.URL(url)
+                if (parsed.protocol != "https" || parsed.host.isNullOrBlank() || parsed.userInfo != null) null else url
+            } catch (_: Exception) {
+                null
+            }
+        }
         private const val KEY_CONSENT = "consentAcceptedAt"
         private const val KEY_LAST_CALL = "lastCallMillis"
         private const val KEY_LAST_CALL_NUMBER = "lastCallNumber"
@@ -237,5 +692,6 @@ class Store(context: Context) {
 
         // The deployed API. Overridable on the pairing screen during testing.
         const val DEFAULT_BASE_URL = "https://andsv-api.homegoing.workers.dev"
+        const val DEFAULT_MIRROR_BASE_URL = "https://d1yiq28wlvp26a.cloudfront.net"
     }
 }

@@ -11,8 +11,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
@@ -24,59 +22,26 @@ class SyncWorker(appContext: Context, params: WorkerParameters) :
     CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val store = Store(applicationContext)
-        val token = store.deviceToken ?: return Result.success() // not paired; nothing to send
-        val api = Api(store.baseUrl)
-        val outbox = Outbox.get(applicationContext)
-
-        while (true) {
-            val rows = outbox.peek(BATCH)
-            if (rows.isEmpty()) return Result.success()
-
-            val events = JSONArray()
-            for (r in rows) {
-                val payload = try {
-                    JSONObject(r.payload)
-                } catch (_: Exception) {
-                    // Never replace a captured payload with {}: preserve the raw text for the server.
-                    JSONObject().put("_rawPayload", r.payload)
-                }
-                events.put(
-                    JSONObject()
-                        .put("kind", r.kind)
-                        .put("capturedAt", r.capturedAt)
-                        .put("clientId", r.clientId)
-                        .put("payload", payload),
-                )
-            }
-
-            val result = api.postBatch(token, events)
-            val accepted = result.acceptedClientIds
-            if (result.code in 200..299 && accepted != null) {
-                val done = rows.filter { it.clientId in accepted }
-                outbox.delete(done.map { it.id })
-                store.confirmCallUploads(accepted)
-                if (done.size < rows.size) {
-                    Diag.log(applicationContext, "sync", "server accepted ${done.size}/${rows.size} event(s); rest kept queued")
-                    return Result.retry()
-                }
-                if (rows.size < BATCH) return Result.success() // drained
-                // else there may be more — loop again
-            } else {
-                // Network down, server error, or auth not ready: keep the data and try again later.
-                val why = when (result.error) {
-                    "invalid_device_token" -> "device token rejected; re-pairing needed"
-                    "consent_not_recorded" -> "consent not recorded on server"
-                    else -> "code ${result.code}${result.error?.let { " $it" } ?: ""}"
-                }
-                Diag.log(applicationContext, "sync", "upload failed ($why); ${outbox.count()} event(s) still queued")
-                return Result.retry()
-            }
+        // Keep the signed pipeline current first (fetch is throttled, enrollment
+        // backs off), so a newly added destination can enroll and drain here even
+        // if the foreground service is not running.
+        try {
+            ServerListSync.refresh(applicationContext)
+        } catch (_: Exception) {
+            // cached signed list keeps governing
         }
+        // Flush every destination independently; retry if any is incomplete. A queue with
+        // no token (destination not enrolled yet) counts as drained here, but its rows stay
+        // queued until enrollment, so nothing captured meanwhile is lost.
+        val allDone = try {
+            OutboxFlusher.flushAll(applicationContext)
+        } catch (_: Exception) {
+            false
+        }
+        return if (allDone) Result.success() else Result.retry()
     }
 
     companion object {
-        private const val BATCH = 100
         private const val UNIQUE_NOW = "andsv-sync"
         private const val UNIQUE_PERIODIC = "andsv-sync-periodic"
 

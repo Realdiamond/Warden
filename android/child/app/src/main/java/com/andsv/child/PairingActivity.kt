@@ -45,38 +45,46 @@ class PairingActivity : AppCompatActivity() {
 
         showLastCrashIfAny()
         binding.errorLogButton.setOnClickListener { showErrorLog() }
-        binding.baseUrl.setText(store.baseUrl)
+        // The main server comes from the owner-signed list and cannot be edited
+        // on this phone; the field only shows where pairing will connect.
+        binding.baseUrl.setText(store.mainDestination().baseUrl)
+        binding.baseUrl.isEnabled = false
+        renderDestinations()
+        binding.pairButton.setOnClickListener { attemptPair() }
 
         if (store.isPaired) {
             binding.pairCode.isEnabled = false
             binding.consentCheckbox.isEnabled = false
             binding.pairButton.isEnabled = false
             setStatus(getString(R.string.already_paired), StatusTone.OK)
-            ensureLocationPermissions()
-            return
         }
-
-        binding.pairButton.setOnClickListener { attemptPair() }
+        if (store.hasAnyPairedDestination) {
+            ensureLocationPermissions()
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        renderDestinations()
         updatePermissionButtons()
         reportStatus()
     }
 
     /** Push the current permission states so the dashboard's setup checklist updates right away. */
     private fun reportStatus() {
-        val token = store.deviceToken ?: return
-        val baseUrl = store.baseUrl
+        if (!store.hasAnyPairedDestination) return
         lifecycleScope.launch {
             try {
-                Api(baseUrl).postStatus(
-                    token,
-                    Permissions.asJson(this@PairingActivity),
-                    BuildConfig.VERSION_NAME,
-                    Instant.now().toString(),
-                )
+                val statusJson = Permissions.asJson(this@PairingActivity)
+                val at = Instant.now().toString()
+                for (destination in store.destinations()) {
+                    val destToken = destination.deviceToken ?: continue
+                    if (!store.isCurrentDestination(destination)) continue
+                    try {
+                        Api(destination.baseUrl).postStatus(destToken, statusJson, BuildConfig.VERSION_NAME, at)
+                    } catch (_: Exception) {
+                    }
+                }
             } catch (e: Exception) {
                 // non-critical
             }
@@ -84,7 +92,7 @@ class PairingActivity : AppCompatActivity() {
     }
 
     private fun updatePermissionButtons() {
-        val paired = store.isPaired
+        val paired = store.hasAnyPairedDestination
 
         if (paired && !UsageReporter.hasUsageAccess(this)) {
             binding.usageAccessButton.visibility = View.VISIBLE
@@ -209,6 +217,37 @@ class PairingActivity : AppCompatActivity() {
         return enabled.split(":").any { it.startsWith("$packageName/") }
     }
 
+    /**
+     * Read-only view of the owner-signed server list with paired/queue status.
+     * Servers cannot be added, removed, or redirected from this phone; the list
+     * updates itself from the owner's signed updates.
+     */
+    private fun renderDestinations() {
+        val list = binding.destinationsList
+        list.removeAllViews()
+        for (destination in store.destinations()) {
+            val queued = try {
+                Outbox.getFor(this, destination).count()
+            } catch (_: Exception) {
+                0
+            }
+            val role = getString(
+                if (destination.isMain) R.string.destination_role_main else R.string.destination_role_mirror,
+            )
+            val state = getString(
+                if (destination.isPaired) R.string.destination_connected else R.string.destination_not_connected,
+            )
+            val label = android.widget.TextView(this).apply {
+                text = getString(R.string.destination_status, destination.name, role, state, queued)
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+            }
+            list.addView(label)
+        }
+    }
+
     private fun attemptPair() {
         if (!binding.consentCheckbox.isChecked) {
             Toast.makeText(this, R.string.must_consent, Toast.LENGTH_LONG).show()
@@ -219,7 +258,8 @@ class PairingActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.enter_code, Toast.LENGTH_SHORT).show()
             return
         }
-        store.baseUrl = binding.baseUrl.text.toString().trim()
+        // Primary pairing always connects to the signed list's main server.
+        val main = store.mainDestination()
         val consentAt = Instant.now().toString()
 
         binding.pairButton.isEnabled = false
@@ -227,12 +267,16 @@ class PairingActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             val deviceName = Build.MODEL ?: "Android device"
-            val result = Api(store.baseUrl).pair(code, deviceName, BuildConfig.VERSION_NAME, consentAt)
+            val result = Api(main.baseUrl).pair(code, deviceName, BuildConfig.VERSION_NAME, consentAt)
             when (result) {
                 is PairResult.Success -> {
-                    store.deviceToken = result.deviceToken
+                    store.updateDestinationCredentials(main.id, result.deviceId, result.deviceToken)
                     store.consentAcceptedAt = consentAt
                     setStatus(getString(R.string.paired_ok), StatusTone.OK)
+                    renderDestinations()
+                    // Enroll mirrors right away instead of waiting for the service loop.
+                    ServerListSync.refresh(this@PairingActivity, forceFetch = true)
+                    renderDestinations()
                     ensureLocationPermissions()
                 }
                 is PairResult.Failure -> {

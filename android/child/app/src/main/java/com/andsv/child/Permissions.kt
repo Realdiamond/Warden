@@ -94,8 +94,34 @@ object Permissions {
         .put("diag", org.json.JSONArray(Store(ctx).diagLog.takeLast(15)))
         // Offline queue visibility: how much captured data is still waiting on the phone, and
         // since when — so "missing" data can be told apart from "still queued".
-        .put("outboxCount", Outbox.get(ctx).count())
-        .put("outboxOldestAt", Outbox.get(ctx).oldestCreatedAt()?.let { java.time.Instant.ofEpochMilli(it).toString() } ?: JSONObject.NULL)
+        .put("outboxCount", Outbox.getFor(ctx, Store(ctx).mainDestination()).count())
+        .put(
+            "outboxOldestAt",
+            Outbox.getFor(ctx, Store(ctx).mainDestination()).oldestCreatedAt()
+                ?.let { java.time.Instant.ofEpochMilli(it).toString() } ?: JSONObject.NULL,
+        )
+        .put("mirrorPaired", Store(ctx).isMirrorPaired)
+        .put(
+            "mirrorOutboxCount",
+            Store(ctx).destinations().firstOrNull { it.id == Store.AWS_DESTINATION_ID }
+                ?.let { Outbox.getFor(ctx, it).count() } ?: 0,
+        )
+        .put("serverListVersion", Store(ctx).serverList().version)
+        // Signed pipeline visibility: every destination, paired state and queue size.
+        .put(
+            "destinations",
+            org.json.JSONArray(
+                Store(ctx).destinations().map { d ->
+                    org.json.JSONObject()
+                        .put("id", d.id)
+                        .put("name", d.name)
+                        .put("role", d.role)
+                        .put("primary", d.primary)
+                        .put("paired", d.isPaired)
+                        .put("outboxCount", Outbox.getFor(ctx, d).count())
+                },
+            ),
+        )
         // Device locale, so the dashboard can show the phone's own local time instead of UTC.
         .put("timeZone", TimeZone.getDefault().id)
         .put("utcOffsetMinutes", TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000)

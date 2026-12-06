@@ -10,6 +10,7 @@ import type {
   StatusPayload,
   WatchGroup,
 } from "./api.ts";
+import { getServer, type ServerId } from "./api.ts";
 
 /**
  * Browser-local dashboard cache (IndexedDB). D1 remains the source of truth; this is only a
@@ -20,6 +21,7 @@ import type {
 export interface DeviceSnapshot {
   version: 1;
   deviceId: string;
+  server?: ServerId;
   savedAt: string;
   cursorAfter: string | null;
   cursorAfterId: string | null;
@@ -85,11 +87,17 @@ async function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => I
   }
 }
 
+// Cache is keyed per server + device so Cloudflare and AWS copies never mix.
+function snapshotKey(deviceId: string): string {
+  return `${getServer()}:${deviceId}`;
+}
+
 export async function loadSnapshot(deviceId: string): Promise<DeviceSnapshot | null> {
   if (!cacheEnabled() || typeof indexedDB === "undefined") return null;
   try {
-    const snap = await tx<DeviceSnapshot | undefined>("readonly", (s) => s.get(deviceId));
+    const snap = await tx<DeviceSnapshot | undefined>("readonly", (s) => s.get(snapshotKey(deviceId)));
     if (!snap || snap.version !== 1 || snap.deviceId !== deviceId) return null;
+    if (snap.server && snap.server !== getServer()) return null;
     // Guard: an empty snapshot with no sync cursor is a failed seed (e.g. opened while the
     // database was unavailable), not a valid cache. Treat it as a miss so it re-seeds recent
     // history instead of paging through oldest events first.
@@ -111,7 +119,8 @@ export async function saveSnapshot(snap: DeviceSnapshot): Promise<void> {
     !snap.mediaEvents.length && !snap.locations.length && !snap.crossings.length;
   if (!snap.cursorAfter && empty) return;
   try {
-    await tx("readwrite", (s) => s.put(snap, snap.deviceId));
+    snap.server = getServer();
+    await tx("readwrite", (s) => s.put(snap, snapshotKey(snap.deviceId)));
   } catch {
     // Quota/private-mode failures must never break the dashboard.
   }
@@ -120,8 +129,30 @@ export async function saveSnapshot(snap: DeviceSnapshot): Promise<void> {
 export async function clearSnapshot(deviceId?: string): Promise<void> {
   if (typeof indexedDB === "undefined") return;
   try {
-    if (deviceId) await tx("readwrite", (s) => s.delete(deviceId));
-    else await tx("readwrite", (s) => s.clear());
+    if (deviceId) {
+      await tx("readwrite", (s) => s.delete(snapshotKey(deviceId)));
+    } else {
+      // Sign-out: clear only the current server's snapshots, keep the other server's.
+      const prefix = `${getServer()}:`;
+      const db = await openDb();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const t = db.transaction(STORE, "readwrite");
+          const store = t.objectStore(STORE);
+          const req = store.getAllKeys();
+          req.onsuccess = () => {
+            for (const k of req.result) {
+              if (typeof k === "string" && k.startsWith(prefix)) store.delete(k);
+            }
+          };
+          req.onerror = () => reject(req.error);
+          t.oncomplete = () => resolve();
+          t.onerror = () => reject(t.error);
+        });
+      } finally {
+        db.close();
+      }
+    }
   } catch {
     // ignore
   }
