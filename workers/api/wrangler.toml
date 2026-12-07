@@ -8,6 +8,11 @@ compatibility_date = "2024-11-01"
 MESSAGES_PLAINTEXT = "0"
 # 70% of the 5M free-tier daily rows-read allowance; leaves 30% for other projects.
 D1_DAILY_READ_BUDGET = "3500000"
+# Diagnostic exemption from the read-budget guard: SM-G960U1 only, capped at
+# 500,000 guard-counted rows per UTC day (see D1_BUDGET_EXEMPT_DEVICES in
+# src/index.ts). Remove the device from this list when the test is done.
+D1_BUDGET_EXEMPT_DEVICES = "a7d858f7-b9d1-4db3-9221-20d9269bcfe0"
+D1_BUDGET_EXEMPT_CAP = "500000"
 
 # Always re-bundle the latest built dashboard before any deploy, so `wrangler deploy` on its own
 # can never ship a stale UI (build the dashboard first: pnpm --filter @andsv/dashboard build).
