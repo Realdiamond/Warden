@@ -182,6 +182,64 @@ test("legitimate repeated message with a different occurrence is kept", async ()
   assert.equal(list.events.length, 2);
 });
 
+test("unknown-chat message is re-attributed when its titled copy arrives", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const unknownAt = "2026-12-07T06:00:00.000Z";
+  const titledAt = "2026-12-07T08:00:00.000Z";
+  const unknown = { app: "com.whatsapp", text: "see you at six", conversation: "Unknown chat · 7 Dec 03:02", sender: "Unknown chat · 7 Dec 03:02", direction: "in", source: "chat", appTime: "3:02 PM" };
+  const titled = { ...unknown, conversation: "Ada", sender: "Ada" };
+  const r1 = await req("/v1/events", { method: "POST", token: deviceToken, body: { kind: "message", capturedAt: unknownAt, payload: unknown, clientId: "u-1" } });
+  assert.equal(r1.status, 201);
+  const r2 = await req("/v1/events", { method: "POST", token: deviceToken, body: { kind: "message", capturedAt: titledAt, payload: titled, clientId: "u-2" } });
+  assert.equal(r2.status, 201);
+  assert.equal((await json(r2)).deduped, true);
+  // A second re-read of the titled copy still dedups instead of inserting again.
+  const r3 = await req("/v1/events", { method: "POST", token: deviceToken, body: { kind: "message", capturedAt: titledAt, payload: titled, clientId: "u-3" } });
+  assert.equal((await json(r3)).deduped, true);
+  const list = await json(await req(`/v1/devices/${deviceId}/events?kind=message`, { token: accountToken }));
+  assert.equal(list.events.length, 1);
+  assert.equal(list.events[0].payload.conversation, "Ada");
+  assert.equal(list.events[0].payload.sender, "Ada");
+  assert.equal(list.events[0].payload.text, "see you at six");
+  // The original capture time is kept (when the message was first seen).
+  assert.equal(list.events[0].capturedAt, unknownAt);
+});
+
+test("titled message with no matching unknown row inserts normally", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const r = await req("/v1/events", { method: "POST", token: deviceToken, body: { kind: "message", capturedAt: new Date().toISOString(), payload: { app: "com.whatsapp", text: "hello", conversation: "Ada", sender: "Ada", direction: "in", source: "chat", appTime: "3:02 PM" }, clientId: "t-1" } });
+  assert.equal(r.status, 201);
+  assert.equal((await json(r)).deduped, false);
+  const list = await json(await req(`/v1/devices/${deviceId}/events?kind=message`, { token: accountToken }));
+  assert.equal(list.events.length, 1);
+  assert.equal(list.events[0].payload.conversation, "Ada");
+});
+
+test("titled message with different content does not merge into an unknown row", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const at = new Date().toISOString();
+  const unknown = { app: "com.whatsapp", text: "see you at six", conversation: "Unknown chat · 7 Dec 03:02", sender: "Unknown chat · 7 Dec 03:02", direction: "in", source: "chat", appTime: "3:02 PM" };
+  const post = (clientId, p) => req("/v1/events", { method: "POST", token: deviceToken, body: { kind: "message", capturedAt: at, payload: p, clientId } });
+  await post("m-1", unknown);
+  await post("m-2", { ...unknown, conversation: "Ada", sender: "Ada", text: "see you at seven" }); // different text
+  await post("m-3", { ...unknown, conversation: "Ada", sender: "Ada", appTime: "3:03 PM" }); // different in-app time
+  await post("m-4", { ...unknown, conversation: "Ada", sender: "Ada", occurrence: 1 }); // different occurrence
+  const list = await json(await req(`/v1/devices/${deviceId}/events?kind=message`, { token: accountToken }));
+  assert.equal(list.events.length, 4);
+  assert.equal(list.events.filter((e) => e.payload.conversation.startsWith("Unknown chat")).length, 1);
+});
+
+test("identical messages in two unknown sessions are both kept", async () => {
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const at = new Date().toISOString();
+  const base = { app: "com.whatsapp", text: "ok", direction: "in", source: "chat", appTime: "3:02 PM" };
+  const post = (clientId, conversation) => req("/v1/events", { method: "POST", token: deviceToken, body: { kind: "message", capturedAt: at, payload: { ...base, conversation, sender: conversation }, clientId } });
+  await post("k-1", "Unknown chat · 7 Dec 03:02");
+  await post("k-2", "Unknown chat · 7 Dec 04:15");
+  const list = await json(await req(`/v1/devices/${deviceId}/events?kind=message`, { token: accountToken }));
+  assert.equal(list.events.length, 2);
+});
+
 test("batch preserves unknown kind and missing timestamp, naming accepted clientIds", async () => {
   const { accountToken, deviceId, deviceToken } = await setup();
   const res = await req("/v1/events/batch", {

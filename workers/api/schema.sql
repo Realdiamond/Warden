@@ -50,7 +50,12 @@ CREATE TABLE IF NOT EXISTS events (
   -- Content fingerprint for message events (device|app|conversation|sender|direction|text|day).
   -- The accessibility reader re-reads the visible screen on every scroll/restart and re-captures
   -- the same lines; identical content within the same day is collapsed to one stored row.
-  dedup_key   TEXT
+  dedup_key   TEXT,
+  -- Content fingerprint WITHOUT the conversation name or sender, stored only on
+  -- "Unknown chat" rows: lets a later titled re-read of the same message find and
+  -- re-attribute the unknown row instead of storing a duplicate. (Live D1 predates
+  -- this column; the Worker adds it lazily on first request, see ensureContentKeyColumn.)
+  content_key TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_device_kind_time
   ON events(device_id, kind, captured_at DESC);
@@ -65,6 +70,9 @@ CREATE INDEX IF NOT EXISTS idx_events_device_received
   ON events(device_id, received_at, id);
 CREATE INDEX IF NOT EXISTS idx_events_dedup
   ON events(device_id, dedup_key) WHERE dedup_key IS NOT NULL;
+-- Unknown-chat merge lookup: a titled re-read finds its unknown row by content alone.
+CREATE INDEX IF NOT EXISTS idx_events_content_key
+  ON events(device_id, content_key) WHERE content_key IS NOT NULL;
 
 -- Watchlist: per-device names / numbers / keywords the parent collects.
 CREATE TABLE IF NOT EXISTS watch_terms (

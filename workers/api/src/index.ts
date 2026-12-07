@@ -340,6 +340,12 @@ function ensureMirrorColumn(db: D1Database) {
   mirrorColumnReady ??= db.prepare("ALTER TABLE devices ADD COLUMN mirror_destinations TEXT").run().catch(() => null);
   return mirrorColumnReady;
 }
+// Live D1 predates the unknown-chat merge key; add the column once per isolate.
+let contentKeyColumnReady: Promise<unknown> | null = null;
+function ensureContentKeyColumn(db: D1Database) {
+  contentKeyColumnReady ??= db.prepare("ALTER TABLE events ADD COLUMN content_key TEXT").run().catch(() => null);
+  return contentKeyColumnReady;
+}
 // Auto-enrollment codes table; create once per isolate (also in schema.sql).
 let enrollmentTableReady: Promise<unknown> | null = null;
 function ensureEnrollmentTable(db: D1Database) {
@@ -372,6 +378,7 @@ app.use("*", async (c, next) => {
   const rawDb = c.env.DB;
   await loadBudget(rawDb);
   await ensureMirrorColumn(rawDb);
+  await ensureContentKeyColumn(rawDb);
   await ensureEnrollmentTable(rawDb);
   const key = `${c.req.method} ${path}`;
   let exemptDeviceId = "";
@@ -916,12 +923,17 @@ async function sha256Hex(input: string): Promise<string> {
  * so chats and alerts can be queried as two separate lists. The fingerprint folds the day so the
  * reader re-reading the same visible screen is collapsed, but a genuine repeat on another day is
  * kept. Non-message kinds get no source/dedup (locations and usage are legitimately dense).
+ *
+ * The content key is the same fingerprint WITHOUT the conversation name or sender: for incoming
+ * messages the sender IS the conversation name, so neither can be part of the match. It is stored
+ * only on "Unknown chat" rows, so a later titled re-read of the same message can find the row it
+ * belongs to and re-attribute it instead of storing a duplicate.
  */
 async function messageMeta(
   deviceId: string,
   e: InEvent,
-): Promise<{ source: string | null; dedupKey: string | null }> {
-  if (e.kind !== "message") return { source: null, dedupKey: null };
+): Promise<{ source: string | null; dedupKey: string | null; contentKey: string | null }> {
+  if (e.kind !== "message") return { source: null, dedupKey: null, contentKey: null };
   const p = (e.payload ?? {}) as Record<string, unknown>;
   // "raw" is the testing-only unfiltered capture; keep it as its own source so it never mixes into
   // the chat or alert lists.
@@ -940,7 +952,16 @@ async function messageMeta(
     timeKey,
     String(p.occurrence ?? 0),
   ].join("\u0000");
-  return { source, dedupKey: await sha256Hex(parts) };
+  const contentParts = [
+    deviceId,
+    source,
+    String(p.app ?? ""),
+    String(p.direction ?? ""),
+    String(p.text ?? ""),
+    timeKey,
+    String(p.occurrence ?? 0),
+  ].join("\u0000");
+  return { source, dedupKey: await sha256Hex(parts), contentKey: await sha256Hex(contentParts) };
 }
 
 /**
@@ -964,7 +985,7 @@ async function insertEvent(
       .first<{ id: string }>();
     if (ex) return { id: ex.id, deduped: true };
   }
-  const { source, dedupKey } = await messageMeta(deviceId, e);
+  const { source, dedupKey, contentKey } = await messageMeta(deviceId, e);
   // The raw-capture study is done. Stop STORING the heavy raw stream (it was a row per screen node,
   // which is what neared the D1 daily write cap) — but ack it so the phone clears its backlog of raw
   // events without us writing any of them.
@@ -985,12 +1006,48 @@ async function insertEvent(
   const stored = encrypt
     ? await encryptJson(e.payload, env.ANDSV_ENCRYPTION_KEY)
     : JSON.stringify(e.payload ?? null);
+  // Unknown-chat merge: a message first saved under an "Unknown chat" session and later re-read
+  // with its real title would otherwise be stored twice (the dedup key includes the conversation
+  // name). If a titled chat message matches an unknown row on content alone — device, app,
+  // direction, text, in-app time, occurrence — re-attribute that row instead of inserting a
+  // duplicate. The original capture time is kept (it is when the message was first seen);
+  // received_at is bumped so incremental sync picks up the change. Only unknown rows carry a
+  // content key, so the lookup can never match a titled row from another chat.
+  const conversation = String(((e.payload ?? {}) as Record<string, unknown>).conversation ?? "");
+  if (
+    e.kind === "message" &&
+    source === "chat" &&
+    contentKey &&
+    !testing &&
+    conversation &&
+    !conversation.startsWith("Unknown chat")
+  ) {
+    try {
+      const prior = await env.DB.prepare(
+        "SELECT id FROM events WHERE device_id = ? AND content_key = ? ORDER BY received_at ASC LIMIT 1",
+      )
+        .bind(deviceId, contentKey)
+        .first<{ id: string }>();
+      if (prior) {
+        await env.DB.prepare(
+          "UPDATE events SET payload = ?, dedup_key = ?, content_key = NULL, received_at = ? WHERE id = ?",
+        )
+          .bind(stored, dedupKey, now, prior.id)
+          .run();
+        return { id: prior.id, deduped: true };
+      }
+    } catch {
+      // Column not ready yet (migration still running) — fall through to a plain insert.
+    }
+  }
   const id = crypto.randomUUID();
+  const isUnknownChat =
+    e.kind === "message" && source === "chat" && conversation.startsWith("Unknown chat");
   await env.DB.prepare(
-    `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key, content_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, deviceId, e.kind, e.capturedAt, now, stored, encrypt ? 1 : 0, e.clientId ?? null, source, dedupKey)
+    .bind(id, deviceId, e.kind, e.capturedAt, now, stored, encrypt ? 1 : 0, e.clientId ?? null, source, dedupKey, isUnknownChat ? contentKey : null)
     .run();
   return { id, deduped: false };
 }
