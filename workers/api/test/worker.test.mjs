@@ -391,8 +391,8 @@ test("D1 read budget: exempt device uploads past the guard up to its cap", async
     // Guard is tripped (budget 1): both phones are refused before any exemption.
     assert.equal((await batch(a.deviceToken, "e0")).status, 503);
     assert.equal((await batch(b.deviceToken, "e0")).status, 503);
-    // Exempt only phone A, with a tiny cap so the cap can be observed too.
-    await mf2.setOptions({ script: readFileSync(out, "utf8"), modules: true, d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" }, bindings: { ...bindings, D1_BUDGET_EXEMPT_DEVICES: a.deviceId, D1_BUDGET_EXEMPT_CAP: "10" } });
+    // Exempt only phone A, with a tiny per-device cap so the cap can be observed too.
+    await mf2.setOptions({ script: readFileSync(out, "utf8"), modules: true, d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" }, bindings: { ...bindings, D1_BUDGET_EXEMPT_DEVICES: `${a.deviceId}:10` } });
     // The guard still blocks the control phone (proves the budget state survived
     // the reload and the exemption is per-device, not a guard reset).
     assert.equal((await batch(b.deviceToken, "e1")).status, 503);

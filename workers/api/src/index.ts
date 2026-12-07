@@ -33,10 +33,11 @@ interface Env {
   D1_DAILY_READ_BUDGET?: string;
   // Single-device diagnostic exemption from the read-budget guard: comma-separated
   // device IDs whose uploads (POST /v1/events[/batch], /v1/media) are allowed past
-  // the guard, capped per UTC day by D1_BUDGET_EXEMPT_CAP (default 500,000
-  // guard-counted rows). The dashboard and every other device stay blocked while
-  // the guard is tripped. Use only to test whether one quiet phone is alive and
-  // retrying uploads; remove the device from the list when the test is done.
+  // the guard. Each entry may carry its own cap ("<id>:<rows>"); entries without
+  // one use D1_BUDGET_EXEMPT_CAP (default 500,000 guard-counted rows per UTC day).
+  // The dashboard and every other device stay blocked while the guard is tripped.
+  // Use only to test whether a quiet phone is alive and retrying uploads; remove
+  // the device from the list when the test is done.
   D1_BUDGET_EXEMPT_DEVICES?: string;
   D1_BUDGET_EXEMPT_CAP?: string;
   // Owner-signed server list override (JSON from tools/owner-server-list.mjs).
@@ -163,33 +164,43 @@ const readBudget = (env: Env) => {
   return Number.isFinite(n) && n > 0 ? n : 3_500_000;
 };
 // Devices exempted from the guard (see Env), and their shared per-day cap in
-// guard-counted rows. The cap is tracked in the same d1_read_budget table under
-// a "<utc-day>:exempt" key, so it resets with the daily budget.
-const exemptDevices = (env: Env) =>
-  (env.D1_BUDGET_EXEMPT_DEVICES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-const exemptCap = (env: Env) => {
-  const n = parseInt(env.D1_BUDGET_EXEMPT_CAP ?? "", 10);
-  return Number.isFinite(n) && n > 0 ? n : 500_000;
+// guard-counted rows. The cap is tracked per device in the same d1_read_budget
+// table under a "<utc-day>:exempt:<device-id>" key, so it resets with the
+// daily budget. Each list entry is a device ID, optionally with its own cap
+// ("<id>:<rows>"); entries without one use D1_BUDGET_EXEMPT_CAP.
+const exemptCaps = (env: Env): Map<string, number> => {
+  const fallback = (() => {
+    const n = parseInt(env.D1_BUDGET_EXEMPT_CAP ?? "", 10);
+    return Number.isFinite(n) && n > 0 ? n : 500_000;
+  })();
+  const out = new Map<string, number>();
+  for (const entry of (env.D1_BUDGET_EXEMPT_DEVICES ?? "").split(",")) {
+    const [id, cap] = entry.split(":").map((s) => s.trim());
+    if (!id) continue;
+    const n = parseInt(cap ?? "", 10);
+    out.set(id, Number.isFinite(n) && n > 0 ? n : fallback);
+  }
+  return out;
 };
-const exemptDayKey = (day: string) => `${day}:exempt`;
-async function exemptUsage(db: D1Database): Promise<number> {
+const exemptDayKey = (day: string, deviceId: string) => `${day}:exempt:${deviceId}`;
+async function exemptUsage(db: D1Database, deviceId: string): Promise<number> {
   try {
     const row = await db
       .prepare("SELECT rows_read FROM d1_read_budget WHERE day = ?")
-      .bind(exemptDayKey(utcDay()))
+      .bind(exemptDayKey(utcDay(), deviceId))
       .first<{ rows_read: number }>();
     return row?.rows_read ?? 0;
   } catch {
     return 0;
   }
 }
-async function recordExemptUsage(db: D1Database, used: number) {
+async function recordExemptUsage(db: D1Database, deviceId: string, used: number) {
   try {
     await db
       .prepare(
         "INSERT INTO d1_read_budget (day, rows_read) VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET rows_read = MAX(rows_read, excluded.rows_read)",
       )
-      .bind(exemptDayKey(utcDay()), used)
+      .bind(exemptDayKey(utcDay(), deviceId), used)
       .run();
   } catch {
     /* best effort */
@@ -204,26 +215,27 @@ async function recordExemptUsage(db: D1Database, used: number) {
 async function exemptUploadAllowance(
   c: { req: { url: string; method: string; header: (n: string) => string | undefined }; env: Env },
   rawDb: D1Database,
-): Promise<{ allowed: boolean; used: number }> {
+): Promise<{ allowed: boolean; used: number; deviceId: string; cap: number }> {
   const path = new URL(c.req.url).pathname;
   if (
     c.req.method !== "POST" ||
     (path !== "/v1/events" && path !== "/v1/events/batch" && path !== "/v1/media")
   ) {
-    return { allowed: false, used: 0 };
+    return { allowed: false, used: 0, deviceId: "", cap: 0 };
   }
-  const list = exemptDevices(c.env);
-  if (list.length === 0) return { allowed: false, used: 0 };
+  const list = exemptCaps(c.env);
+  if (list.size === 0) return { allowed: false, used: 0, deviceId: "", cap: 0 };
   const token = bearer(c.req.header("authorization"));
-  if (!token) return { allowed: false, used: 0 };
+  if (!token) return { allowed: false, used: 0, deviceId: "", cap: 0 };
   const row = await rawDb
     .prepare("SELECT id FROM devices WHERE device_token_hash = ?")
     .bind(await hashToken(token))
     .first<{ id: string }>();
-  if (!row || !list.includes(row.id)) return { allowed: false, used: 0 };
-  const used = await exemptUsage(rawDb);
-  if (used >= exemptCap(c.env)) return { allowed: false, used };
-  return { allowed: true, used };
+  if (!row || !list.has(row.id)) return { allowed: false, used: 0, deviceId: "", cap: 0 };
+  const cap = list.get(row.id)!;
+  const used = await exemptUsage(rawDb, row.id);
+  if (used >= cap) return { allowed: false, used, deviceId: row.id, cap };
+  return { allowed: true, used, deviceId: row.id, cap };
 }
 function countMeta(r: unknown) {
   const m = (r as { meta?: { rows_read?: number } } | null)?.meta;
@@ -313,14 +325,14 @@ app.use("*", async (c, next) => {
   await ensureMirrorColumn(rawDb);
   await ensureEnrollmentTable(rawDb);
   const key = `${c.req.method} ${path}`;
-  let exempt = false;
+  let exemptDeviceId = "";
   let exemptUsed = 0;
   if (GUARDED.some((re) => re.test(key)) && budgetState.rows >= readBudget(c.env)) {
     const allowance = await exemptUploadAllowance(c, rawDb);
     if (!allowance.allowed) {
       return c.json({ error: "d1_budget_reached", retryAfter: nextUtcMidnight() }, 503);
     }
-    exempt = true;
+    exemptDeviceId = allowance.deviceId;
     exemptUsed = allowance.used;
   }
   const rowsBefore = budgetState.rows;
@@ -329,7 +341,9 @@ app.use("*", async (c, next) => {
   c.env.DB = rawDb;
   // Charge this request's counted rows against the exemption's daily cap, so
   // one exempt device cannot burn the account-wide allowance unchecked.
-  if (exempt) await recordExemptUsage(rawDb, exemptUsed + (budgetState.rows - rowsBefore));
+  if (exemptDeviceId) {
+    await recordExemptUsage(rawDb, exemptDeviceId, exemptUsed + (budgetState.rows - rowsBefore));
+  }
   await persistBudget(rawDb, budgetState.rows >= readBudget(c.env));
 });
 
