@@ -487,7 +487,7 @@ class ChatReaderService : AccessibilityService() {
         // DIAGNOSTIC ONLY: when true, a title miss also logs the nodes in the toolbar band
         // (text, view id, class, position) to the diagnostics log, so the real title node can
         // be found. Off in the product build; enabled only in the separate diagnostic build.
-        const val DIAG_TITLE_DUMP = false
+        const val DIAG_TITLE_DUMP = true
 
         private val MESSAGING_APPS = setOf(
             "com.whatsapp",                // WhatsApp
