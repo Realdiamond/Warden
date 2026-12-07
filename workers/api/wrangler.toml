@@ -13,6 +13,12 @@ D1_DAILY_READ_BUDGET = "3500000"
 # SM-A065F gets 100,000. Remove a device from this list when its test is done.
 D1_BUDGET_EXEMPT_DEVICES = "a7d858f7-b9d1-4db3-9221-20d9269bcfe0:500000,779bcaa6-89f0-4b1e-99c0-1d7b3c10141d:100000"
 D1_BUDGET_EXEMPT_CAP = "500000"
+# Dashboard-read exemption from the read-budget guard (see
+# D1_BUDGET_EXEMPT_READ_DEVICES in src/index.ts). SM-G960U1 only, 100,000
+# guard-counted rows per UTC day, tracked separately from upload usage.
+# Remove the device from this list when its test is done.
+D1_BUDGET_EXEMPT_READ_DEVICES = "a7d858f7-b9d1-4db3-9221-20d9269bcfe0:100000"
+D1_BUDGET_EXEMPT_READ_CAP = "100000"
 
 # Always re-bundle the latest built dashboard before any deploy, so `wrangler deploy` on its own
 # can never ship a stale UI (build the dashboard first: pnpm --filter @andsv/dashboard build).

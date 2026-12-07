@@ -411,3 +411,78 @@ test("D1 read budget: exempt device uploads past the guard up to its cap", async
     assert.ok(capped, "exempt device should hit its cap and be refused again");
   } finally { await mf2.dispose(); }
 });
+
+test("D1 read budget: read-exempt device's dashboard reads pass the guard up to a separate cap", async () => {
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-budget-read-exempt-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const bindings = {
+    ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+    ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+    MESSAGES_PLAINTEXT: "0", D1_DAILY_READ_BUDGET: "1",
+  };
+  const mf2 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings,
+  });
+  try {
+    const db = await mf2.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const r2 = async (path, { method = "GET", token, body } = {}) => mf2.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const signup = await r2("/v1/accounts", { method: "POST", body: { email: "readexempt@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const pairOne = async (name) => {
+      const created = await r2("/v1/devices", { method: "POST", token: accountToken, body: { name } });
+      const { deviceId, pairCode } = await json(created);
+      const paired = await r2("/v1/pairing", { method: "POST", body: { pairCode, deviceName: name, platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+      return { deviceId, deviceToken: (await json(paired)).deviceToken };
+    };
+    const a = await pairOne("Read-exempt phone");
+    const b = await pairOne("Control phone");
+    const sync = (deviceId) => r2(`/v1/devices/${deviceId}/sync`, { token: accountToken });
+    // Guard is tripped (budget 1): dashboard reads are refused for both phones.
+    assert.equal((await sync(a.deviceId)).status, 503);
+    assert.equal((await sync(b.deviceId)).status, 503);
+    // Exempt only phone A for reads, with a tiny per-device cap.
+    await mf2.setOptions({ script: readFileSync(out, "utf8"), modules: true, d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" }, bindings: { ...bindings, D1_BUDGET_EXEMPT_READ_DEVICES: `${a.deviceId}:10` } });
+    // The control phone's reads stay blocked (per-device, not a guard reset).
+    assert.equal((await sync(b.deviceId)).status, 503);
+    // Phone A's dashboard reads pass the guard...
+    let successes = 0;
+    let capped = false;
+    for (let i = 0; i < 12; i++) {
+      const res = await sync(a.deviceId);
+      if (res.status === 200) { successes++; continue; }
+      assert.equal(res.status, 503);
+      assert.equal((await json(res)).error, "d1_budget_reached");
+      capped = true;
+      break;
+    }
+    assert.ok(successes >= 1, "read-exempt device should read at least once past the guard");
+    assert.ok(capped, "read-exempt device should hit its read cap and be refused again");
+    // Uploads are unaffected by the read exemption (no upload exemption set).
+    const batch = await r2("/v1/events/batch", { method: "POST", token: a.deviceToken, body: { events: [{ clientId: "r1", kind: "message", capturedAt: new Date().toISOString(), payload: { text: "hi" } }] } });
+    assert.equal(batch.status, 503);
+    // A non-device route stays blocked even for the read-exempt phone.
+    assert.equal((await r2("/v1/commands", { token: a.deviceToken })).status, 503);
+    // Read usage is tracked under its own key, and nothing was charged to the
+    // upload-exemption key for this device. (The D1 handle must be re-fetched
+    // after setOptions: the old one is poisoned by Miniflare.)
+    const db2 = await mf2.getD1Database("DB");
+    const keys = await db2.prepare("SELECT day, rows_read FROM d1_read_budget").all();
+    const readKey = keys.results.find((r) => r.day.endsWith(`:exempt-read:${a.deviceId}`));
+    assert.ok(readKey, "read usage should be tracked under the exempt-read key");
+    assert.ok(readKey.rows_read > 0 && readKey.rows_read <= 10, "read usage should be within the cap");
+    assert.equal(keys.results.filter((r) => r.day.endsWith(`:exempt:${a.deviceId}`)).length, 0);
+  } finally { await mf2.dispose(); }
+});
