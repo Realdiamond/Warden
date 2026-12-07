@@ -31,11 +31,24 @@ import java.util.Collections
  *
  * This is best-effort and depends on each app's on-screen layout; it may need tuning per app
  * version. Reported as `message` events with source "chat".
+ *
+ * When the conversation title cannot be found, the screen is NOT thrown away: if it looks like
+ * an open conversation (a message composer at the bottom of the screen), the lines are saved
+ * under an "Unknown chat" session instead (see [UnknownChatSessions]). A missing title used to
+ * discard a whole night of chats; unknown is always better than lost, and never guessed — an
+ * untitled capture is never filed under the last known title.
  */
 class ChatReaderService : AccessibilityService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var store: Store
+
+    // Sessions for untitled captures (see UnknownChatSessions): one label per continuous
+    // stretch of title-less reading, so two chats never share a pile.
+    private val unknownSessions = UnknownChatSessions()
+    // Whether the screen currently being read has a message composer at the bottom — the
+    // signal that it is an open conversation, not a chat list or feed. Set by collectLines.
+    private var composerOnScreen = false
 
     // Bounded LRU of recently reported message fingerprints, to avoid re-sending the same visible
     // messages on every scroll/update.
@@ -213,29 +226,37 @@ class ChatReaderService : AccessibilityService() {
                 }
                 return
             }
-            val chatName: String?
+            var chatName: String?
             val lines = ArrayList<Line>()
+            var isUnknown = false
             try {
                 val winBounds = Rect()
                 root.getBoundsInScreen(winBounds)
                 val midX = if (winBounds.width() > 0) winBounds.centerX() else 540
+                composerOnScreen = false
                 collectLines(root, winBounds, lines)
                 // The conversation name: the exact title view-id, else (if the app changed its ids)
                 // the topmost short label on screen, which is the contact name in the toolbar.
-                // Only capture when we're inside an open conversation (we found its name). No name
-                // means we're on a chat list, a feed, a profile or settings — not messages. This is
-                // the single rule that separated every real message from every piece of junk in the
-                // test data (real messages always had a conversation name; junk never did).
-                chatName = extractTitle(root, pkg) ?: topTitle(lines, winBounds)
-                if (chatName.isNullOrBlank()) {
-                    // In a messaging app with visible text but no readable conversation title — the
-                    // symptom of the chat-capture bug. Log it (throttled) so it's diagnosable.
+                val foundTitle = extractTitle(root, pkg) ?: topTitle(lines, winBounds)
+                chatName = foundTitle
+                isUnknown = foundTitle.isNullOrBlank()
+                if (isUnknown) {
+                    // No readable conversation title — but the screen may still be an open
+                    // conversation, and dropping it is how a whole night of chats was lost.
+                    // Log it (throttled) so it stays diagnosable, then save the lines under
+                    // an "Unknown chat" session instead of throwing them away — unless the
+                    // screen has no message composer, which means it is a chat list, a feed
+                    // or settings, whose rows are not messages.
                     val now = System.currentTimeMillis()
                     if (lines.size > 3 && now - lastTitleMissMs > 60_000) {
                         lastTitleMissMs = now
                         Diag.log(applicationContext, "chat", "in $pkg but no conversation title (${lines.size} lines on screen)")
+                        if (DIAG_TITLE_DUMP) dumpTitleArea(root, pkg, winBounds)
                     }
-                    return
+                    if (!UnknownChatSessions.shouldSaveUnknown(composerOnScreen, lines.size)) {
+                        return
+                    }
+                    chatName = unknownSessions.labelFor(pkg, now)
                 }
             } finally {
                 try {
@@ -244,6 +265,7 @@ class ChatReaderService : AccessibilityService() {
                 }
             }
             if (lines.isEmpty()) return
+            val name = chatName ?: return
 
             // The on-screen time labels ("12:43 p.m.", "Yesterday 1:47 PM"), handled separately so
             // each can be paired to the message it belongs to instead of being captured as a message.
@@ -256,7 +278,7 @@ class ChatReaderService : AccessibilityService() {
             synchronized(recent) {
                 for (l in lines) {
                     if (l.isTime) continue
-                    if (l.text == chatName || l.text.length > 1000 || NOISE.matches(l.text)) continue
+                    if (l.text == name || l.text.length > 1000 || NOISE.matches(l.text)) continue
                     // Pair the message with the nearest time label at or just below it, same side —
                     // that is the message's own in-app timestamp.
                     val appTime = times
@@ -265,8 +287,11 @@ class ChatReaderService : AccessibilityService() {
                         ?.text
                     // Dedup key folds in the in-app time, so a re-read of the same message (even the
                     // accessibility tree's duplicated node) is sent once. This is the secure rule:
-                    // same text + same in-app time + same chat = the same message.
-                    val baseKey = "$pkg|$chatName|${l.direction}|${l.key}|${appTime ?: ""}"
+                    // same text + same in-app time + same chat = the same message. Untitled lines
+                    // use a fixed placeholder instead of the session label, so the same screen
+                    // re-read after a session rolls over is not sent twice.
+                    val keyChat = if (isUnknown) UnknownChatSessions.UNKNOWN_KEY else name
+                    val baseKey = UnknownChatSessions.dedupBaseKey(pkg, keyChat, l.direction, l.key, appTime)
                     val occurrence = seenOnScreen.getOrDefault(baseKey, 0)
                     seenOnScreen[baseKey] = occurrence + 1
                     if (recent.add("$baseKey#$occurrence")) fresh.add(Triple(l, appTime, occurrence))
@@ -277,10 +302,10 @@ class ChatReaderService : AccessibilityService() {
             lastCaptureAtMs = System.currentTimeMillis()
             scope.launch {
                 for ((l, appTime, occurrence) in fresh) {
-                    val sender = if (l.direction == "out") "You" else chatName
+                    val sender = if (l.direction == "out") "You" else name
                     EventSink.message(
                         applicationContext, pkg, sender, l.text, Instant.now().toString(),
-                        source = "chat", direction = l.direction, conversation = chatName,
+                        source = "chat", direction = l.direction, conversation = name,
                         appTime = appTime, occurrence = occurrence,
                     )
                 }
@@ -327,6 +352,44 @@ class ChatReaderService : AccessibilityService() {
     }
 
     /**
+     * Diagnostic only (DIAG_TITLE_DUMP): log the nodes in the toolbar band so the real title
+     * node can be found. The full raw stream is no longer stored server-side (the Worker acks
+     * it without writing, to keep the D1 write budget), so this compact dump through the
+     * diagnostics log is the working channel — the lines land in the next status report and
+     * show in the dashboard Diagnostics panel. Kept to the toolbar band and a few lines, and
+     * only text the title itself would carry (a contact name), never message content.
+     */
+    private fun dumpTitleArea(root: AccessibilityNodeInfo, pkg: String, win: Rect) {
+        val cut = win.top + (win.height() * 0.10).toInt()
+        val lines = ArrayList<String>()
+        collectTitleNodes(root, cut, lines)
+        for (l in lines.take(6)) {
+            Diag.log(applicationContext, "rawtitle", "[$pkg] $l")
+        }
+    }
+
+    private fun collectTitleNodes(node: AccessibilityNodeInfo?, cut: Int, out: MutableList<String>) {
+        if (node == null) return
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        if (r.top <= cut) {
+            val text = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val id = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
+            val cls = node.className?.toString()?.substringAfterLast('.').orEmpty()
+            val shown = text.ifEmpty { desc }
+            if (shown.isNotEmpty() || id.isNotEmpty()) {
+                out.add("y=${r.top} \"${shown.take(40)}\" $id $cls".trim())
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i)
+            collectTitleNodes(child, cut, out)
+            child?.recycle()
+        }
+    }
+
+    /**
      * Walk the tree. For each leaf TextView, capture its text and which side of the screen it sits
      * on. For media elements (recognised by content description), capture a labelled placeholder.
      */
@@ -337,6 +400,12 @@ class ChatReaderService : AccessibilityService() {
         val desc = node.contentDescription?.toString()?.trim()
         val r = Rect()
         node.getBoundsInScreen(r)
+        // A message composer sits at the bottom of an open conversation (the chat list's
+        // search box is at the top, so it does not count). This is what tells an untitled
+        // conversation screen apart from a list or feed.
+        if (isEditable && r.top > win.top + (win.height() * 0.6).toInt()) {
+            composerOnScreen = true
+        }
         // Side by edge gaps, not centre: a long incoming bubble stretches past the centre but its
         // left gap is still the small one; a long outgoing bubble's right gap is the small one.
         val leftGap = r.left - win.left
@@ -410,8 +479,15 @@ class ChatReaderService : AccessibilityService() {
 
         // TESTING ONLY: when true, the reader sends every on-screen text node unfiltered (see the
         // RAW CAPTURE block above) instead of the normal filtered message capture. Set false for
-        // the real product build.
+        // the real product build. Note the server no longer stores this stream (it acks the
+        // events without writing them), so flipping this on its own shows nothing anywhere —
+        // use DIAG_TITLE_DUMP for diagnosis instead.
         const val RAW_CAPTURE = false
+
+        // DIAGNOSTIC ONLY: when true, a title miss also logs the nodes in the toolbar band
+        // (text, view id, class, position) to the diagnostics log, so the real title node can
+        // be found. Off in the product build; enabled only in the separate diagnostic build.
+        const val DIAG_TITLE_DUMP = false
 
         private val MESSAGING_APPS = setOf(
             "com.whatsapp",                // WhatsApp
