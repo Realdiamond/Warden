@@ -19,6 +19,11 @@ D1_BUDGET_EXEMPT_CAP = "500000"
 # Remove the device from this list when its test is done.
 D1_BUDGET_EXEMPT_READ_DEVICES = "a7d858f7-b9d1-4db3-9221-20d9269bcfe0:100000"
 D1_BUDGET_EXEMPT_READ_CAP = "100000"
+# Temporary kill-switch for dashboard reads (D1 budget emergency, 2026-12-07):
+# "1" refuses every dashboard GET read with 503 so the day's rows-read budget
+# is spent only on phone uploads. Set to "0" (or remove) and redeploy to
+# re-enable dashboard reads.
+DASHBOARD_READS_BLOCKED = "1"
 
 # Always re-bundle the latest built dashboard before any deploy, so `wrangler deploy` on its own
 # can never ship a stale UI (build the dashboard first: pnpm --filter @andsv/dashboard build).

@@ -51,6 +51,14 @@ interface Env {
   // write route stay blocked while the guard is tripped.
   D1_BUDGET_EXEMPT_READ_DEVICES?: string;
   D1_BUDGET_EXEMPT_READ_CAP?: string;
+  // Temporary kill-switch for dashboard reads (D1 budget emergency): "1"
+  // refuses every account-authenticated dashboard GET read with 503 before
+  // touching D1, so the day's rows-read budget is spent only on phone
+  // uploads. It wins over the dashboard-read exemption above. It never
+  // touches phone routes (uploads, rules/commands GETs, stream source) or
+  // the signed server list. Re-enable by setting it to "0" (or removing
+  // it) and redeploying.
+  DASHBOARD_READS_BLOCKED?: string;
   // Owner-signed server list override (JSON from tools/owner-server-list.mjs).
   // Unset/invalid = bundled v1. Clients verify the signature, so a bad value
   // here cannot redirect phones to an unsigned server.
@@ -271,6 +279,16 @@ const READ_DEVICE_ROUTES = [
   /^\/v1\/devices\/([^/]+)\/(events|sync|watch-matches)$/,
   /^\/v1\/devices\/([^/]+)\/media\/[^/]+$/,
 ];
+// Dashboard read routes blocked by the DASHBOARD_READS_BLOCKED kill-switch:
+// the devices list/detail, all device-scoped reads, and the live stream
+// viewer (account-authenticated). The phone-side stream source is a separate
+// route and is never blocked.
+const DASHBOARD_READ_ROUTES = [
+  /^\/v1\/devices(\/[^/]+)?$/,
+  /^\/v1\/devices\/[^/]+\/(events|sync|watch-matches|watch-terms|geofences)$/,
+  /^\/v1\/devices\/[^/]+\/media\/[^/]+$/,
+  /^\/v1\/stream\/viewer$/,
+];
 async function exemptReadAllowance(
   c: { req: { url: string; method: string }; env: Env },
   rawDb: D1Database,
@@ -375,6 +393,14 @@ app.use("*", async (c, next) => {
   // The signed server list must never be blocked by the D1 budget guard (or a
   // D1 outage): it is served from config/bundled constant, no DB touch at all.
   if (c.req.method === "GET" && path === "/v1/server-list") return next();
+  // Dashboard-read kill-switch (D1 budget emergency): refuse before any D1
+  // touch — no budget load, no lazy migrations — so a blocked read costs
+  // zero rows. Wins over the read exemption below; phone routes never match
+  // these patterns.
+  if (c.env.DASHBOARD_READS_BLOCKED === "1" && c.req.method === "GET" &&
+      DASHBOARD_READ_ROUTES.some((re) => re.test(path))) {
+    return c.json({ error: "dashboard_reads_blocked", retryAfter: nextUtcMidnight() }, 503);
+  }
   const rawDb = c.env.DB;
   await loadBudget(rawDb);
   await ensureMirrorColumn(rawDb);
