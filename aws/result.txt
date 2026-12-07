@@ -1,5 +1,5 @@
 {
     "Status": "Success",
-    "Output": "events {\"c\":443}\nmedia {\"c\":0}\nkinds [{\"kind\":\"app_usage\",\"c\":62},{\"kind\":\"call\",\"c\":153},{\"kind\":\"location\",\"c\":21},{\"kind\":\"message\",\"c\":183},{\"kind\":\"status\",\"c\":24}]\ndevices [{\"id\":\"a9df08ce-2b81-4869-84d2-2f108aadd1b5\",\"name\":\"AWS sync test\"},{\"id\":\"2d69b1b7-867b-473a-91d3-5b0525797324\",\"name\":\"SM-A065F\"}]\nlatest-media []\n",
-    "Error": "(node:31085) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    "Output": "devices [{\"id\":\"a9df08ce-2b81-4869-84d2-2f108aadd1b5\",\"name\":\"AWS sync test\",\"app_version\":\"test\",\"last_seen_at\":\"2026-12-06T17:14:52.628Z\"},{\"id\":\"2d69b1b7-867b-473a-91d3-5b0525797324\",\"name\":\"SM-A065F\",\"app_version\":\"0.8.21\",\"last_seen_at\":\"2026-12-07T02:35:29.293Z\"}]\ng960 undefined\n",
+    "Error": "(node:44911) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
 }
