@@ -364,6 +364,26 @@ function ensureContentKeyColumn(db: D1Database) {
   contentKeyColumnReady ??= db.prepare("ALTER TABLE events ADD COLUMN content_key TEXT").run().catch(() => null);
   return contentKeyColumnReady;
 }
+// Live D1 also predates the index on that column, so the merge lookup scanned
+// the device's rows on every titled message upload — which is what burned the
+// D1 daily read budget. Create it once per isolate, after the column it covers
+// (same definition as schema.sql). A failed attempt clears the cache so a later
+// request retries, e.g. while D1 is over its daily limit.
+let contentKeyIndexReady: Promise<unknown> | null = null;
+function ensureContentKeyIndex(db: D1Database) {
+  contentKeyIndexReady ??= ensureContentKeyColumn(db)
+    .then(() =>
+      db
+        .prepare(
+          "CREATE INDEX IF NOT EXISTS idx_events_content_key ON events(device_id, content_key) WHERE content_key IS NOT NULL",
+        )
+        .run(),
+    )
+    .catch(() => {
+      contentKeyIndexReady = null;
+    });
+  return contentKeyIndexReady;
+}
 // Auto-enrollment codes table; create once per isolate (also in schema.sql).
 let enrollmentTableReady: Promise<unknown> | null = null;
 function ensureEnrollmentTable(db: D1Database) {
@@ -405,6 +425,7 @@ app.use("*", async (c, next) => {
   await loadBudget(rawDb);
   await ensureMirrorColumn(rawDb);
   await ensureContentKeyColumn(rawDb);
+  await ensureContentKeyIndex(rawDb);
   await ensureEnrollmentTable(rawDb);
   const key = `${c.req.method} ${path}`;
   let exemptDeviceId = "";

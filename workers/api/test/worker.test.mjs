@@ -240,6 +240,61 @@ test("identical messages in two unknown sessions are both kept", async () => {
   assert.equal(list.events.length, 2);
 });
 
+test("lazy migration creates the content_key column and index on a database that predates them", async () => {
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-content-key-index-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const mf3 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings: {
+      ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+      ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      MESSAGES_PLAINTEXT: "0",
+    },
+  });
+  try {
+    const db = await mf3.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    // Simulate live D1 before the merge: no content_key column, no index.
+    await db.exec("DROP INDEX IF EXISTS idx_events_content_key");
+    await db.exec("ALTER TABLE events DROP COLUMN content_key");
+    const r3 = async (path, { method = "GET", token, body } = {}) => mf3.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    // The first request runs the lazy migrations.
+    const signup = await r3("/v1/accounts", { method: "POST", body: { email: "ckindex@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const cols = await db.prepare("PRAGMA table_info(events)").all();
+    assert.ok(cols.results.some((c) => c.name === "content_key"), "content_key column should be created lazily");
+    const idx = await db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_events_content_key'").first();
+    assert.ok(idx, "content_key index should be created lazily");
+    assert.match(idx.sql, /ON events\(device_id, content_key\) WHERE content_key IS NOT NULL/);
+    // And the merge lookup works against the lazily-created index.
+    const accountToken = (await json(signup)).token;
+    const created = await r3("/v1/devices", { method: "POST", token: accountToken, body: { name: "Index phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r3("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Index phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    const at = new Date().toISOString();
+    const unknown = { app: "com.whatsapp", text: "see you at six", conversation: "Unknown chat · 7 Dec 03:02", sender: "Unknown chat · 7 Dec 03:02", direction: "in", source: "chat", appTime: "3:02 PM" };
+    const r1 = await r3("/v1/events", { method: "POST", token: deviceToken, body: { kind: "message", capturedAt: at, payload: unknown, clientId: "i-1" } });
+    assert.equal(r1.status, 201);
+    const r2 = await r3("/v1/events", { method: "POST", token: deviceToken, body: { kind: "message", capturedAt: at, payload: { ...unknown, conversation: "Ada", sender: "Ada" }, clientId: "i-2" } });
+    assert.equal(r2.status, 201);
+    assert.equal((await json(r2)).deduped, true);
+    const list = await json(await r3(`/v1/devices/${deviceId}/events?kind=message`, { token: accountToken }));
+    assert.equal(list.events.length, 1);
+    assert.equal(list.events[0].payload.conversation, "Ada");
+  } finally { await mf3.dispose(); }
+});
+
 test("batch preserves unknown kind and missing timestamp, naming accepted clientIds", async () => {
   const { accountToken, deviceId, deviceToken } = await setup();
   const res = await req("/v1/events/batch", {
