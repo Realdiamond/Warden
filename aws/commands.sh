@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# re-check for G on AWS after confirmed install (2026-12-08 ~07:21 WAT)
+# re-check for G on AWS after confirmed install (2026-12-08 ~07:53 WAT, 15-min watchdog test)
 set -euo pipefail
 cat > /tmp/aws_check.js <<'JS'
 const {DatabaseSync}=require("node:sqlite");
