@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "all_devices [{\"id\":\"a9df08ce-2b81-4869-84d2-2f108aadd1b5\",\"name\":\"AWS sync test\",\"last_seen_at\":\"2026-12-06T17:14:52.628Z\"},{\"id\":\"2d69b1b7-867b-473a-91d3-5b0525797324\",\"name\":\"SM-A065F\",\"last_seen_at\":\"2026-12-08T06:09:02.966Z\"}]\ng_device undefined\n"
+    "Output": "all_devices [{\"id\":\"a9df08ce-2b81-4869-84d2-2f108aadd1b5\",\"name\":\"AWS sync test\",\"last_seen_at\":\"2026-12-06T17:14:52.628Z\"},{\"id\":\"2d69b1b7-867b-473a-91d3-5b0525797324\",\"name\":\"SM-A065F\",\"last_seen_at\":\"2026-12-08T06:20:41.490Z\"}]\ng_device undefined\n"
 }
