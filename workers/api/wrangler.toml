@@ -6,9 +6,9 @@ compatibility_date = "2024-11-01"
 # restored now. Location/call are always encrypted regardless.
 [vars]
 MESSAGES_PLAINTEXT = "0"
-# 50% of the 5M free-tier daily rows-read allowance; leaves 50% for other projects
-# and headroom, so the guard pauses uploads well before the hard limit.
-D1_DAILY_READ_BUDGET = "2500000"
+# 30% of the 5M free-tier daily rows-read allowance; leaves 70% for other projects,
+# debugging and headroom, so the guard pauses uploads well before the hard limit.
+D1_DAILY_READ_BUDGET = "1500000"
 # Diagnostic exemption from the read-budget guard (see D1_BUDGET_EXEMPT_DEVICES in
 # src/index.ts). SM-G960U1 only, 500,000 guard-counted rows per UTC day.
 # SM-A065F was removed 2026-12-09 so Cloudflare uploads are G-only after the
