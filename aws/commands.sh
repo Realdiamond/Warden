@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# second re-check for G on AWS after 0.8.22 install (2026-12-08 ~08:10 WAT, 15-min watchdog should have fired by now)
+# AWS sync check after Dec 9 reset (2026-12-09 ~05:55 WAT): is G enrolled on AWS yet, and is A still sending?
 set -euo pipefail
 cat > /tmp/aws_check.js <<'JS'
 const {DatabaseSync}=require("node:sqlite");
