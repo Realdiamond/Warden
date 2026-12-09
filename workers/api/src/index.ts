@@ -1070,11 +1070,16 @@ async function insertEvent(
     !conversation.startsWith("Unknown chat")
   ) {
     try {
-      const prior = await env.DB.prepare(
+      // .all(), not .first(): the guard counts this lookup from meta.rows_read,
+      // and .first() exposes no meta, so it counted as 1 row even when the
+      // lookup scanned the device's whole table — which is how the daily
+      // budget burned through on 2026-12-09 while the guard never tripped.
+      const found = await env.DB.prepare(
         "SELECT id FROM events WHERE device_id = ? AND content_key = ? ORDER BY received_at ASC LIMIT 1",
       )
         .bind(deviceId, contentKey)
-        .first<{ id: string }>();
+        .all<{ id: string }>();
+      const prior = found.results[0];
       if (prior) {
         await env.DB.prepare(
           "UPDATE events SET payload = ?, dedup_key = ?, content_key = NULL, received_at = ? WHERE id = ?",
