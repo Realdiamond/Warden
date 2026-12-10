@@ -678,6 +678,76 @@ test("D1 read budget: dashboard-reads kill-switch blocks all dashboard reads, ph
   } finally { await mf2.dispose(); }
 });
 
+test("D1 traffic freeze: every guarded route is refused before touching D1", async () => {
+  // Freeze for debugging (2026-12-10): when D1_TRAFFIC_BLOCKED is "1", no
+  // upload, download, send or receive reaches D1. The freeze refuses
+  // before any D1 touch (no budget load, no lazy migrations), so a frozen
+  // request costs zero rows, and it wins over the device exemptions.
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-frozen-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const bindings = {
+    ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+    ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+    MESSAGES_PLAINTEXT: "0", D1_DAILY_READ_BUDGET: "3500000",
+  };
+  const mf2 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings: {
+      ...bindings,
+      DASHBOARD_READS_BLOCKED: "0",
+      D1_TRAFFIC_BLOCKED: "1",
+      D1_BUDGET_EXEMPT_DEVICES: "placeholder:10",
+      D1_BUDGET_EXEMPT_READ_DEVICES: "placeholder:10",
+    },
+  });
+  try {
+    const db = await mf2.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const r2 = async (path, { method = "GET", token, body } = {}) => mf2.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    // Signup, device creation and pairing are not guarded routes, so setup
+    // works even with the freeze on.
+    const signup = await r2("/v1/accounts", { method: "POST", body: { email: "frozen@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const created = await r2("/v1/devices", { method: "POST", token: accountToken, body: { name: "Frozen phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r2("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Frozen phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    // Point the upload exemption at the real device, so the freeze winning
+    // over it is proven, not assumed.
+    await mf2.setOptions({ script: readFileSync(out, "utf8"), modules: true, d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" }, bindings: { ...bindings, DASHBOARD_READS_BLOCKED: "0", D1_TRAFFIC_BLOCKED: "1", D1_BUDGET_EXEMPT_DEVICES: `${deviceId}:10`, D1_BUDGET_EXEMPT_READ_DEVICES: `${deviceId}:10` } });
+    const frozen = async (res) => {
+      assert.equal(res.status, 503);
+      assert.equal((await json(res)).error, "d1_traffic_blocked");
+    };
+    // Uploads are refused, even for the upload-exempt device.
+    await frozen(await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: [{ clientId: "frz1", kind: "message", capturedAt: new Date().toISOString(), payload: { text: "hi" } }] } }));
+    await frozen(await r2("/v1/events", { method: "POST", token: deviceToken, body: { clientId: "frz2", kind: "message", capturedAt: new Date().toISOString(), payload: { text: "hi" } } }));
+    // Device reads and the phone's own commands/rules GETs are refused too.
+    await frozen(await r2(`/v1/devices/${deviceId}/sync`, { token: accountToken }));
+    await frozen(await r2(`/v1/devices/${deviceId}/events`, { token: accountToken }));
+    await frozen(await r2("/v1/rules", { token: deviceToken }));
+    await frozen(await r2("/v1/commands", { token: deviceToken }));
+    // Health and the signed server list stay up.
+    assert.equal((await r2("/health")).status, 200);
+    assert.equal((await r2("/v1/server-list")).status, 200);
+    // Flip the flag off: the upload goes through again.
+    await mf2.setOptions({ script: readFileSync(out, "utf8"), modules: true, d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" }, bindings: { ...bindings, DASHBOARD_READS_BLOCKED: "0", D1_TRAFFIC_BLOCKED: "0", D1_BUDGET_EXEMPT_DEVICES: `${deviceId}:10`, D1_BUDGET_EXEMPT_READ_DEVICES: `${deviceId}:10` } });
+    const batch = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: [{ clientId: "frz3", kind: "message", capturedAt: new Date().toISOString(), payload: { text: "hi" } }] } });
+    assert.equal(batch.status, 201);
+  } finally { await mf2.dispose(); }
+});
+
 test("D1 read budget: the merge lookup counts its real scanned rows, so the guard trips", async () => {
   // Regression test for 2026-12-09: the unknown-chat merge lookup used
   // .first(), which the guard counted as 1 row even when the lookup scanned

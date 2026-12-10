@@ -26,6 +26,11 @@ D1_BUDGET_EXEMPT_READ_CAP = "100000"
 # is spent only on phone uploads. Set to "0" (or remove) and redeploy to
 # re-enable dashboard reads.
 DASHBOARD_READS_BLOCKED = "1"
+# Temporary freeze for debugging (D1 budget emergency, 2026-12-10): "1"
+# refuses every guarded D1 route (phone uploads, device reads, commands/rules)
+# with 503 before touching D1, so no upload, download, send or receive reaches
+# D1 while we debug. Set to "0" (or remove) and redeploy to re-enable traffic.
+D1_TRAFFIC_BLOCKED = "1"
 
 # Always re-bundle the latest built dashboard before any deploy, so `wrangler deploy` on its own
 # can never ship a stale UI (build the dashboard first: pnpm --filter @andsv/dashboard build).

@@ -59,6 +59,14 @@ interface Env {
   // the signed server list. Re-enable by setting it to "0" (or removing
   // it) and redeploying.
   DASHBOARD_READS_BLOCKED?: string;
+  // Temporary freeze for debugging (D1 budget emergency, 2026-12-10): "1"
+  // refuses every guarded D1 route — phone uploads (POST /v1/events,
+  // /v1/events/batch, /v1/media), device reads and commands/rules GETs —
+  // with 503 before touching D1, so no upload, download, send or receive
+  // reaches D1 while we debug. It wins over the device exemptions. The
+  // signed server list and /health are unaffected (they never touch D1).
+  // Re-enable by setting it to "0" (or removing it) and redeploying.
+  D1_TRAFFIC_BLOCKED?: string;
   // Owner-signed server list override (JSON from tools/owner-server-list.mjs).
   // Unset/invalid = bundled v1. Clients verify the signature, so a bad value
   // here cannot redirect phones to an unsigned server.
@@ -420,6 +428,14 @@ app.use("*", async (c, next) => {
   if (c.env.DASHBOARD_READS_BLOCKED === "1" && c.req.method === "GET" &&
       DASHBOARD_READ_ROUTES.some((re) => re.test(path))) {
     return c.json({ error: "dashboard_reads_blocked", retryAfter: nextUtcMidnight() }, 503);
+  }
+  // D1 traffic freeze for debugging (2026-12-10): refuse every guarded D1
+  // route before any D1 touch — no budget load, no lazy migrations — so a
+  // frozen upload/download costs zero rows. Wins over the device
+  // exemptions; server list and /health never reach this check.
+  if (c.env.D1_TRAFFIC_BLOCKED === "1" &&
+      GUARDED.some((re) => re.test(`${c.req.method} ${path}`))) {
+    return c.json({ error: "d1_traffic_blocked", retryAfter: nextUtcMidnight() }, 503);
   }
   const rawDb = c.env.DB;
   await loadBudget(rawDb);
