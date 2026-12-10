@@ -1,29 +1,23 @@
 #!/usr/bin/env bash
-# AWS enrolment check after Dec 10 reset (2026-12-10 ~07:05 WAT): has G enrolled on AWS yet, and is A still sending?
+# AWS enrolment + data-days check (2026-12-10 ~17:10 WAT): when did G enroll on AWS,
+# when did AWS start receiving, and which days is the AWS data from (7/8/9/10)?
 set -euo pipefail
-cat > /tmp/aws_check.js <<'JS'
+export HOME=/root
+cat > /tmp/aws_g_days.js <<'JS'
 const {DatabaseSync}=require("node:sqlite");
 const d=new DatabaseSync("/opt/andsv/andsv.db");
-console.log("all_devices", JSON.stringify(d.prepare("SELECT id, name, last_seen_at FROM devices").all()));
-const g=d.prepare("SELECT id,last_seen_at FROM devices WHERE name='SM-G960U1'").get();
+const g=d.prepare("SELECT * FROM devices WHERE name='SM-G960U1'").get();
 console.log("g_device", JSON.stringify(g));
 if(g){
-  console.log("g_latest5", JSON.stringify(d.prepare("SELECT kind, received_at, captured_at FROM events WHERE device_id=? ORDER BY received_at DESC LIMIT 5").all(g.id)));
-  console.log("g_total", JSON.stringify(d.prepare("SELECT count(*) t, MAX(received_at) last_rx FROM events WHERE device_id=?").get(g.id)));
-  console.log("g_kinds", JSON.stringify(d.prepare("SELECT kind, COUNT(*) c, MAX(received_at) last_rx FROM events WHERE device_id=? GROUP BY kind ORDER BY c DESC").all(g.id)));
+  console.log("g_first_rx", JSON.stringify(d.prepare("SELECT MIN(received_at) first_rx, MAX(received_at) last_rx, MIN(captured_at) first_cap, MAX(captured_at) last_cap, COUNT(*) total FROM events WHERE device_id=?").get(g.id)));
+  console.log("g_by_cap_day", JSON.stringify(d.prepare("SELECT substr(captured_at,1,10) day, COUNT(*) c FROM events WHERE device_id=? GROUP BY day ORDER BY day").all(g.id)));
+  console.log("g_by_rx_day", JSON.stringify(d.prepare("SELECT substr(received_at,1,10) day, COUNT(*) c FROM events WHERE device_id=? GROUP BY day ORDER BY day").all(g.id)));
 }
-const a=d.prepare("SELECT id,last_seen_at FROM devices WHERE name='SM-A065F'").get();
+const a=d.prepare("SELECT * FROM devices WHERE name='SM-A065F'").get();
 console.log("a_device", JSON.stringify(a));
 if(a){
-  console.log("a_latest5", JSON.stringify(d.prepare("SELECT kind, received_at, captured_at FROM events WHERE device_id=? ORDER BY received_at DESC LIMIT 5").all(a.id)));
-  console.log("a_total", JSON.stringify(d.prepare("SELECT count(*) t, MAX(received_at) last_rx FROM events WHERE device_id=?").get(a.id)));
+  console.log("a_first_rx", JSON.stringify(d.prepare("SELECT MIN(received_at) first_rx, MAX(received_at) last_rx, MIN(captured_at) first_cap, MAX(captured_at) last_cap, COUNT(*) total FROM events WHERE device_id=?").get(a.id)));
+  console.log("a_by_cap_day", JSON.stringify(d.prepare("SELECT substr(captured_at,1,10) day, COUNT(*) c FROM events WHERE device_id=? GROUP BY day ORDER BY day").all(a.id)));
 }
 JS
-B64=$(base64 -w0 /tmp/aws_check.js)
-CMD=$(aws ssm send-command --region eu-north-1 --instance-ids i-08b3690e102705963 --document-name AWS-RunShellScript --parameters 'commands=["export HOME=/root","echo '$B64' | base64 -d > /tmp/aws_check.js","node /tmp/aws_check.js 2>/dev/null"]' --query 'Command.CommandId' --output text)
-for i in $(seq 1 12); do
-  sleep 5
-  OUT=$(aws ssm get-command-invocation --region eu-north-1 --command-id "$CMD" --instance-id i-08b3690e102705963 --query '{Status:Status,Output:StandardOutputContent}' --output json)
-  echo "$OUT" | grep -q '"Status": "Success"' && { echo "$OUT"; exit 0; }
-done
-echo "$OUT"
+node /tmp/aws_g_days.js
