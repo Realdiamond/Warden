@@ -1,20 +1,4 @@
-/tmp/aws_g_days.js:2
-const d=new DatabaseSync("/opt/andsv/andsv.db");
-        ^
-
-Error: unable to open database file
-    at Object.<anonymous> (/tmp/aws_g_days.js:2:9)
-    at Module._compile (node:internal/modules/cjs/loader:1929:14)
-    at Object..js (node:internal/modules/cjs/loader:2060:10)
-    at Module.load (node:internal/modules/cjs/loader:1651:32)
-    at Module._load (node:internal/modules/cjs/loader:1443:12)
-    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
-    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
-    at node:internal/main/run_main_module:33:47 {
-  code: 'ERR_SQLITE_ERROR',
-  errcode: 14,
-  errstr: 'unable to open database file'
+{
+    "Status": "Success",
+    "Output": "g_device {\"id\":\"7f98f21c-a5bc-428d-b83a-99849549d4b3\",\"account_id\":\"878423d0-eb9a-4386-b09e-ed4f92f3a3b0\",\"name\":\"SM-G960U1\",\"platform\":\"android\",\"app_version\":\"0.8.22\",\"pair_code\":null,\"pair_code_expires_at\":null,\"device_token_hash\":\"/PMV37tqhXLoNwakIXL4Q62z/Nnax/bX8jdjx5mXFFI=\",\"paired_at\":\"2026-12-10T03:21:52.392Z\",\"consent_accepted_at\":\"2026-12-02T19:37:25.046Z\",\"last_seen_at\":\"2026-12-10T16:11:21.386Z\",\"blocked_apps\":null,\"capture_settings\":\"{\\\"mediaWifiOnly\\\":false,\\\"capturePhotos\\\":true,\\\"captureVoice\\\":true,\\\"captureCalls\\\":true,\\\"captureDocuments\\\":true,\\\"limitMediaSize\\\":true,\\\"maxMediaMb\\\":100}\",\"created_at\":\"2026-12-10T03:21:52.392Z\",\"mirror_destinations\":null}\ng_first_rx {\"first_rx\":\"2026-12-10T03:22:14.594Z\",\"last_rx\":\"2026-12-10T16:11:21.386Z\",\"first_cap\":\"2026-12-01T08:02:48.219Z\",\"last_cap\":\"2026-12-10T16:11:19.177Z\",\"total\":103662}\ng_by_cap_day [{\"day\":\"2026-12-01\",\"c\":5},{\"day\":\"2026-12-02\",\"c\":19},{\"day\":\"2026-12-03\",\"c\":17},{\"day\":\"2026-12-04\",\"c\":7},{\"day\":\"2026-12-05\",\"c\":10},{\"day\":\"2026-12-06\",\"c\":1},{\"day\":\"2026-12-07\",\"c\":3},{\"day\":\"2026-12-08\",\"c\":38945},{\"day\":\"2026-12-09\",\"c\":43891},{\"day\":\"2026-12-10\",\"c\":20764}]\ng_by_rx_day [{\"day\":\"2026-12-10\",\"c\":103662}]\na_device {\"id\":\"2d69b1b7-867b-473a-91d3-5b0525797324\",\"account_id\":\"878423d0-eb9a-4386-b09e-ed4f92f3a3b0\",\"name\":\"SM-A065F\",\"platform\":\"android\",\"app_version\":\"0.8.21\",\"pair_code\":null,\"pair_code_expires_at\":null,\"device_token_hash\":\"rTuqUpsK/AnnqB+zu6u6TYG9aY/1+YThHxGyK/SL03U=\",\"paired_at\":\"2026-12-06T18:38:35.912Z\",\"consent_accepted_at\":\"2026-12-06T18:38:31.142651Z\",\"last_seen_at\":\"2026-12-10T16:13:51.467Z\",\"blocked_apps\":null,\"capture_settings\":\"{\\\"mediaWifiOnly\\\":false,\\\"capturePhotos\\\":true,\\\"captureVoice\\\":true,\\\"captureCalls\\\":true,\\\"captureDocuments\\\":true,\\\"limitMediaSize\\\":true,\\\"maxMediaMb\\\":100}\",\"created_at\":\"2026-12-06T18:28:55.392Z\",\"mirror_destinations\":null}\na_first_rx {\"first_rx\":\"2026-12-06T18:38:52.587Z\",\"last_rx\":\"2026-12-10T16:13:51.467Z\",\"first_cap\":\"2026-11-30T12:03:24.384Z\",\"last_cap\":\"2026-12-10T16:13:51.263263Z\",\"total\":20698}\na_by_cap_day [{\"day\":\"2026-11-30\",\"c\":4},{\"day\":\"2026-12-01\",\"c\":48},{\"day\":\"2026-12-02\",\"c\":8},{\"day\":\"2026-12-03\",\"c\":12},{\"day\":\"2026-12-04\",\"c\":60},{\"day\":\"2026-12-05\",\"c\":21},{\"day\":\"2026-12-06\",\"c\":996},{\"day\":\"2026-12-07\",\"c\":5870},{\"day\":\"2026-12-08\",\"c\":6479},{\"day\":\"2026-12-09\",\"c\":5443},{\"day\":\"2026-12-10\",\"c\":1757}]\n"
 }
-
-Node.js v24.22.3
-EXIT:1
