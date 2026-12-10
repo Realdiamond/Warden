@@ -1186,7 +1186,12 @@ export function DeviceDetail() {
     return name.includes(callQuery) || number.includes(callQuery);
   });
 
-  const openMessages = openConv ? openConv.messages.filter((m) => onDay(m.at)) : [];
+  // While searching, show every message in the opened conversation (ignore
+  // the day filter) so a match from another day is visible when the parent
+  // opens it; otherwise the day filter applies as before.
+  const openMessages = openConv
+    ? openConv.messages.filter((m) => chatListSearch.trim() !== "" || onDay(m.at))
+    : [];
 
   // Scroll-to-bottom for the chat thread (like WhatsApp's down-arrow button).
   const threadBodyRef = useRef<HTMLDivElement>(null);
@@ -1249,13 +1254,28 @@ export function DeviceDetail() {
     [setTab, setSelectedConv],
   );
 
+  // When searching, match the conversation name OR the text of any message in
+  // it, and ignore the day filter so a word finds messages from any day
+  // without the parent having to switch to "All days". Without a search
+  // query, the day filter applies as before.
   const chatListQuery = chatListSearch.trim().toLowerCase();
   const filteredAppConvs = appConvs.filter((c) => {
-    if (chatListQuery && !c.name.toLowerCase().includes(chatListQuery)) return false;
-    // With a start day chosen, keep chats that had any message on or after that day.
+    if (chatListQuery) {
+      if (c.name.toLowerCase().includes(chatListQuery)) return true;
+      return c.messages.some((m) => m.text.toLowerCase().includes(chatListQuery));
+    }
     if (effectiveDay !== "all" && !c.messages.some((m) => onDay(m.at))) return false;
     return true;
   });
+  // The message to preview for a conversation: while searching, the most
+  // recent message whose text matches the query, so the parent sees why it
+  // matched; otherwise the last message, as before. When the name matches,
+  // the last message is still the preview.
+  const matchPreview = (c: Conversation): ChatMsg => {
+    if (!chatListQuery || c.name.toLowerCase().includes(chatListQuery)) return c.last;
+    const hits = c.messages.filter((m) => m.text.toLowerCase().includes(chatListQuery));
+    return hits.length ? hits[hits.length - 1] : c.last;
+  };
 
   const knownApps = Array.from(new Set([...usage.map((u) => u.packageName), ...blocked])).sort();
   async function toggleBlock(pkg: string) {
@@ -1833,7 +1853,7 @@ export function DeviceDetail() {
                     <input
                       type="text"
                       aria-label="Search chats"
-                      placeholder={`Search a name in ${appName(activeApp ?? "")}…`}
+                      placeholder={`Search names and messages in ${appName(activeApp ?? "")}…`}
                       value={chatListSearch}
                       onChange={(e) => setChatListSearch(e.target.value)}
                     />
@@ -1866,25 +1886,28 @@ export function DeviceDetail() {
                     )
                   ) : (
                     <ul className="conv-list" data-testid="conv-list">
-                      {filteredAppConvs.map((c) => (
-                        <li key={c.key}>
-                          <button className="conv-row" onClick={() => openConversation(c.key)}>
-                            <span className="conv-avatar" style={{ background: `hsl(${avatarHue(c.name)} 48% 40%)` }}>
-                              {initial(c.name)}
-                            </span>
-                            <span className="conv-main">
-                              <span className="conv-top">
-                                <span className="conv-name">{c.name}</span>
-                                <span className="conv-time">{shortTime(c.last.at)}</span>
+                      {filteredAppConvs.map((c) => {
+                        const preview = matchPreview(c);
+                        return (
+                          <li key={c.key}>
+                            <button className="conv-row" onClick={() => openConversation(c.key)}>
+                              <span className="conv-avatar" style={{ background: `hsl(${avatarHue(c.name)} 48% 40%)` }}>
+                                {initial(c.name)}
                               </span>
-                              <span className="conv-preview">
-                                {c.last.direction === "out" && <span className="conv-you">You: </span>}
-                                {c.last.text}
+                              <span className="conv-main">
+                                <span className="conv-top">
+                                  <span className="conv-name">{c.name}</span>
+                                  <span className="conv-time">{shortTime(c.last.at)}</span>
+                                </span>
+                                <span className="conv-preview">
+                                  {preview.direction === "out" && <span className="conv-you">You: </span>}
+                                  {preview.text}
+                                </span>
                               </span>
-                            </span>
-                          </button>
-                        </li>
-                      ))}
+                            </button>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                   {moreHistory && (
