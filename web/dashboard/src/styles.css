@@ -2565,6 +2565,14 @@ select:focus {
 .thread-back:hover { background: var(--surface-2); }
 .thread-id { min-width: 0; flex: 1; }
 .chat-thread-full .panel-head-right { margin-left: 0; }
+/* Search box inside an open chat: same look as the list search, tucked under
+   the thread header. */
+.chat-thread-full .thread-search { margin: 0.35rem 0 0.6rem; }
+.thread-match-count {
+  margin: 0.1rem 0 0.55rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
 
 /* ------------------------------------------------------------------ Device nav: "More" menu */
 .device-nav-more { position: relative; display: flex; }

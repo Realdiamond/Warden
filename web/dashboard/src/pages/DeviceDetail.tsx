@@ -593,6 +593,9 @@ export function DeviceDetail() {
   const seedOkRef = useRef(false);
   const [chatApp, setChatApp] = useState<string | null>(null);
   const [chatListSearch, setChatListSearch] = useState("");
+  // Search inside the open chat: filters that conversation's loaded messages
+  // to just the ones containing the word, with a match count.
+  const [threadSearch, setThreadSearch] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
   const [notifSearch, setNotifSearch] = useState("");
   const [callSearch, setCallSearch] = useState("");
@@ -1188,10 +1191,19 @@ export function DeviceDetail() {
 
   // While searching, show every message in the opened conversation (ignore
   // the day filter) so a match from another day is visible when the parent
-  // opens it; otherwise the day filter applies as before.
+  // opens it; otherwise the day filter applies as before. The in-chat search
+  // further filters to just the messages containing the word.
+  const threadQuery = threadSearch.trim().toLowerCase();
   const openMessages = openConv
-    ? openConv.messages.filter((m) => chatListSearch.trim() !== "" || onDay(m.at))
+    ? openConv.messages.filter((m) =>
+        (chatListSearch.trim() !== "" || onDay(m.at)) &&
+        (threadQuery === "" || m.text.toLowerCase().includes(threadQuery)),
+      )
     : [];
+
+  // Start each chat with a clean in-chat search — don't carry a word typed in
+  // one conversation into the next.
+  useEffect(() => { setThreadSearch(""); }, [selectedConv]);
 
   // Scroll-to-bottom for the chat thread (like WhatsApp's down-arrow button).
   const threadBodyRef = useRef<HTMLDivElement>(null);
@@ -1812,6 +1824,21 @@ export function DeviceDetail() {
                       <div className="thread-app">{appName(openConv.app)}</div>
                     </div>
                   </div>
+                  <div className="search-box thread-search">
+                    <Search size={16} />
+                    <input
+                      type="text"
+                      aria-label="Search in this chat"
+                      placeholder={`Search in this chat…`}
+                      value={threadSearch}
+                      onChange={(e) => setThreadSearch(e.target.value)}
+                    />
+                    {threadSearch && (
+                      <button className="search-clear" onClick={() => setThreadSearch("")} aria-label="Clear search">
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
                   <div className="thread-body-wrap">
                     <div className="thread-body" ref={threadBodyRef} onScroll={onThreadScroll}>
                       {moreHistory && (
@@ -1819,8 +1846,17 @@ export function DeviceDetail() {
                           {loadingOlder ? "Loading older messages…" : "Load older messages"}
                         </button>
                       )}
+                      {threadQuery !== "" && openMessages.length > 0 && (
+                        <p className="thread-match-count">
+                          {openMessages.length} {openMessages.length === 1 ? "match" : "matches"} for “{threadSearch.trim()}”
+                        </p>
+                      )}
                       {openMessages.length === 0 && (
-                        <p className="panel-empty">No messages in this chat since the chosen day.</p>
+                        <p className="panel-empty">
+                          {threadQuery !== ""
+                            ? `No messages match "${threadSearch.trim()}" in this chat.`
+                            : "No messages in this chat since the chosen day."}
+                        </p>
                       )}
                       {openMessages.map((m, i) => {
                         const prev = openMessages[i - 1];
