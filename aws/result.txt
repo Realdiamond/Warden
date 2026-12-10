@@ -1,4 +1,20 @@
-{
-    "Status": "Success",
-    "Output": "all_devices [{\"id\":\"a9df08ce-2b81-4869-84d2-2f108aadd1b5\",\"name\":\"AWS sync test\",\"last_seen_at\":\"2026-12-06T17:14:52.628Z\"},{\"id\":\"2d69b1b7-867b-473a-91d3-5b0525797324\",\"name\":\"SM-A065F\",\"last_seen_at\":\"2026-12-09T22:09:31.624Z\"},{\"id\":\"7f98f21c-a5bc-428d-b83a-99849549d4b3\",\"name\":\"SM-G960U1\",\"last_seen_at\":\"2026-12-10T06:04:39.869Z\"}]\ng_device {\"id\":\"7f98f21c-a5bc-428d-b83a-99849549d4b3\",\"last_seen_at\":\"2026-12-10T06:04:39.869Z\"}\ng_latest5 [{\"kind\":\"location\",\"received_at\":\"2026-12-10T06:04:39.869Z\",\"captured_at\":\"2026-12-10T06:04:11.559Z\"},{\"kind\":\"location\",\"received_at\":\"2026-12-10T06:04:39.869Z\",\"captured_at\":\"2026-12-10T06:03:09.893Z\"},{\"kind\":\"status\",\"received_at\":\"2026-12-10T06:04:28.453Z\",\"captured_at\":\"2026-12-10T06:03:25.229Z\"},{\"kind\":\"location\",\"received_at\":\"2026-12-10T06:03:01.901Z\",\"captured_at\":\"2026-12-10T06:02:08.238Z\"},{\"kind\":\"location\",\"received_at\":\"2026-12-10T06:01:30.984Z\",\"captured_at\":\"2026-12-10T06:00:03.363Z\"}]\ng_total {\"t\":91794,\"last_rx\":\"2026-12-10T06:04:39.869Z\"}\ng_kinds [{\"kind\":\"message\",\"c\":83981,\"last_rx\":\"2026-12-10T05:38:28.548Z\"},{\"kind\":\"app_usage\",\"c\":5379,\"last_rx\":\"2026-12-10T05:54:57.183Z\"},{\"kind\":\"location\",\"c\":2299,\"last_rx\":\"2026-12-10T06:04:39.869Z\"},{\"kind\":\"call\",\"c\":101,\"last_rx\":\"2026-12-10T04:01:34.274Z\"},{\"kind\":\"status\",\"c\":29,\"last_rx\":\"2026-12-10T06:04:28.453Z\"},{\"kind\":\"media\",\"c\":5,\"last_rx\":\"2026-12-10T03:23:02.824Z\"}]\na_device {\"id\":\"2d69b1b7-867b-473a-91d3-5b0525797324\",\"last_seen_at\":\"2026-12-09T22:09:31.624Z\"}\na_latest5 [{\"kind\":\"location\",\"received_at\":\"2026-12-09T22:09:31.624Z\",\"captured_at\":\"2026-12-09T22:08:45.160421Z\"},{\"kind\":\"location\",\"received_at\":\"2026-12-09T22:08:07.887Z\",\"captured_at\":\"2026-12-09T22:07:41.851623Z\"},{\"kind\":\"status\",\"received_at\":\"2026-12-09T22:06:44.249Z\",\"captured_at\":\"2026-12-09T22:06:38.690590Z\"},{\"kind\":\"location\",\"received_at\":\"2026-12-09T22:06:39.593Z\",\"captured_at\":\"2026-12-09T22:05:37.123495Z\"},{\"kind\":\"location\",\"received_at\":\"2026-12-09T22:06:39.593Z\",\"captured_at\":\"2026-12-09T22:06:38.652067Z\"}]\na_total {\"t\":18748,\"last_rx\":\"2026-12-09T22:09:31.624Z\"}\n"
+/tmp/aws_g_days.js:2
+const d=new DatabaseSync("/opt/andsv/andsv.db");
+        ^
+
+Error: unable to open database file
+    at Object.<anonymous> (/tmp/aws_g_days.js:2:9)
+    at Module._compile (node:internal/modules/cjs/loader:1929:14)
+    at Object..js (node:internal/modules/cjs/loader:2060:10)
+    at Module.load (node:internal/modules/cjs/loader:1651:32)
+    at Module._load (node:internal/modules/cjs/loader:1443:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  code: 'ERR_SQLITE_ERROR',
+  errcode: 14,
+  errstr: 'unable to open database file'
 }
+
+Node.js v24.22.3
+EXIT:1
