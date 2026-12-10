@@ -392,6 +392,35 @@ function ensureContentKeyIndex(db: D1Database) {
     });
   return contentKeyIndexReady;
 }
+// Live D1 also predates the indexes the dedup lookups need, so a re-sent
+// event scanned the device's whole table on every upload — the same pattern
+// as the missing content_key index (2026-12-08) and the suspected cause of
+// the 2026-12-10 burn. Create them once per isolate (same definitions as
+// schema.sql). A failed attempt clears the cache so a later request retries.
+let clientIndexReady: Promise<unknown> | null = null;
+function ensureClientIndex(db: D1Database) {
+  clientIndexReady ??= db
+    .prepare(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_client ON events(device_id, client_id) WHERE client_id IS NOT NULL",
+    )
+    .run()
+    .catch(() => {
+      clientIndexReady = null;
+    });
+  return clientIndexReady;
+}
+let dedupIndexReady: Promise<unknown> | null = null;
+function ensureDedupIndex(db: D1Database) {
+  dedupIndexReady ??= db
+    .prepare(
+      "CREATE INDEX IF NOT EXISTS idx_events_dedup ON events(device_id, dedup_key) WHERE dedup_key IS NOT NULL",
+    )
+    .run()
+    .catch(() => {
+      dedupIndexReady = null;
+    });
+  return dedupIndexReady;
+}
 // Auto-enrollment codes table; create once per isolate (also in schema.sql).
 let enrollmentTableReady: Promise<unknown> | null = null;
 function ensureEnrollmentTable(db: D1Database) {
@@ -442,6 +471,8 @@ app.use("*", async (c, next) => {
   await ensureMirrorColumn(rawDb);
   await ensureContentKeyColumn(rawDb);
   await ensureContentKeyIndex(rawDb);
+  await ensureClientIndex(rawDb);
+  await ensureDedupIndex(rawDb);
   await ensureEnrollmentTable(rawDb);
   const key = `${c.req.method} ${path}`;
   let exemptDeviceId = "";
@@ -1043,9 +1074,15 @@ async function insertEvent(
   const capturedAt = Number.isFinite(Date.parse(input.capturedAt)) ? input.capturedAt : now;
   const e: InEvent = { ...input, kind, capturedAt };
   if (e.clientId) {
-    const ex = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND client_id = ?")
+    // .all(), not .first(): the guard counts this lookup from meta.rows_read,
+    // and .first() exposes no meta, so it counted as 1 row even when the
+    // lookup scanned the device's whole table (index missing) — which is how
+    // the daily budget burned through on 2026-12-10 while the guard never
+    // tripped. Same fix as the unknown-chat merge lookup (2026-12-09).
+    const found = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND client_id = ?")
       .bind(deviceId, e.clientId)
-      .first<{ id: string }>();
+      .all<{ id: string }>();
+    const ex = found.results[0];
     if (ex) return { id: ex.id, deduped: true };
   }
   const { source, dedupKey, contentKey } = await messageMeta(deviceId, e);
@@ -1057,9 +1094,12 @@ async function insertEvent(
   // pattern; the dedup_key is still recorded for later analysis. Outside testing, drop re-captures.
   const testing = env.MESSAGES_PLAINTEXT === "1";
   if (dedupKey && !testing) {
-    const dup = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND dedup_key = ?")
+    // .all(), not .first(): same guard-counting reason as the client_id
+    // lookup above — .first() counted as 1 row no matter how much it scanned.
+    const found = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND dedup_key = ?")
       .bind(deviceId, dedupKey)
-      .first<{ id: string }>();
+      .all<{ id: string }>();
+    const dup = found.results[0];
     if (dup) return { id: dup.id, deduped: true };
   }
   // During the testing window, message events are stored as plaintext so their real structure is
@@ -1596,9 +1636,12 @@ app.post("/v1/media", async (c) => {
 
   const clientId = c.req.header("x-client-id") || undefined;
   if (clientId) {
-    const ex = await c.env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND client_id = ?")
+    // .all(), not .first(): same guard-counting reason as the dedup lookups
+    // in insertEvent — .first() counted as 1 row no matter how much it scanned.
+    const found = await c.env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND client_id = ?")
       .bind(device.id, clientId)
-      .first<{ id: string }>();
+      .all<{ id: string }>();
+    const ex = found.results[0];
     if (ex) return c.json({ id: ex.id, deduped: true }, 200);
   }
 

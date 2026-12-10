@@ -822,3 +822,81 @@ test("D1 read budget: the merge lookup counts its real scanned rows, so the guar
     assert.equal((await json(next)).error, "d1_budget_reached");
   } finally { await mf2.dispose(); }
 });
+
+test("D1 read budget: the dedup lookups count their real scanned rows, so the guard trips", async () => {
+  // Regression test for 2026-12-10: the two dedup lookups in insertEvent
+  // (client_id and dedup_key) and the media client_id lookup used .first(),
+  // which the guard counted as 1 row even when a lookup scanned the
+  // device's whole table (index missing), so real usage hit 12.9M rows
+  // while the guard never tripped. The lookups now use .all(), so the guard
+  // sees meta.rows_read and trips at the real cost.
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-budget-dedup-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const mf2 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings: {
+      ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+      ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      MESSAGES_PLAINTEXT: "0", D1_DAILY_READ_BUDGET: "1000",
+    },
+  });
+  try {
+    const db = await mf2.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const r2 = async (path, { method = "GET", token, body } = {}) => mf2.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const signup = await r2("/v1/accounts", { method: "POST", body: { email: "dedup-budget@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const created = await r2("/v1/devices", { method: "POST", token: accountToken, body: { name: "Dedup phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r2("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Dedup phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    // Seed 6000 rows for this device straight into the table (no worker
+    // involvement, so no guard rows). Each carries a distinct client_id, so
+    // a new client_id below matches none of them and the lookup scans the
+    // whole device table — the Dec 10 shape.
+    await db.prepare(
+      "INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key, content_key) " +
+      "SELECT 'seed-' || n, ?, 'message', '2026-12-07T06:00:00.000Z', '2026-12-07T06:00:00.000Z', '{}', 0, 'seed-client-' || n, 'chat', NULL, NULL " +
+      "FROM (WITH RECURSIVE cnt(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM cnt WHERE n < 6000) SELECT n FROM cnt)",
+    ).bind(deviceId).run();
+    assert.equal((await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 6000);
+    // Drop the dedup indexes the first request just created, to match live
+    // D1 before the lazy migration. The worker's per-isolate cache keeps
+    // them from being recreated mid-test.
+    await db.exec("DROP INDEX IF EXISTS idx_events_client");
+    await db.exec("DROP INDEX IF EXISTS idx_events_dedup");
+    // One new event whose client_id matches nothing. It is accepted (the
+    // guard is still under budget at the start of the request), and the
+    // client_id lookup scans the 6000 seeded rows.
+    const first = await r2("/v1/events", {
+      method: "POST", token: deviceToken,
+      body: { kind: "message", capturedAt: "2026-12-07T08:00:00.000Z",
+        payload: { text: "hello" }, clientId: "dup-1" },
+    });
+    assert.equal(first.status, 201);
+    assert.equal((await json(first)).deduped, false);
+    assert.equal((await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 6001);
+    // The persisted guard counter must show the real scan, not 1 row.
+    const today = new Date().toISOString().slice(0, 10);
+    const counter = await db.prepare("SELECT rows_read FROM d1_read_budget WHERE day = ?").bind(today).first();
+    assert.ok(counter, "guard counter should have been persisted");
+    assert.ok(counter.rows_read >= 5000, `guard should have counted the dedup scan (got ${counter.rows_read})`);
+    // And the guard now trips: the next upload is refused with 503, so a
+    // backlog burst can no longer burn past the budget unnoticed.
+    const next = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: [{ clientId: "dup-2", kind: "message", capturedAt: "2026-12-07T08:01:00.000Z", payload: { text: "hi" } }] } });
+    assert.equal(next.status, 503);
+    assert.equal((await json(next)).error, "d1_budget_reached");
+  } finally { await mf2.dispose(); }
+});
+
