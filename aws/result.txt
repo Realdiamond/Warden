@@ -1,2 +1,4 @@
-aws/commands.sh: line 41: /usr/local/bin/aws: Argument list too long
-EXIT:126
+{
+    "Status": "Success",
+    "Output": "LOOKUP_RESULT [{\"id\":\"7f98f21c-a5bc-428d-b83a-99849549d4b3\",\"name\":\"SM-G960U1\",\"last_seen_at\":\"2026-12-11T00:44:04.974Z\"}]\n"
+}
