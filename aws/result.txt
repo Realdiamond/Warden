@@ -1,4 +1,2 @@
-{
-    "Status": "Success",
-    "Output": "SCHEMA_RESULT {\"content_key_added\":false}\n"
-}
+aws/commands.sh: line 41: /usr/local/bin/aws: Argument list too long
+EXIT:126
