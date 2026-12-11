@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "CHECK_ENV {\n \"envFile\": \"-rw-------. 1 root root 220 Dec  6 16:43 /etc/andsv.env\",\n \"serviceUser\": \"User=andsv\\nandsv\",\n \"canWrite\": \"andsv CANNOT write\",\n \"envDir\": \"drwxr-xr-x. 76 root root 16384 Dec  6 16:43 /etc/\"\n}\n"
+    "Output": "AWS_KEYS_PRESENT {\"jwt_found\":true,\"jwt_len\":64,\"enc_found\":true,\"enc_len\":64,\"enc_is_hex64\":true}\n"
 }
