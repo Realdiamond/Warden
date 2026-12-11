@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Copy G to AWS: add content_key column + index on AWS events
-# run: 1796985399.040
+# Copy G to AWS: count G events on AWS
+# run: 1796985442.922
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
@@ -9,16 +9,10 @@ const db = new DatabaseSync("/opt/andsv/andsv.db");
 db.exec("PRAGMA busy_timeout = 60000;");
 db.exec("PRAGMA foreign_keys = ON;");
 
-const cols = db.prepare("SELECT name FROM pragma_table_info('events')")
-  .all().map(c => c.name);
-let added = false;
-if (!cols.includes("content_key")) {
-  db.exec("ALTER TABLE events ADD COLUMN content_key TEXT");
-  added = true;
-}
-db.exec("CREATE INDEX IF NOT EXISTS idx_events_content_key"
-  + " ON events(device_id, content_key) WHERE content_key IS NOT NULL");
-console.log("SCHEMA_RESULT " + JSON.stringify({content_key_added: added}));
+const row = db.prepare(
+  "SELECT COUNT(*) AS c FROM events WHERE device_id = ?"
+).get("7f98f21c-a5bc-428d-b83a-99849549d4b3");
+console.log("COUNT_RESULT " + JSON.stringify({count: row.c}));
 
 EOF_NODE_7F3A
 B64=$(base64 -w0 /tmp/aws_copy.js)
