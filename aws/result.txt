@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "VERIFY_LIVE {\n \"cryptoHasCf\": \"3\\n1\",\n \"service\": \"active\",\n \"health\": \"{\\\"ok\\\":true}\",\n \"envCf\": \"ERR: Command failed: grep -c '^ANDSV_ENCRYPTION_KEY_CF=' /etc/andsv.env 2>/dev/null\"\n}\n"
+    "Output": "CF_DECRYPT_TEST error: Unknown file extension \".ts\" for /opt/andsv/services/api/src/crypto.ts\n"
 }
