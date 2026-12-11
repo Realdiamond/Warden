@@ -175,7 +175,16 @@ const PAIR_CODE_TTL_MS = 15 * 60 * 1000;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{
+  Bindings: Env;
+  Variables: {
+    // Set by the budget-guard middleware when this request is running under a
+    // device exemption: the device's already-used rows, its per-day cap, and
+    // the isolate counter at the moment the request started, so the batch
+    // handler can stop mid-batch when the exemption itself runs out.
+    budgetExempt?: { used: number; cap: number; rowsBefore: number };
+  };
+}>();
 app.use("*", cors({ origin: "*" }));
 
 
@@ -360,6 +369,36 @@ async function persistBudget(db: D1Database, force = false) {
     budgetState.persisted = budgetState.rows;
   } catch { /* best effort */ }
 }
+// Shared-counter read (2026-12-11): the in-isolate counter alone cannot trip
+// the guard. Each Worker isolate keeps its own count, loads the persisted
+// total once at startup, and persists only after its own count moves 5,000
+// rows or when the guard trips — so on 2026-12-10 real usage hit 12.9M rows
+// while the guard never tripped. The d1_read_budget day row is the one total
+// every isolate writes to, so a guarded request re-reads it (one primary-key
+// lookup = 1 real D1 row) and takes the max of the shared total and this
+// isolate's own count. The shared value is authoritative: a stale isolate can
+// never let traffic through once the shared total is at the cap. The read runs
+// on the raw DB, so it is not counted into the guard counter itself — the same
+// as the exemption lookups — but it is a real row read against the account's
+// 5M daily limit.
+async function sharedBudgetRows(db: D1Database): Promise<number> {
+  try {
+    const row = await db
+      .prepare("SELECT rows_read FROM d1_read_budget WHERE day = ?")
+      .bind(utcDay())
+      .first<{ rows_read: number }>();
+    return row?.rows_read ?? 0;
+  } catch {
+    return -1; // D1 error: keep the in-isolate count (fail open, as before).
+  }
+}
+// Refresh this isolate's count from the shared persisted total. The count
+// never goes down within a day: it also holds this isolate's own rows that
+// have not been persisted yet.
+async function refreshSharedBudget(db: D1Database): Promise<void> {
+  const shared = await sharedBudgetRows(db);
+  if (shared >= 0) budgetState.rows = Math.max(budgetState.rows, shared);
+}
 // Live D1 predates mirror_destinations; add the column once per isolate.
 let mirrorColumnReady: Promise<unknown> | null = null;
 function ensureMirrorColumn(db: D1Database) {
@@ -475,14 +514,25 @@ app.use("*", async (c, next) => {
   await ensureDedupIndex(rawDb);
   await ensureEnrollmentTable(rawDb);
   const key = `${c.req.method} ${path}`;
+  const isGuarded = GUARDED.some((re) => re.test(key));
   let exemptDeviceId = "";
   let exemptUsed = 0;
+  let exemptCap = 0;
   let exemptPrefix = "exempt";
-  if (GUARDED.some((re) => re.test(key)) && budgetState.rows >= readBudget(c.env)) {
+  if (isGuarded) {
+    // Shared-counter check (see refreshSharedBudget): re-read the one
+    // persisted total before letting guarded traffic through, so what other
+    // isolates already burned counts here too. Costs 1 real D1 row per
+    // guarded request; the kill-switches above already returned, so a frozen
+    // or dashboard-blocked request still costs zero rows.
+    await refreshSharedBudget(rawDb);
+  }
+  if (isGuarded && budgetState.rows >= readBudget(c.env)) {
     const allowance = await exemptUploadAllowance(c, rawDb);
     if (allowance.allowed) {
       exemptDeviceId = allowance.deviceId;
       exemptUsed = allowance.used;
+      exemptCap = allowance.cap;
     } else {
       const readAllowance = await exemptReadAllowance(c, rawDb);
       if (!readAllowance.allowed) {
@@ -490,10 +540,14 @@ app.use("*", async (c, next) => {
       }
       exemptDeviceId = readAllowance.deviceId;
       exemptUsed = readAllowance.used;
+      exemptCap = readAllowance.cap;
       exemptPrefix = "exempt-read";
     }
   }
   const rowsBefore = budgetState.rows;
+  if (exemptDeviceId) {
+    c.set("budgetExempt", { used: exemptUsed, cap: exemptCap, rowsBefore });
+  }
   c.env.DB = wrapDb(rawDb);
   await next();
   c.env.DB = rawDb;
@@ -1287,7 +1341,9 @@ app.post("/v1/events/batch", async (c) => {
   const acceptedClientIds: string[] = [];
   let stored = 0;
   const fixes: { lat: number; lon: number; capturedAt: string }[] = [];
-  for (const raw of list as Record<string, unknown>[]) {
+  const events = list as Record<string, unknown>[];
+  for (let i = 0; i < events.length; i++) {
+    const raw = events[i];
     const e: InEvent = {
       kind: String(raw?.kind ?? ""),
       capturedAt: String(raw?.capturedAt ?? ""),
@@ -1301,6 +1357,30 @@ app.post("/v1/events/batch", async (c) => {
     if (e.kind === "location" && !r.deduped) {
       const ll = locationLatLon(e.payload);
       if (ll) fixes.push({ ...ll, capturedAt: e.capturedAt });
+    }
+    // Re-check the guard inside the batch, not just once at the door: one
+    // 200-event batch can burn far past the cap on its own, and other
+    // isolates keep burning while this batch runs. The in-isolate count is
+    // checked after every event (free — the wrapped DB updates it live as
+    // each lookup runs); the shared persisted total is re-read every 25
+    // events (1 row per re-read, at most 8 per full batch). On trip, stop
+    // here and refuse with 503 so the phone keeps the rest of its queue;
+    // the events already accepted are listed in the body, and a re-send
+    // dedups on clientId, so nothing accepted is lost or stored twice.
+    // Geofence evaluation and last_seen are skipped: both would burn more
+    // D1 rows after the guard has tripped. An exempt device is measured
+    // against its own per-day cap, not the account-wide budget, so its
+    // batches keep working past a tripped guard until the exemption runs out.
+    if ((i + 1) % 25 === 0) await refreshSharedBudget(c.env.DB);
+    const exempt = c.get("budgetExempt");
+    const tripped = exempt
+      ? exempt.used + (budgetState.rows - exempt.rowsBefore) >= exempt.cap
+      : budgetState.rows >= readBudget(c.env);
+    if (tripped) {
+      return c.json(
+        { error: "d1_budget_reached", retryAfter: nextUtcMidnight(), accepted: ids.length, stored, ids, acceptedClientIds },
+        503,
+      );
     }
   }
   // Evaluate geofences in chronological order so a buffered backlog produces correct enter/leave

@@ -900,3 +900,137 @@ test("D1 read budget: the dedup lookups count their real scanned rows, so the gu
   } finally { await mf2.dispose(); }
 });
 
+
+test("D1 read budget: a persisted total from another isolate trips the guard even when this isolate's count is low", async () => {
+  // Regression test for 2026-12-10: the guard only ever saw its own
+  // isolate's count (loaded once at startup), so a total other isolates had
+  // already persisted never tripped it — real usage hit 12.9M rows while the
+  // guard never fired. Every guarded request now re-reads the one shared day
+  // row before letting traffic through, and the shared total is authoritative.
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-budget-shared-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const mf2 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings: {
+      ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+      ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      MESSAGES_PLAINTEXT: "0", D1_DAILY_READ_BUDGET: "1000",
+    },
+  });
+  try {
+    const db = await mf2.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const r2 = async (path, { method = "GET", token, body } = {}) => mf2.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const signup = await r2("/v1/accounts", { method: "POST", body: { email: "shared-budget@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const created = await r2("/v1/devices", { method: "POST", token: accountToken, body: { name: "Shared phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r2("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Shared phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    // This isolate counted only a few dozen rows during setup. Pretend other
+    // isolates already burned the whole budget and persisted it: write the
+    // shared day row straight into D1, the way another isolate's
+    // persistBudget would.
+    const today = new Date().toISOString().slice(0, 10);
+    await db.prepare("INSERT INTO d1_read_budget (day, rows_read) VALUES (?, ?)").bind(today, 1000).run();
+    // The next guarded request must refuse, even though this isolate's own
+    // count is far under the cap — the shared total is the authority.
+    const batch = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: [{ clientId: "s1", kind: "message", capturedAt: new Date().toISOString(), payload: { text: "hi" } }] } });
+    assert.equal(batch.status, 503);
+    assert.equal((await json(batch)).error, "d1_budget_reached");
+    assert.equal((await r2(`/v1/devices/${deviceId}/sync`, { token: accountToken })).status, 503);
+    // Health and the signed server list stay up.
+    assert.equal((await r2("/health")).status, 200);
+    assert.equal((await r2("/v1/server-list")).status, 200);
+    // The shared counter was not clobbered downward by the stale isolate.
+    const counter = await db.prepare("SELECT rows_read FROM d1_read_budget WHERE day = ?").bind(today).first();
+    assert.ok(counter.rows_read >= 1000, `shared counter should stay at the cap (got ${counter.rows_read})`);
+  } finally { await mf2.dispose(); }
+});
+
+test("D1 read budget: a batch that burns past the cap mid-batch stops early", async () => {
+  // Regression test for 2026-12-10: the guard was checked once per request,
+  // so a single batch could burn far past the cap before anything noticed.
+  // The batch loop now re-checks after every event and stops with 503,
+  // listing the events already accepted so the phone can keep the rest of
+  // its queue without losing what got in.
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-budget-midbatch-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const mf2 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings: {
+      ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+      ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      MESSAGES_PLAINTEXT: "0", D1_DAILY_READ_BUDGET: "1000",
+    },
+  });
+  try {
+    const db = await mf2.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const r2 = async (path, { method = "GET", token, body } = {}) => mf2.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const signup = await r2("/v1/accounts", { method: "POST", body: { email: "midbatch-budget@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const created = await r2("/v1/devices", { method: "POST", token: accountToken, body: { name: "Mid-batch phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r2("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Mid-batch phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    // Seed 6000 rows for this device straight into the table (no worker
+    // involvement, so no guard rows). Each carries a distinct client_id, so
+    // a new client_id below matches none of them and the lookup scans the
+    // whole device table — the Dec 10 shape.
+    await db.prepare(
+      "INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key, content_key) " +
+      "SELECT 'seed-' || n, ?, 'message', '2026-12-07T06:00:00.000Z', '2026-12-07T06:00:00.000Z', '{}', 0, 'seed-client-' || n, 'chat', NULL, NULL " +
+      "FROM (WITH RECURSIVE cnt(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM cnt WHERE n < 6000) SELECT n FROM cnt)",
+    ).bind(deviceId).run();
+    assert.equal((await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 6000);
+    // Drop the dedup indexes the first request just created, to match live
+    // D1 before the lazy migration. The worker's per-isolate cache keeps
+    // them from being recreated mid-test.
+    await db.exec("DROP INDEX IF EXISTS idx_events_client");
+    await db.exec("DROP INDEX IF EXISTS idx_events_dedup");
+    // Ten new events in one batch. The guard is under budget when the batch
+    // starts, but the first event's dedup lookups scan the 6000 seeded rows,
+    // so the batch must stop after that one event — not process all ten.
+    const events = Array.from({ length: 10 }, (_, i) => ({
+      clientId: `mb-${i}`, kind: "message", capturedAt: new Date().toISOString(), payload: { text: "hi" },
+    }));
+    const batch = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events } });
+    assert.equal(batch.status, 503);
+    const bb = await json(batch);
+    assert.equal(bb.error, "d1_budget_reached");
+    assert.equal(bb.accepted, 1);
+    assert.equal(bb.stored, 1);
+    assert.equal(bb.ids.length, 1);
+    assert.deepEqual(bb.acceptedClientIds, ["mb-0"]);
+    // Only the first event got in; the other nine were never processed.
+    assert.equal((await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 6001);
+    // The persisted guard counter must show the real scan, not 1 row.
+    const today = new Date().toISOString().slice(0, 10);
+    const counter = await db.prepare("SELECT rows_read FROM d1_read_budget WHERE day = ?").bind(today).first();
+    assert.ok(counter, "guard counter should have been persisted");
+    assert.ok(counter.rows_read >= 5000, `guard should have counted the dedup scan (got ${counter.rows_read})`);
+  } finally { await mf2.dispose(); }
+});

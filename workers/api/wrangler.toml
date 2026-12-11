@@ -6,20 +6,22 @@ compatibility_date = "2024-11-01"
 # restored now. Location/call are always encrypted regardless.
 [vars]
 MESSAGES_PLAINTEXT = "0"
-# 30% of the 5M free-tier daily rows-read allowance; leaves 70% for other projects,
-# debugging and headroom, so the guard pauses uploads well before the hard limit.
-D1_DAILY_READ_BUDGET = "1500000"
-# Diagnostic exemption from the read-budget guard (see D1_BUDGET_EXEMPT_DEVICES in
-# src/index.ts). SM-G960U1 only, 500,000 guard-counted rows per UTC day.
-# SM-A065F was removed 2026-12-09 so Cloudflare uploads are G-only after the
-# guard trips; A still syncs to AWS. Remove G from this list when its test is done.
-D1_BUDGET_EXEMPT_DEVICES = "a7d858f7-b9d1-4db3-9221-20d9269bcfe0:500000"
+# 200,000-row cap test (2026-12-11): the old per-isolate guard never tripped
+# (12.9M rows on 2026-12-10 against a 1.5M cap), so the cap is lowered to
+# 200,000 with the new shared-counter guard and no exemptions, to prove the
+# cap actually stops traffic before any higher limit is tried.
+D1_DAILY_READ_BUDGET = "200000"
+# Exemptions REMOVED for the 200k cap test (2026-12-11): no device bypasses
+# the cap, so the 200,000 limit applies to everyone. G's upload exemption
+# (500,000) and read exemption (100,000) were removed; re-add only after the
+# cap is proven to trip.
+D1_BUDGET_EXEMPT_DEVICES = ""
 D1_BUDGET_EXEMPT_CAP = "500000"
 # Dashboard-read exemption from the read-budget guard (see
 # D1_BUDGET_EXEMPT_READ_DEVICES in src/index.ts). SM-G960U1 only, 100,000
 # guard-counted rows per UTC day, tracked separately from upload usage.
-# Remove the device from this list when its test is done.
-D1_BUDGET_EXEMPT_READ_DEVICES = "a7d858f7-b9d1-4db3-9221-20d9269bcfe0:100000"
+# Removed for the 200k cap test (2026-12-11); see above.
+D1_BUDGET_EXEMPT_READ_DEVICES = ""
 D1_BUDGET_EXEMPT_READ_CAP = "100000"
 # Temporary kill-switch for dashboard reads (D1 budget emergency, 2026-12-07):
 # "1" refuses every dashboard GET read with 503 so the day's rows-read budget
@@ -29,8 +31,9 @@ DASHBOARD_READS_BLOCKED = "1"
 # Temporary freeze for debugging (D1 budget emergency, 2026-12-10): "1"
 # refuses every guarded D1 route (phone uploads, device reads, commands/rules)
 # with 503 before touching D1, so no upload, download, send or receive reaches
-# D1 while we debug. Set to "0" (or remove) and redeploy to re-enable traffic.
-D1_TRAFFIC_BLOCKED = "1"
+# D1 while we debug. Lifted for the 200k cap test (2026-12-11): set to "0"
+# so phone uploads flow again under the shared-counter guard.
+D1_TRAFFIC_BLOCKED = "0"
 
 # Always re-bundle the latest built dashboard before any deploy, so `wrangler deploy` on its own
 # can never ship a stale UI (build the dashboard first: pnpm --filter @andsv/dashboard build).
