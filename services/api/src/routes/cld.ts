@@ -11,11 +11,25 @@ import { decryptJson } from "../crypto.ts";
 // AWS stream is the Dec 8-and-later captures. This page shows only the backup
 // window, so it never mixes the two, and it never writes anything.
 //
+// It looks and works like the main dashboard's chat view: a conversation list
+// on the left, grouped by app + conversation name, and clicking one opens the
+// whole thread, oldest message first, decrypted as text. That is the point of
+// the page — open it and read, no searching or sorting by hand.
+//
 // Data is read-only and requires the parent's account login: the page shell is
-// public like the dashboard shell, but /cld/data needs a Bearer token from
-// POST /v1/sessions. Decryption reuses the server's decryptJson, which tries
-// the AWS key first and falls back to the Cloudflare key for copied payloads.
+// public like the dashboard shell, but /cld/data, /cld/conversations and
+// /cld/conversation need a Bearer token from POST /v1/sessions. Decryption
+// reuses the server's decryptJson, which tries the AWS key first and falls
+// back to the Cloudflare key for copied payloads.
+//
+// This page is temporary: it exists only so RealDiamond can check the backup
+// messages, and it will be deleted when he is done.
 const BACKUP_CUTOFF = "2026-12-08T00:00:00.000Z";
+
+// Upper bound on how many backup message rows one request will decrypt, so a
+// single page load cannot scan without limit. The backup is at most ~56k
+// events, so this cap is above the whole backup window.
+const SCAN_CAP = 50000;
 
 interface DeviceRow {
   id: string;
@@ -33,6 +47,17 @@ interface EventRow {
   source: string | null;
 }
 
+interface DecodedMessage {
+  id: string;
+  capturedAt: string;
+  app: string;
+  name: string;
+  text: string;
+  direction: string;
+  sender: string;
+  source: string | null;
+}
+
 function esc(s: unknown): string {
   return String(s ?? "")
     .replaceAll("&", "&amp;")
@@ -40,6 +65,70 @@ function esc(s: unknown): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+/** The conversation name for a message payload, same rule as the dashboard. */
+function messageName(p: Record<string, unknown>): string {
+  const c = p.conversation;
+  if (typeof c === "string" && c) return c;
+  const s = p.sender;
+  if (typeof s === "string" && s) return s;
+  return "Unknown";
+}
+
+function decodeMessageRow(r: EventRow): DecodedMessage | null {
+  try {
+    const p = (r.encrypted ? decryptJson(r.payload) : JSON.parse(r.payload)) as Record<
+      string,
+      unknown
+    >;
+    const app = typeof p.app === "string" && p.app ? p.app : "Unknown";
+    return {
+      id: r.id,
+      capturedAt: r.captured_at,
+      app,
+      name: messageName(p),
+      text: typeof p.text === "string" ? p.text : "",
+      direction: typeof p.direction === "string" ? p.direction : "in",
+      sender: typeof p.sender === "string" ? p.sender : "",
+      source: r.source,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Devices of this account that have backup-window events, most first. */
+function backupDevices(accountId: string) {
+  return db
+    .prepare(
+      `SELECT d.id, d.name, d.platform, COUNT(e.id) AS backupTotal
+         FROM devices d JOIN events e ON e.device_id = d.id
+        WHERE d.account_id = ? AND e.captured_at < ?
+        GROUP BY d.id ORDER BY backupTotal DESC`,
+    )
+    .all(accountId, BACKUP_CUTOFF) as unknown as (DeviceRow & {
+    backupTotal: number;
+  })[];
+}
+
+function pickDevice(
+  devices: (DeviceRow & { backupTotal: number })[],
+  wanted: string | undefined,
+) {
+  return (wanted ? devices.find((d) => d.id === wanted) : devices[0]) ?? devices[0];
+}
+
+/** All backup-window message rows for a device, newest first, capped. */
+function backupMessageRows(deviceId: string): { rows: EventRow[]; truncated: boolean } {
+  const rows = db
+    .prepare(
+      `SELECT id, kind, captured_at, received_at, payload, encrypted, source FROM events
+        WHERE device_id = ? AND captured_at < ? AND kind = 'message'
+        ORDER BY captured_at DESC, id DESC LIMIT ?`,
+    )
+    .all(deviceId, BACKUP_CUTOFF, SCAN_CAP) as unknown as EventRow[];
+  return { rows, truncated: rows.length === SCAN_CAP };
 }
 
 function cldPageHtml(): string {
@@ -50,20 +139,54 @@ function cldPageHtml(): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cloudflare backup — /cld</title>
 <style>
-body{font-family:system-ui,-apple-system,sans-serif;max-width:900px;margin:0 auto;padding:16px;line-height:1.45;color:#111}
-h1{font-size:22px;margin:8px 0}h2{font-size:17px;margin:20px 0 8px}
-p{margin:6px 0}.muted{color:#555}.box{border:1px solid #ccc;border-radius:8px;padding:12px;margin:12px 0}
-table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid #ddd;padding:4px 10px;text-align:left}
-.msg{border-bottom:1px solid #eee;padding:8px 0}.msg .meta{color:#555;font-size:13px}
-.msg .text{white-space:pre-wrap;word-break:break-word}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,sans-serif;margin:0;line-height:1.45;color:#111}
+header{padding:12px 16px;border-bottom:1px solid #ddd}
+header h1{font-size:20px;margin:0}
+header p{margin:4px 0 0;color:#555;font-size:14px}
+.muted{color:#555;font-size:14px}
+.box{border:1px solid #ccc;border-radius:8px;padding:12px;margin:16px}
 button,input,select{font-size:15px;padding:6px 8px;margin:2px}
-input{width:100%;max-width:320px;box-sizing:border-box}
+input{width:100%;max-width:320px}
 label{display:block;margin:6px 0}
+#app{display:none;height:calc(100vh - 73px)}
+#layout{display:flex;height:100%}
+#left{width:340px;min-width:260px;border-right:1px solid #ddd;display:flex;flex-direction:column;overflow:hidden}
+#leftBar{padding:10px 12px;border-bottom:1px solid #eee}
+#convList{overflow-y:auto;flex:1}
+.conv-row{display:block;width:100%;text-align:left;background:none;border:none;border-bottom:1px solid #eee;padding:10px 12px;cursor:pointer}
+.conv-row:hover{background:#f5f5f5}
+.conv-row.active{background:#e8f0fe}
+.conv-name{font-weight:600}
+.conv-app{color:#555;font-size:13px}
+.conv-prev{color:#333;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv-meta{color:#777;font-size:12px}
+#right{flex:1;display:flex;flex-direction:column;overflow:hidden}
+#threadHead{padding:10px 16px;border-bottom:1px solid #eee}
+#threadHead h2{margin:0;font-size:17px}
+#thread{flex:1;overflow-y:auto;padding:12px 16px}
+.bubble{max-width:75%;padding:8px 12px;border-radius:12px;margin:6px 0;white-space:pre-wrap;word-break:break-word}
+.bubble.in{background:#f0f0f0;margin-right:auto}
+.bubble.out{background:#d9ecff;margin-left:auto}
+.bubble .t{color:#666;font-size:12px;margin-top:4px}
+.daysep{text-align:center;color:#777;font-size:13px;margin:14px 0 6px}
+#earlierBtn{display:block;margin:4px auto 10px}
+.empty{padding:24px;color:#555}
+@media (max-width:700px){
+  #left{width:100%;border-right:none}
+  #right{display:none}
+  #layout.chat-open #left{display:none}
+  #layout.chat-open #right{display:flex}
+  #backBtn{display:inline-block !important}
+}
+#backBtn{display:none;margin-right:8px}
 </style>
 </head>
 <body>
+<header>
 <h1>Cloudflare backup</h1>
-<p class="muted">This page shows only the backup data copied from Cloudflare: events captured before 8 Dec 2026. Live AWS data (captured 8 Dec and later) stays in the main dashboard. The copy is still running, so the numbers below will grow as more backup events arrive. Nothing here writes or deletes anything.</p>
+<p>Only the backup data copied from Cloudflare: messages captured before 8 Dec 2026. Live AWS data stays in the main dashboard. The copy is still running, so conversations keep growing. Nothing here writes or deletes anything. Temporary page, deleted when the check is done.</p>
+</header>
 <div class="box" id="loginBox">
 <h2>Sign in</h2>
 <p class="muted">Sign in with the same parent account you use for the dashboard.</p>
@@ -72,57 +195,115 @@ label{display:block;margin:6px 0}
 <button id="loginBtn">Sign in</button>
 <p id="loginErr" style="color:#b00"></p>
 </div>
-<div id="app" style="display:none">
-<div class="box">
+<div id="app">
+<div id="layout">
+<div id="left">
+<div id="leftBar">
 <label>Device <select id="deviceSel"></select></label>
-<label>Kind <select id="kindSel"><option value="message">message</option><option value="">all kinds</option><option value="call">call</option><option value="location">location</option><option value="media">media</option><option value="status">status</option><option value="usage">usage</option></select></label>
+<label>App <select id="appSel"><option value="">All apps</option></select></label>
 <div id="summary" class="muted">Loading…</div>
-<h2>By kind</h2><div id="byKind"></div>
-<h2>By day</h2><div id="byDay"></div>
+<button id="refreshBtn">Refresh</button>
 </div>
-<h2>Messages, newest first</h2>
-<div id="list"></div>
-<button id="olderBtn">Load older</button>
-<p id="listNote" class="muted"></p>
+<div id="convList"></div>
+</div>
+<div id="right">
+<div id="threadHead"><button id="backBtn">&larr; Back</button><h2 id="threadTitle">Pick a conversation</h2><div id="threadMeta" class="muted"></div></div>
+<div id="thread"><div class="empty">Pick a conversation on the left to read all its backup messages.</div></div>
+</div>
+</div>
 </div>
 <script>
 let token = "";
 let deviceId = "";
-let kind = "message";
-let before = "", beforeId = "";
+let appFilter = "";
+let convs = [];
+let activeKey = "";
+let threadBefore = "", threadBeforeId = "";
+let threadApp = "", threadName = "";
 const $ = (id) => document.getElementById(id);
 function esc(s){return String(s ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");}
-async function api(path, opts){
-  const r = await fetch(path, Object.assign({headers:{authorization:"Bearer "+token}}, opts||{}));
+function fmtTime(at){ const d = new Date(at); return d.toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}); }
+function dayOf(at){ return new Date(at).toDateString(); }
+async function api(path){
+  const r = await fetch(path, {headers:{authorization:"Bearer "+token}});
   if(!r.ok) throw new Error("request failed: "+r.status);
   return r.json();
 }
-async function load(reset){
-  if(reset){ before=""; beforeId=""; $("list").innerHTML=""; }
-  const q = new URLSearchParams({device:deviceId, kind, limit:"50"});
-  if(before){ q.set("before", before); q.set("beforeId", beforeId); }
-  const d = await api("/cld/data?"+q.toString());
-  $("summary").textContent = d.device.name + " — " + d.total.toLocaleString() + " backup events (captured before 8 Dec 2026). Copy still in progress, so this total grows.";
-  $("byKind").innerHTML = "<table><tr><th>Kind</th><th>Count</th></tr>" + d.byKind.map(r=>"<tr><td>"+esc(r.kind)+"</td><td>"+Number(r.count).toLocaleString()+"</td></tr>").join("") + "</table>";
-  $("byDay").innerHTML = "<table><tr><th>Day</th><th>Count</th></tr>" + d.byDay.map(r=>"<tr><td>"+esc(r.day)+"</td><td>"+Number(r.count).toLocaleString()+"</td></tr>").join("") + "</table>";
-  for(const ev of d.events){
-    const div = document.createElement("div");
-    div.className = "msg";
-    if(ev.undecryptable){
-      div.innerHTML = '<div class="meta">'+esc(ev.capturedAt)+' · '+esc(ev.kind)+' · '+esc(ev.source||"")+'</div><div class="text">[could not open this event]</div>';
-    } else if(ev.kind === "message"){
-      const p = ev.payload || {};
-      const who = p.conversation || p.sender || p.app || "";
-      const dir = p.direction ? " · " + p.direction : "";
-      div.innerHTML = '<div class="meta">'+esc(ev.capturedAt)+' · '+esc(p.app||"")+' · '+esc(who)+esc(dir)+'</div><div class="text">'+esc(p.text ?? "")+'</div>';
-    } else {
-      div.innerHTML = '<div class="meta">'+esc(ev.capturedAt)+' · '+esc(ev.kind)+' · '+esc(ev.source||"")+'</div><div class="text">'+esc(JSON.stringify(ev.payload))+'</div>';
-    }
-    $("list").appendChild(div);
+function renderList(){
+  const list = convs.filter(c => !appFilter || c.app === appFilter);
+  const el = $("convList");
+  el.innerHTML = "";
+  if(list.length === 0){ el.innerHTML = '<div class="empty">No backup conversations yet.</div>'; return; }
+  for(const c of list){
+    const b = document.createElement("button");
+    b.className = "conv-row" + (c.key === activeKey ? " active" : "");
+    b.innerHTML = '<div class="conv-name">'+esc(c.name)+'</div><div class="conv-app">'+esc(c.app)+' · '+Number(c.count).toLocaleString()+' messages</div><div class="conv-prev">'+esc(c.lastText || "")+'</div><div class="conv-meta">'+esc(fmtTime(c.lastAt))+'</div>';
+    b.addEventListener("click", ()=> openConversation(c));
+    el.appendChild(b);
   }
-  if(d.nextBefore){ before = d.nextBefore; beforeId = d.nextBeforeId; $("olderBtn").style.display=""; }
-  else { $("olderBtn").style.display="none"; }
-  $("listNote").textContent = d.events.length === 0 && !before ? "No events in this view yet." : "";
+}
+function renderThread(msgs, prepend){
+  const thread = $("thread");
+  if(!prepend) thread.innerHTML = "";
+  if(msgs.length === 0 && !prepend){ thread.innerHTML = '<div class="empty">No messages in this conversation.</div>'; return; }
+  let lastDay = "";
+  const frag = document.createDocumentFragment();
+  for(const m of msgs){
+    const d = dayOf(m.capturedAt);
+    if(d !== lastDay){ lastDay = d; const sep = document.createElement("div"); sep.className = "daysep"; sep.textContent = new Date(m.capturedAt).toLocaleDateString([], {weekday:"short", month:"short", day:"numeric", year:"numeric"}); frag.appendChild(sep); }
+    const div = document.createElement("div");
+    div.className = "bubble " + (m.direction === "out" ? "out" : "in");
+    div.innerHTML = '<div>'+esc(m.text)+'</div><div class="t">'+esc(fmtTime(m.capturedAt))+(m.sender ? ' · '+esc(m.sender) : '')+'</div>';
+    frag.appendChild(div);
+  }
+  if(prepend) thread.prepend(frag);
+  else thread.appendChild(frag);
+}
+async function loadConversations(){
+  const d = await api("/cld/conversations?device="+encodeURIComponent(deviceId));
+  convs = d.conversations;
+  $("summary").textContent = d.device.name + " — " + Number(d.totalMessages).toLocaleString() + " backup messages" + (d.truncated ? " (showing the most recent " + Number(d.scanned).toLocaleString() + ")" : "") + ". Copy still in progress.";
+  const apps = [...new Set(convs.map(c => c.app))].sort();
+  $("appSel").innerHTML = '<option value="">All apps</option>' + apps.map(a=>'<option value="'+esc(a)+'"'+(a===appFilter?" selected":"")+'>'+esc(a)+'</option>').join("");
+  renderList();
+  return d;
+}
+async function openConversation(c){
+  activeKey = c.key; threadApp = c.app; threadName = c.name;
+  threadBefore = ""; threadBeforeId = "";
+  $("threadTitle").textContent = c.name;
+  $("threadMeta").textContent = c.app + " · " + Number(c.count).toLocaleString() + " messages · backup only";
+  $("layout").classList.add("chat-open");
+  renderList();
+  const d = await api("/cld/conversation?device="+encodeURIComponent(deviceId)+"&app="+encodeURIComponent(c.app)+"&name="+encodeURIComponent(c.name)+"&limit=500");
+  threadBefore = d.nextBefore || ""; threadBeforeId = d.nextBeforeId || "";
+  const thread = $("thread");
+  thread.innerHTML = "";
+  if(d.nextBefore){
+    const b = document.createElement("button");
+    b.id = "earlierBtn"; b.textContent = "Load earlier messages";
+    b.addEventListener("click", loadEarlier);
+    thread.appendChild(b);
+  }
+  renderThread(d.messages, false);
+  thread.scrollTop = thread.scrollHeight;
+}
+async function loadEarlier(){
+  if(!threadBefore) return;
+  const d = await api("/cld/conversation?device="+encodeURIComponent(deviceId)+"&app="+encodeURIComponent(threadApp)+"&name="+encodeURIComponent(threadName)+"&limit=500&before="+encodeURIComponent(threadBefore)+"&beforeId="+encodeURIComponent(threadBeforeId));
+  threadBefore = d.nextBefore || ""; threadBeforeId = d.nextBeforeId || "";
+  const oldBtn = document.getElementById("earlierBtn");
+  if(oldBtn) oldBtn.remove();
+  const thread = $("thread");
+  const prevH = thread.scrollHeight;
+  renderThread(d.messages, true);
+  if(d.nextBefore){
+    const b = document.createElement("button");
+    b.id = "earlierBtn"; b.textContent = "Load earlier messages";
+    b.addEventListener("click", loadEarlier);
+    thread.prepend(b);
+  }
+  thread.scrollTop = thread.scrollHeight - prevH;
 }
 $("loginBtn").addEventListener("click", async ()=>{
   $("loginErr").textContent = "";
@@ -131,24 +312,26 @@ $("loginBtn").addEventListener("click", async ()=>{
     if(!r.ok) throw new Error("sign-in failed, check the email and password");
     const j = await r.json();
     token = j.token;
-    const d = await api("/cld/data?kind=message&limit=50");
+    const d = await api("/cld/conversations?limit=50");
     deviceId = d.device.id;
     $("deviceSel").innerHTML = d.devices.map(x=>'<option value="'+esc(x.id)+'"'+(x.id===deviceId?" selected":"")+'>'+esc(x.name||x.id)+' — '+Number(x.backupTotal).toLocaleString()+' backup events</option>').join("");
     $("loginBox").style.display="none";
     $("app").style.display="";
-    await load(true);
+    await loadConversations();
+    if(convs.length > 0) await openConversation(convs[0]);
   }catch(e){ $("loginErr").textContent = e.message; }
 });
-$("deviceSel").addEventListener("change", async ()=>{ deviceId = $("deviceSel").value; await load(true); });
-$("kindSel").addEventListener("change", async ()=>{ kind = $("kindSel").value; await load(true); });
-$("olderBtn").addEventListener("click", async ()=>{ await load(false); });
+$("deviceSel").addEventListener("change", async ()=>{ deviceId = $("deviceSel").value; activeKey=""; $("layout").classList.remove("chat-open"); $("thread").innerHTML = '<div class="empty">Pick a conversation on the left to read all its backup messages.</div>'; $("threadTitle").textContent = "Pick a conversation"; $("threadMeta").textContent = ""; await loadConversations(); });
+$("appSel").addEventListener("change", ()=>{ appFilter = $("appSel").value; renderList(); });
+$("refreshBtn").addEventListener("click", async ()=>{ const open = convs.find(c => c.key === activeKey); await loadConversations(); if(open){ const again = convs.find(c => c.key === activeKey); if(again) await openConversation(again); } });
+$("backBtn").addEventListener("click", ()=>{ $("layout").classList.remove("chat-open"); });
 </script>
 </body>
 </html>`;
 }
 
 export function registerCldRoutes(app: FastifyInstance): void {
-  // The page shell. Data needs a login; see /cld/data below.
+  // The page shell. Data needs a login; see the endpoints below.
   app.get("/cld", async (_req, reply) => {
     return reply.header("cache-control", "no-store").type("text/html").send(cldPageHtml());
   });
@@ -172,16 +355,7 @@ export function registerCldRoutes(app: FastifyInstance): void {
 
     // Devices of this account that have backup-window events, most first.
     // The default is the one with the most backup events (G).
-    const devices = db
-      .prepare(
-        `SELECT d.id, d.name, d.platform, COUNT(e.id) AS backupTotal
-           FROM devices d JOIN events e ON e.device_id = d.id
-          WHERE d.account_id = ? AND e.captured_at < ?
-          GROUP BY d.id ORDER BY backupTotal DESC`,
-      )
-      .all(accountId, BACKUP_CUTOFF) as unknown as (DeviceRow & {
-      backupTotal: number;
-    })[];
+    const devices = backupDevices(accountId);
     if (devices.length === 0) {
       return reply.send({
         device: null,
@@ -196,10 +370,7 @@ export function registerCldRoutes(app: FastifyInstance): void {
         note: "No backup events on this server yet. The copy is still running.",
       });
     }
-    const device =
-      (query.data.device
-        ? devices.find((d) => d.id === query.data.device)
-        : devices[0]) ?? devices[0];
+    const device = pickDevice(devices, query.data.device);
     if (!device) return reply.code(404).send({ error: "not_found" });
 
     const totalRow = db
@@ -283,5 +454,156 @@ export function registerCldRoutes(app: FastifyInstance): void {
         backupCutoff: BACKUP_CUTOFF,
         note: "Backup window: captured before 8 Dec 2026. Copy still in progress.",
       });
+  });
+
+  // Conversation list for the backup window, like the dashboard's chat list:
+  // one row per app + conversation name, most recently active first, with the
+  // last message as the preview. Only backup-window messages count.
+  app.get("/cld/conversations", async (req, reply) => {
+    const accountId = await requireAccount(req, reply);
+    if (!accountId) return;
+
+    const query = z
+      .object({ device: z.string().optional(), limit: z.coerce.number().int().min(1).max(50).default(50) })
+      .safeParse(req.query);
+    if (!query.success) return reply.code(400).send({ error: "invalid_query" });
+
+    const devices = backupDevices(accountId);
+    if (devices.length === 0) {
+      return reply.header("cache-control", "no-store").send({
+        device: null,
+        devices: [],
+        totalMessages: 0,
+        conversations: [],
+        scanned: 0,
+        truncated: false,
+        backupCutoff: BACKUP_CUTOFF,
+      });
+    }
+    const device = pickDevice(devices, query.data.device);
+    if (!device) return reply.code(404).send({ error: "not_found" });
+
+    const { rows, truncated } = backupMessageRows(device.id);
+    const groups = new Map<
+      string,
+      { key: string; app: string; name: string; count: number; lastAt: string; lastText: string; lastDirection: string; firstAt: string }
+    >();
+    let totalMessages = 0;
+    for (const r of rows) {
+      const m = decodeMessageRow(r);
+      if (!m) continue;
+      totalMessages += 1;
+      const key = `${m.app}|${m.name}`;
+      const g = groups.get(key);
+      if (g) {
+        g.count += 1;
+        g.firstAt = m.capturedAt;
+      } else {
+        groups.set(key, {
+          key,
+          app: m.app,
+          name: m.name,
+          count: 1,
+          lastAt: m.capturedAt,
+          lastText: m.text,
+          lastDirection: m.direction,
+          firstAt: m.capturedAt,
+        });
+      }
+    }
+    const conversations = [...groups.values()]
+      .sort((a, b) => b.lastAt.localeCompare(a.lastAt))
+      .slice(0, query.data.limit);
+    return reply.header("cache-control", "no-store").send({
+      device: { id: device.id, name: device.name, platform: device.platform },
+      devices: devices.map((d) => ({
+        id: d.id,
+        name: d.name,
+        platform: d.platform,
+        backupTotal: d.backupTotal,
+      })),
+      totalMessages,
+      conversations,
+      scanned: rows.length,
+      truncated,
+      backupCutoff: BACKUP_CUTOFF,
+    });
+  });
+
+  // One conversation's whole backup thread, oldest message first. `before`
+  // loads earlier messages: the first call returns the newest `limit`
+  // messages, and each later call returns the next older batch.
+  app.get("/cld/conversation", async (req, reply) => {
+    const accountId = await requireAccount(req, reply);
+    if (!accountId) return;
+
+    const query = z
+      .object({
+        device: z.string().optional(),
+        app: z.string().min(1).max(200),
+        name: z.string().min(1).max(500),
+        limit: z.coerce.number().int().min(1).max(1000).default(500),
+        before: z.string().optional(),
+        beforeId: z.string().optional(),
+      })
+      .safeParse(req.query);
+    if (!query.success) return reply.code(400).send({ error: "invalid_query" });
+    const { app: appName, name, limit, before, beforeId } = query.data;
+
+    const devices = backupDevices(accountId);
+    if (devices.length === 0) {
+      return reply.header("cache-control", "no-store").send({
+        device: null,
+        app: appName,
+        name,
+        total: 0,
+        messages: [],
+        nextBefore: null,
+        nextBeforeId: null,
+        truncated: false,
+      });
+    }
+    const device = pickDevice(devices, query.data.device);
+    if (!device) return reply.code(404).send({ error: "not_found" });
+
+    const { rows, truncated } = backupMessageRows(device.id);
+    const matching: DecodedMessage[] = [];
+    for (const r of rows) {
+      const m = decodeMessageRow(r);
+      if (!m) continue;
+      if (m.app === appName && m.name === name) matching.push(m);
+    }
+    // matching is newest first (rows were DESC). Apply the before cursor, then
+    // take the newest `limit` of what is left; display oldest first.
+    let afterCursor = matching;
+    if (before) {
+      afterCursor = matching.filter(
+        (m) =>
+          m.capturedAt < before ||
+          (m.capturedAt === before && m.id < (beforeId ?? "")),
+      );
+    }
+    const pageNewestFirst = afterCursor.slice(0, limit);
+    const hasMore = afterCursor.length > limit;
+    const messages = [...pageNewestFirst].reverse();
+    const oldest = pageNewestFirst[pageNewestFirst.length - 1];
+    return reply.header("cache-control", "no-store").send({
+      device: { id: device.id, name: device.name, platform: device.platform },
+      app: appName,
+      name,
+      total: matching.length,
+      messages: messages.map((m) => ({
+        id: m.id,
+        capturedAt: m.capturedAt,
+        text: m.text,
+        direction: m.direction,
+        sender: m.sender,
+        source: m.source,
+        app: m.app,
+      })),
+      nextBefore: hasMore && oldest ? oldest.capturedAt : null,
+      nextBeforeId: hasMore && oldest ? oldest.id : null,
+      truncated,
+    });
   });
 }
