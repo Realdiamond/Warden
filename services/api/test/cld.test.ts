@@ -240,6 +240,18 @@ test("/cld page shell is the conversation view", async () => {
   assert.match(page.body, /\/cld\/conversation/);
 });
 
+test("/cld page has a general search box and an in-conversation search box", async () => {
+  const page = await app.inject({ method: "GET", url: "/cld" });
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /id="listSearch"/);
+  assert.match(page.body, /Search names and messages/);
+  assert.match(page.body, /id="listSearchClear"/);
+  assert.match(page.body, /id="threadSearch"/);
+  assert.match(page.body, /Search in this conversation/);
+  assert.match(page.body, /id="threadSearchClear"/);
+  assert.match(page.body, /id="threadSearchCount"/);
+});
+
 test("/cld page says the copy is done and sign-in shows a loading state", async () => {
   const page = await app.inject({ method: "GET", url: "/cld" });
   assert.equal(page.statusCode, 200);

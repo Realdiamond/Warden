@@ -13,8 +13,10 @@ import { decryptJson } from "../crypto.ts";
 //
 // It looks and works like the main dashboard's chat view: a conversation list
 // on the left, grouped by app + conversation name, and clicking one opens the
-// whole thread, oldest message first, decrypted as text. That is the point of
-// the page — open it and read, no searching or sorting by hand.
+// whole thread, oldest message first, decrypted as text. It has the same two
+// searches as the main dashboard: a box above the list that searches names
+// and loaded message text, and a box inside an open conversation that filters
+// that thread.
 //
 // Data is read-only and requires the parent's account login: the page shell is
 // public like the dashboard shell, but /cld/data, /cld/conversations and
@@ -149,6 +151,10 @@ header p{margin:4px 0 0;color:#555;font-size:14px}
 button,input,select{font-size:15px;padding:6px 8px;margin:2px}
 input{width:100%;max-width:320px}
 label{display:block;margin:6px 0}
+#listSearchRow{display:flex;gap:6px;align-items:center;margin:6px 0}
+#listSearchRow input{flex:1;min-width:0}
+#threadSearchRow input{flex:1;min-width:0}
+#threadSearchRow button{white-space:nowrap}
 #app{display:none;height:calc(100vh - 73px)}
 #layout{display:flex;height:100%}
 #left{width:340px;min-width:260px;border-right:1px solid #ddd;display:flex;flex-direction:column;overflow:hidden}
@@ -201,13 +207,15 @@ label{display:block;margin:6px 0}
 <div id="leftBar">
 <label>Device <select id="deviceSel"></select></label>
 <label>App <select id="appSel"><option value="">All apps</option></select></label>
+<div id="listSearchRow"><input id="listSearch" type="search" placeholder="Search names and messages…" aria-label="Search conversations"><button id="listSearchClear" style="display:none">Clear</button></div>
+<div class="muted" style="font-size:12px">Searches conversation names and loaded message text.</div>
 <div id="summary" class="muted">Loading…</div>
 <button id="refreshBtn">Refresh</button>
 </div>
 <div id="convList"></div>
 </div>
 <div id="right">
-<div id="threadHead"><button id="backBtn">&larr; Back</button><h2 id="threadTitle">Pick a conversation</h2><div id="threadMeta" class="muted"></div></div>
+<div id="threadHead"><button id="backBtn">&larr; Back</button><h2 id="threadTitle">Pick a conversation</h2><div id="threadMeta" class="muted"></div><div id="threadSearchRow" style="display:none;margin-top:8px"><input id="threadSearch" type="search" placeholder="Search in this conversation…" aria-label="Search in this conversation"><button id="threadSearchClear" style="display:none">Clear</button><span id="threadSearchCount" class="muted"></span></div></div>
 <div id="thread"><div class="empty">Pick a conversation on the left to read all its backup messages.</div></div>
 </div>
 </div>
@@ -218,6 +226,13 @@ let deviceId = "";
 let appFilter = "";
 let convs = [];
 let activeKey = "";
+let listQuery = "";
+let threadQuery = "";
+let threadMessages = [];
+// Messages of conversations already opened in this session, by conversation
+// key. The list only loads each conversation's last message, so the general
+// search also checks these loaded threads.
+let threadCache = {};
 let threadBefore = "", threadBeforeId = "";
 let threadApp = "", threadName = "";
 const $ = (id) => document.getElementById(id);
@@ -229,23 +244,83 @@ async function api(path){
   if(!r.ok) throw new Error("request failed: "+r.status);
   return r.json();
 }
+// General search, like the dashboard's conversation-list search: a
+// conversation matches when its name matches, or when any loaded message
+// text matches — its last message, or a message in a thread already opened
+// this session. Words that appear only in older messages of a conversation
+// that was never opened cannot match; the page never loads those texts.
+function listMatches(c){
+  const q = listQuery.trim().toLowerCase();
+  if(!q) return true;
+  if(c.name.toLowerCase().includes(q)) return true;
+  if((c.lastText||"").toLowerCase().includes(q)) return true;
+  const cached = threadCache[c.key] || [];
+  return cached.some(m => (m.text||"").toLowerCase().includes(q));
+}
+// The message to preview for a conversation: while searching, the most
+// recent message whose text matches the query, so the parent sees why it
+// matched; otherwise the last message, as before. When the name matches,
+// the last message is still the preview.
+function matchPreview(c){
+  const q = listQuery.trim().toLowerCase();
+  if(!q || c.name.toLowerCase().includes(q)) return c.lastText || "";
+  const cached = threadCache[c.key] || [];
+  const hits = cached.filter(m => (m.text||"").toLowerCase().includes(q));
+  if(hits.length) return hits[hits.length-1].text;
+  return c.lastText || "";
+}
 function renderList(){
-  const list = convs.filter(c => !appFilter || c.app === appFilter);
+  const q = listQuery.trim();
+  // The App filter keeps working while searching: the search runs within the
+  // filtered app.
+  const list = convs.filter(c => (!appFilter || c.app === appFilter) && listMatches(c));
   const el = $("convList");
   el.innerHTML = "";
-  if(list.length === 0){ el.innerHTML = '<div class="empty">No backup conversations yet.</div>'; return; }
+  if(list.length === 0){
+    el.innerHTML = q ? '<div class="empty">No conversations match "'+esc(q)+'".</div>' : '<div class="empty">No backup conversations yet.</div>';
+    return;
+  }
   for(const c of list){
     const b = document.createElement("button");
     b.className = "conv-row" + (c.key === activeKey ? " active" : "");
-    b.innerHTML = '<div class="conv-name">'+esc(c.name)+'</div><div class="conv-app">'+esc(c.app)+' · '+Number(c.count).toLocaleString()+' messages</div><div class="conv-prev">'+esc(c.lastText || "")+'</div><div class="conv-meta">'+esc(fmtTime(c.lastAt))+'</div>';
+    b.innerHTML = '<div class="conv-name">'+esc(c.name)+'</div><div class="conv-app">'+esc(c.app)+' · '+Number(c.count).toLocaleString()+' messages</div><div class="conv-prev">'+esc(matchPreview(c))+'</div><div class="conv-meta">'+esc(fmtTime(c.lastAt))+'</div>';
     b.addEventListener("click", ()=> openConversation(c));
     el.appendChild(b);
   }
 }
-function renderThread(msgs, prepend){
+// In-conversation search, like the dashboard's in-chat search: filters the
+// open thread's loaded messages to just the ones containing the word.
+function threadFiltered(){
+  const q = threadQuery.trim().toLowerCase();
+  if(!q) return threadMessages;
+  return threadMessages.filter(m => (m.text||"").toLowerCase().includes(q));
+}
+function renderThreadView(){
   const thread = $("thread");
-  if(!prepend) thread.innerHTML = "";
-  if(msgs.length === 0 && !prepend){ thread.innerHTML = '<div class="empty">No messages in this conversation.</div>'; return; }
+  thread.innerHTML = "";
+  if(threadBefore){
+    const b = document.createElement("button");
+    b.id = "earlierBtn"; b.textContent = "Load earlier messages";
+    b.addEventListener("click", loadEarlier);
+    thread.appendChild(b);
+  }
+  const msgs = threadFiltered();
+  const q = threadQuery.trim();
+  const countEl = $("threadSearchCount");
+  if(q){
+    // Earlier messages are not loaded yet, so they cannot match: say so.
+    countEl.textContent = msgs.length + (msgs.length === 1 ? " match" : " matches") + ' for "' + q + '"' + (threadBefore ? " · loaded messages only" : "");
+  } else {
+    countEl.textContent = "";
+  }
+  $("threadSearchClear").style.display = q ? "" : "none";
+  if(msgs.length === 0){
+    const div = document.createElement("div");
+    div.className = "empty";
+    div.textContent = q ? 'No messages match "' + q + '" in this conversation.' : "No messages in this conversation.";
+    thread.appendChild(div);
+    return;
+  }
   let lastDay = "";
   const frag = document.createDocumentFragment();
   for(const m of msgs){
@@ -256,8 +331,7 @@ function renderThread(msgs, prepend){
     div.innerHTML = '<div>'+esc(m.text)+'</div><div class="t">'+esc(fmtTime(m.capturedAt))+(m.sender ? ' · '+esc(m.sender) : '')+'</div>';
     frag.appendChild(div);
   }
-  if(prepend) thread.prepend(frag);
-  else thread.appendChild(frag);
+  thread.appendChild(frag);
 }
 // Show an error where the user can see it. After sign-in the login box is
 // hidden, so writing only to #loginErr would leave a stuck blank app.
@@ -285,20 +359,18 @@ async function openConversation(c){
   $("threadTitle").textContent = c.name;
   $("threadMeta").textContent = c.app + " · " + Number(c.count).toLocaleString() + " messages · backup only";
   $("layout").classList.add("chat-open");
+  // A new conversation starts with a clean in-chat search, like the
+  // dashboard — do not carry a word typed in one conversation into the next.
+  threadQuery = ""; $("threadSearch").value = "";
+  $("threadSearchRow").style.display = "flex";
   renderList();
   try{
     const d = await api("/cld/conversation?device="+encodeURIComponent(deviceId)+"&app="+encodeURIComponent(c.app)+"&name="+encodeURIComponent(c.name)+"&limit=500");
     threadBefore = d.nextBefore || ""; threadBeforeId = d.nextBeforeId || "";
-    const thread = $("thread");
-    thread.innerHTML = "";
-    if(d.nextBefore){
-      const b = document.createElement("button");
-      b.id = "earlierBtn"; b.textContent = "Load earlier messages";
-      b.addEventListener("click", loadEarlier);
-      thread.appendChild(b);
-    }
-    renderThread(d.messages, false);
-    thread.scrollTop = thread.scrollHeight;
+    threadMessages = d.messages;
+    threadCache[c.key] = d.messages;
+    renderThreadView();
+    $("thread").scrollTop = $("thread").scrollHeight;
   }catch(e){ showError(e.message); }
 }
 async function loadEarlier(){
@@ -306,17 +378,11 @@ async function loadEarlier(){
   try{
     const d = await api("/cld/conversation?device="+encodeURIComponent(deviceId)+"&app="+encodeURIComponent(threadApp)+"&name="+encodeURIComponent(threadName)+"&limit=500&before="+encodeURIComponent(threadBefore)+"&beforeId="+encodeURIComponent(threadBeforeId));
     threadBefore = d.nextBefore || ""; threadBeforeId = d.nextBeforeId || "";
-    const oldBtn = document.getElementById("earlierBtn");
-    if(oldBtn) oldBtn.remove();
     const thread = $("thread");
     const prevH = thread.scrollHeight;
-    renderThread(d.messages, true);
-    if(d.nextBefore){
-      const b = document.createElement("button");
-      b.id = "earlierBtn"; b.textContent = "Load earlier messages";
-      b.addEventListener("click", loadEarlier);
-      thread.prepend(b);
-    }
+    threadMessages = [...d.messages, ...threadMessages];
+    threadCache[activeKey] = threadMessages;
+    renderThreadView();
     thread.scrollTop = thread.scrollHeight - prevH;
   }catch(e){ showError(e.message); }
 }
@@ -345,10 +411,14 @@ $("loginBtn").addEventListener("click", async ()=>{
   }catch(e){ showError(e.message); }
   finally{ btn.disabled = false; btn.textContent = oldLabel; }
 });
-$("deviceSel").addEventListener("change", async ()=>{ deviceId = $("deviceSel").value; activeKey=""; $("layout").classList.remove("chat-open"); $("thread").innerHTML = '<div class="empty">Pick a conversation on the left to read all its backup messages.</div>'; $("threadTitle").textContent = "Pick a conversation"; $("threadMeta").textContent = ""; try{ await loadConversations(); }catch(e){ showError(e.message); } });
+$("deviceSel").addEventListener("change", async ()=>{ deviceId = $("deviceSel").value; activeKey=""; threadMessages = []; threadQuery = ""; threadCache = {}; $("threadSearch").value = ""; $("threadSearchRow").style.display = "none"; $("layout").classList.remove("chat-open"); $("thread").innerHTML = '<div class="empty">Pick a conversation on the left to read all its backup messages.</div>'; $("threadTitle").textContent = "Pick a conversation"; $("threadMeta").textContent = ""; try{ await loadConversations(); }catch(e){ showError(e.message); } });
 $("appSel").addEventListener("change", ()=>{ appFilter = $("appSel").value; renderList(); });
 $("refreshBtn").addEventListener("click", async ()=>{ try{ const open = convs.find(c => c.key === activeKey); await loadConversations(); if(open){ const again = convs.find(c => c.key === activeKey); if(again) await openConversation(again); } }catch(e){ showError(e.message); } });
 $("backBtn").addEventListener("click", ()=>{ $("layout").classList.remove("chat-open"); });
+$("listSearch").addEventListener("input", ()=>{ listQuery = $("listSearch").value; $("listSearchClear").style.display = listQuery ? "" : "none"; renderList(); });
+$("listSearchClear").addEventListener("click", ()=>{ $("listSearch").value = ""; listQuery = ""; $("listSearchClear").style.display = "none"; renderList(); });
+$("threadSearch").addEventListener("input", ()=>{ threadQuery = $("threadSearch").value; renderThreadView(); });
+$("threadSearchClear").addEventListener("click", ()=>{ $("threadSearch").value = ""; threadQuery = ""; renderThreadView(); });
 </script>
 </body>
 </html>`;
