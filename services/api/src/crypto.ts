@@ -22,12 +22,32 @@ export function encryptJson(value: unknown): string {
 }
 
 export function decryptJson<T = unknown>(blob: string): T {
-  const [ivB, tagB, dataB] = blob.split(".");
-  if (!ivB || !tagB || dataB === undefined) throw new Error("malformed ciphertext");
-  const decipher = createDecipheriv("aes-256-gcm", KEY, Buffer.from(ivB, "base64"));
-  decipher.setAuthTag(Buffer.from(tagB, "base64"));
-  const dec = Buffer.concat([decipher.update(Buffer.from(dataB, "base64")), decipher.final()]);
-  return JSON.parse(dec.toString("utf8")) as T;
+  const parts = blob.split(".");
+  if (parts.length === 3) {
+    // Node format: iv.tag.data (auth tag stored separately).
+    const [ivB, tagB, dataB] = parts;
+    if (!ivB || !tagB || dataB === undefined) throw new Error("malformed ciphertext");
+    const decipher = createDecipheriv("aes-256-gcm", KEY, Buffer.from(ivB, "base64"));
+    decipher.setAuthTag(Buffer.from(tagB, "base64"));
+    const dec = Buffer.concat([decipher.update(Buffer.from(dataB, "base64")), decipher.final()]);
+    return JSON.parse(dec.toString("utf8")) as T;
+  }
+  if (parts.length === 2) {
+    // Worker format: iv.ct (Web Crypto appends the 16-byte auth tag to the
+    // ciphertext). Cloudflare-encrypted payloads copied to AWS use this shape;
+    // reading them must not require converting the stored data.
+    const [ivB, ctB] = parts;
+    if (!ivB || !ctB) throw new Error("malformed ciphertext");
+    const ct = Buffer.from(ctB, "base64");
+    if (ct.length < 16) throw new Error("malformed ciphertext");
+    const tag = ct.subarray(ct.length - 16);
+    const data = ct.subarray(0, ct.length - 16);
+    const decipher = createDecipheriv("aes-256-gcm", KEY, Buffer.from(ivB, "base64"));
+    decipher.setAuthTag(tag);
+    const dec = Buffer.concat([decipher.update(data), decipher.final()]);
+    return JSON.parse(dec.toString("utf8")) as T;
+  }
+  throw new Error("malformed ciphertext");
 }
 
 // --- Password hashing (scrypt) ----------------------------------------------
