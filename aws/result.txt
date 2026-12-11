@@ -1,3 +1,4 @@
-
-aws: [ERROR]: An error occurred (MaxDocumentSizeExceeded) when calling the SendCommand operation: The total size of your parameter(s) and document exceeds the 97KB limit.
-EXIT:254
+{
+    "Status": "Success",
+    "Output": "LOOKUP_RESULT [{\"id\":\"7f98f21c-a5bc-428d-b83a-99849549d4b3\",\"name\":\"SM-G960U1\",\"last_seen_at\":\"2026-12-11T00:47:58.528Z\"}]\n"
+}
