@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Odk live PDF: fetch threads slice 7/11
-# run: 1797021911.495
+# Odk live PDF: fetch threads slice 8/11
+# run: 1797021954.851
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
 const fs = require("node:fs");
 const FILE = "/tmp/odk-threads-full.b64";
-const INDEX = 6;
+const INDEX = 7;
 const CHARS = 18000;
 try {
   const b64 = fs.readFileSync(FILE, "utf8");
