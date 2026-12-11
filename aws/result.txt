@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "SCHEMA_RESULT {\"content_key_added\":false}\n"
+    "Output": "COPY_RESULT {\"inserted\":100,\"skipped\":0,\"total\":100}\n"
 }
