@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "CF_DECRYPT_TEST {\n \"awsKeyPresent\": true,\n \"cfKeyPresent\": true,\n \"cfKeyLen\": 64,\n \"total_checked\": 2,\n \"results\": [\n  {\n   \"id\": \"2022df37-00d5-4177-ae82-59a3770a607d\",\n   \"received_at\": \"2026-12-02T13:43:56.394Z\",\n   \"parts\": 2,\n   \"decrypt\": \"OK with CF key\",\n   \"snippet\": \"{\\\"app\\\":\\\"com.whatsapp\\\",\\\"text\\\":\\\"Alright you'll see me soon\\\",\\\"sender\\\":\\\"𓆩❤️𓆪 𝑴𝒚 𝑺𝒐𝒖𝒍…\\\",\\\"source\\\":\\\"chat\\\",\\\"direction\\\":\\\"\"\n  },\n  {\n   \"id\": \"2284de97-13c9-411e-90da-8aa13175d0ad\",\n   \"received_at\": \"2026-12-02T13:43:56.394Z\",\n   \"parts\": 2,\n   \"decrypt\": \"OK with CF key\",\n   \"snippet\": \"{\\\"app\\\":\\\"com.whatsapp\\\",\\\"text\\\":\\\"Okay\\\",\\\"sender\\\":\\\"𓆩❤️𓆪 𝑴𝒚 𝑺𝒐𝒖𝒍…\\\",\\\"source\\\":\\\"chat\\\",\\\"direction\\\":\\\"in\\\",\\\"conversation\\\":\\\"𓆩\"\n  }\n ]\n}\n"
+    "Output": "SCHEMA_RESULT {\"content_key_added\":false}\n"
 }
