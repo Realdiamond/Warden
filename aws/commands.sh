@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# verify copied messages decrypt (dual-format)
-# run: 1796969489.960
+# decrypt test direct-AWS message
+# run: 1796969550.929
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 const { DatabaseSync } = require("node:sqlite");
 const { createDecipheriv } = require("node:crypto");
 const fs = require("node:fs");
-// Load the server's own decryptJson by importing the (TS-stripped) source via node --experimental-strip-types is not available here;
-// replicate the new dual-format logic exactly as deployed in services/api/src/crypto.ts.
 let keyHex = process.env.ANDSV_ENCRYPTION_KEY || "";
 if (!keyHex) {
   const candidates = ["/etc/andsv.env", "/opt/andsv/.env"];
@@ -49,16 +47,17 @@ function decryptJson(blob) {
 const db = new DatabaseSync("/opt/andsv/andsv.db");
 db.exec("PRAGMA busy_timeout = 60000;");
 const AWS_G = "7f98f21c-a5bc-428d-b83a-99849549d4b3";
+// A message G sent DIRECTLY to AWS (Dec 9-10, not copied from Cloudflare).
 const rows = db.prepare(
-  "SELECT id, kind, received_at, payload FROM events WHERE device_id = ? AND encrypted = 1 AND kind = 'message' ORDER BY received_at, id LIMIT 3"
+  "SELECT id, kind, received_at, payload FROM events WHERE device_id = ? AND encrypted = 1 AND kind = 'message' AND received_at >= '2026-12-09' ORDER BY received_at, id LIMIT 2"
 ).all(AWS_G);
 const out = { total_checked: rows.length, results: [] };
 for (const r of rows) {
-  const entry = { id: r.id, kind: r.kind, received_at: r.received_at };
+  const entry = { id: r.id, kind: r.kind, received_at: r.received_at, parts: String(r.payload).split(".").length };
   try {
     const v = decryptJson(String(r.payload));
     entry.decrypt = "OK";
-    entry.snippet = JSON.stringify(v).slice(0, 150);
+    entry.snippet = JSON.stringify(v).slice(0, 120);
   } catch (e) {
     entry.decrypt = "FAILED: " + String(e && e.message ? e.message : e).slice(0, 100);
   }
