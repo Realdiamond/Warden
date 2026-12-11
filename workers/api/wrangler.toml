@@ -18,17 +18,19 @@ D1_DAILY_READ_BUDGET = "1300000"
 # cap is proven to trip.
 D1_BUDGET_EXEMPT_DEVICES = ""
 D1_BUDGET_EXEMPT_CAP = "500000"
-# Dashboard-read exemption from the read-budget guard (see
-# D1_BUDGET_EXEMPT_READ_DEVICES in src/index.ts). SM-G960U1 only, 100,000
-# guard-counted rows per UTC day, tracked separately from upload usage.
-# Removed for the 200k cap test (2026-12-11); see above.
-D1_BUDGET_EXEMPT_READ_DEVICES = ""
-D1_BUDGET_EXEMPT_READ_CAP = "100000"
-# Temporary kill-switch for dashboard reads (D1 budget emergency, 2026-12-07):
-# "1" refuses every dashboard GET read with 503 so the day's rows-read budget
-# is spent only on phone uploads. Set to "0" (or remove) and redeploy to
-# re-enable dashboard reads.
-DASHBOARD_READS_BLOCKED = "1"
+# Dashboard-read exemption (2026-12-11, RealDiamond's approval): open dashboard
+# reads with a strong 500,000-row guard for G (SM-G960U1) only. The exemption
+# only applies once the main 1,300,000 budget is reached; its usage is tracked
+# under a separate "exempt-read" key, and the shared-counter guard refuses
+# further reads once 500,000 is used. Upload exemption stays empty, so phone
+# uploads stay under the main 1,300,000 cap.
+D1_BUDGET_EXEMPT_READ_DEVICES = "a7d858f7-b9d1-4db3-9221-20d9269bcfe0"
+D1_BUDGET_EXEMPT_READ_CAP = "500000"
+# Dashboard reads RE-ENABLED (2026-12-11, RealDiamond's approval): "0" lets
+# dashboard GET reads through to the shared-counter guard (they were blocked
+# since 2026-12-07). Reads count toward the day's usage and stop at the
+# 500,000 read-exemption cap above once the main budget is reached.
+DASHBOARD_READS_BLOCKED = "0"
 # Temporary freeze for debugging (D1 budget emergency, 2026-12-10): "1"
 # refuses every guarded D1 route (phone uploads, device reads, commands/rules)
 # with 503 before touching D1, so no upload, download, send or receive reaches
