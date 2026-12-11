@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copy G to AWS: insert batch of 50 events
-# run: 1796951289.021
+# run: 1796951340.167
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
