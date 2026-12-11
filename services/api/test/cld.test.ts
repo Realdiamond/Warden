@@ -179,6 +179,85 @@ test("/cld/conversations groups the backup window like the dashboard chat list",
   assert.equal(noAuth.statusCode, 401);
 });
 
+test("/cld/conversations filters by app server-side before the cap, so TikTok returns all its conversations", async () => {
+  const { accountToken, deviceId, deviceToken } = await setupDevice();
+
+  const msg = async (capturedAt: string, text: string, conversation: string, app: string) => {
+    await postEvent(deviceToken, "message", capturedAt, {
+      app,
+      text,
+      sender: conversation,
+      source: "chat",
+      direction: "in",
+      conversation,
+    });
+  };
+  // 50 WhatsApp conversations, most recent, plus 5 older TikTok ones. The
+  // old behaviour sliced to the 50 most recent across all apps first, so a
+  // browser-side TikTok filter could only ever see the TikTok rows inside
+  // that top 50 — in the live backup that was exactly 1 of 81.
+  for (let i = 0; i < 50; i++) {
+    const day = i < 25 ? "2026-12-07" : "2026-12-06";
+    const hour = String(i % 24).padStart(2, "0");
+    await msg(`${day}T${hour}:00:00.000Z`, `wa ${i}`, `WA ${i}`, "com.whatsapp");
+  }
+  for (let i = 0; i < 5; i++) {
+    await msg(`2026-12-02T0${i}:00:00.000Z`, `tt ${i}`, `TT ${i}`, "com.zhiliaoapp.musically");
+  }
+
+  // No filter, default limit: all 55 conversations come back.
+  const all = await app.inject({
+    method: "GET",
+    url: `/cld/conversations?device=${deviceId}`,
+    headers: { authorization: `Bearer ${accountToken}` },
+  });
+  assert.equal(all.statusCode, 200);
+  const allBody = all.json() as {
+    totalMessages: number;
+    totalMessagesAll: number;
+    apps: string[];
+    conversations: { name: string; app: string }[];
+  };
+  assert.equal(allBody.conversations.length, 55, "no 50 cap on the full list");
+  assert.equal(allBody.totalMessages, 55);
+  assert.equal(allBody.totalMessagesAll, 55);
+  assert.deepEqual(allBody.apps, ["com.whatsapp", "com.zhiliaoapp.musically"]);
+
+  // Old default limit of 50 would have hidden the TikTok rows entirely.
+  const capped = await app.inject({
+    method: "GET",
+    url: `/cld/conversations?device=${deviceId}&limit=50`,
+    headers: { authorization: `Bearer ${accountToken}` },
+  });
+  assert.equal((capped.json() as { conversations: unknown[] }).conversations.length, 50);
+
+  // Filtered to TikTok server-side: all 5 TikTok conversations, even though
+  // none of them is in the top 50 overall.
+  const tt = await app.inject({
+    method: "GET",
+    url: `/cld/conversations?device=${deviceId}&app=com.zhiliaoapp.musically`,
+    headers: { authorization: `Bearer ${accountToken}` },
+  });
+  assert.equal(tt.statusCode, 200);
+  const ttBody = tt.json() as {
+    totalMessages: number;
+    totalMessagesAll: number;
+    apps: string[];
+    conversations: { name: string; app: string }[];
+  };
+  assert.equal(ttBody.conversations.length, 5, "all TikTok conversations, not just the top-50 one");
+  assert.ok(ttBody.conversations.every((c) => c.app === "com.zhiliaoapp.musically"));
+  assert.deepEqual(
+    ttBody.conversations.map((c) => c.name).sort(),
+    ["TT 0", "TT 1", "TT 2", "TT 3", "TT 4"],
+  );
+  // The summary count is app-specific now, not the total across all apps.
+  assert.equal(ttBody.totalMessages, 5, "TikTok count, not the 55 total");
+  assert.equal(ttBody.totalMessagesAll, 55);
+  // The app dropdown keeps every app even when the list is filtered.
+  assert.deepEqual(ttBody.apps, ["com.whatsapp", "com.zhiliaoapp.musically"]);
+});
+
 test("/cld/conversation returns one thread oldest first, with earlier paging", async () => {
   const { accountToken, deviceId, deviceToken } = await setupDevice();
 

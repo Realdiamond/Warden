@@ -31,7 +31,7 @@ const BACKUP_CUTOFF = "2026-12-08T00:00:00.000Z";
 // Upper bound on how many backup message rows one request will decrypt, so a
 // single page load cannot scan without limit. The backup is at most ~56k
 // events, so this cap is above the whole backup window.
-const SCAN_CAP = 50000;
+const SCAN_CAP = 100000;
 
 interface DeviceRow {
   id: string;
@@ -343,14 +343,22 @@ function showError(msg){
 }
 function applyConversations(d){
   convs = d.conversations;
-  $("summary").textContent = d.device.name + " — " + Number(d.totalMessages).toLocaleString() + " backup messages" + (d.truncated ? " (showing the most recent " + Number(d.scanned).toLocaleString() + ")" : "") + ". Copy is done.";
-  const apps = [...new Set(convs.map(c => c.app))].sort();
+  // The summary shows the count for the selected app, not the total across
+  // all apps: when TikTok is selected it shows the TikTok backup count.
+  const total = Number(d.totalMessages).toLocaleString();
+  const appPart = appFilter ? " in " + appFilter : "";
+  $("summary").textContent = d.device.name + " — " + total + " backup messages" + appPart + (d.truncated ? " (showing the most recent " + Number(d.scanned).toLocaleString() + ")" : "") + ". Copy is done.";
+  // The server returns every app in the backup, even when the list is
+  // filtered to one app, so the dropdown keeps all its options.
+  const apps = (d.apps && d.apps.length ? d.apps : [...new Set(convs.map(c => c.app))]).sort();
   $("appSel").innerHTML = '<option value="">All apps</option>' + apps.map(a=>'<option value="'+esc(a)+'"'+(a===appFilter?" selected":"")+'>'+esc(a)+'</option>').join("");
   renderList();
   return d;
 }
 async function loadConversations(){
-  const d = await api("/cld/conversations?device="+encodeURIComponent(deviceId));
+  let url = "/cld/conversations?device="+encodeURIComponent(deviceId)+"&limit=2000";
+  if(appFilter) url += "&app="+encodeURIComponent(appFilter);
+  const d = await api(url);
   return applyConversations(d);
 }
 async function openConversation(c){
@@ -397,7 +405,7 @@ $("loginBtn").addEventListener("click", async ()=>{
     if(!r.ok) throw new Error("sign-in failed, check the email and password");
     const j = await r.json();
     token = j.token;
-    const d = await api("/cld/conversations?limit=50");
+    const d = await api("/cld/conversations?limit=2000");
     deviceId = d.device.id;
     $("deviceSel").innerHTML = d.devices.map(x=>'<option value="'+esc(x.id)+'"'+(x.id===deviceId?" selected":"")+'>'+esc(x.name||x.id)+' — '+Number(x.backupTotal).toLocaleString()+' backup events</option>').join("");
     $("loginBox").style.display="none";
@@ -412,7 +420,7 @@ $("loginBtn").addEventListener("click", async ()=>{
   finally{ btn.disabled = false; btn.textContent = oldLabel; }
 });
 $("deviceSel").addEventListener("change", async ()=>{ deviceId = $("deviceSel").value; activeKey=""; threadMessages = []; threadQuery = ""; threadCache = {}; $("threadSearch").value = ""; $("threadSearchRow").style.display = "none"; $("layout").classList.remove("chat-open"); $("thread").innerHTML = '<div class="empty">Pick a conversation on the left to read all its backup messages.</div>'; $("threadTitle").textContent = "Pick a conversation"; $("threadMeta").textContent = ""; try{ await loadConversations(); }catch(e){ showError(e.message); } });
-$("appSel").addEventListener("change", ()=>{ appFilter = $("appSel").value; renderList(); });
+$("appSel").addEventListener("change", async ()=>{ appFilter = $("appSel").value; activeKey=""; threadMessages = []; threadQuery = ""; threadCache = {}; $("threadSearch").value = ""; $("threadSearchRow").style.display = "none"; $("layout").classList.remove("chat-open"); $("thread").innerHTML = '<div class="empty">Pick a conversation on the left to read all its backup messages.</div>'; $("threadTitle").textContent = "Pick a conversation"; $("threadMeta").textContent = ""; try{ await loadConversations(); }catch(e){ showError(e.message); } });
 $("refreshBtn").addEventListener("click", async ()=>{ try{ const open = convs.find(c => c.key === activeKey); await loadConversations(); if(open){ const again = convs.find(c => c.key === activeKey); if(again) await openConversation(again); } }catch(e){ showError(e.message); } });
 $("backBtn").addEventListener("click", ()=>{ $("layout").classList.remove("chat-open"); });
 $("listSearch").addEventListener("input", ()=>{ listQuery = $("listSearch").value; $("listSearchClear").style.display = listQuery ? "" : "none"; renderList(); });
@@ -558,7 +566,11 @@ export function registerCldRoutes(app: FastifyInstance): void {
     if (!accountId) return;
 
     const query = z
-      .object({ device: z.string().optional(), limit: z.coerce.number().int().min(1).max(50).default(50) })
+      .object({
+        device: z.string().optional(),
+        app: z.string().max(200).optional(),
+        limit: z.coerce.number().int().min(1).max(5000).default(2000),
+      })
       .safeParse(req.query);
     if (!query.success) return reply.code(400).send({ error: "invalid_query" });
 
@@ -568,6 +580,8 @@ export function registerCldRoutes(app: FastifyInstance): void {
         device: null,
         devices: [],
         totalMessages: 0,
+        totalMessagesAll: 0,
+        apps: [],
         conversations: [],
         scanned: 0,
         truncated: false,
@@ -577,15 +591,25 @@ export function registerCldRoutes(app: FastifyInstance): void {
     const device = pickDevice(devices, query.data.device);
     if (!device) return reply.code(404).send({ error: "not_found" });
 
+    // Load everything: the App filter is applied server-side, before the
+    // slice, so TikTok returns all 81 TikTok conversations instead of only
+    // the one that happens to be in the top 50 across all apps. The limit
+    // is 2000 by default, far above the 738 conversations in the backup.
+    const appFilter = query.data.app;
     const { rows, truncated } = backupMessageRows(device.id);
     const groups = new Map<
       string,
       { key: string; app: string; name: string; count: number; lastAt: string; lastText: string; lastDirection: string; firstAt: string }
     >();
+    const appsSet = new Set<string>();
     let totalMessages = 0;
+    let totalMessagesAll = 0;
     for (const r of rows) {
       const m = decodeMessageRow(r);
       if (!m) continue;
+      totalMessagesAll += 1;
+      appsSet.add(m.app);
+      if (appFilter && m.app !== appFilter) continue;
       totalMessages += 1;
       const key = `${m.app}|${m.name}`;
       const g = groups.get(key);
@@ -617,6 +641,8 @@ export function registerCldRoutes(app: FastifyInstance): void {
         backupTotal: d.backupTotal,
       })),
       totalMessages,
+      totalMessagesAll,
+      apps: [...appsSet].sort(),
       conversations,
       scanned: rows.length,
       truncated,
