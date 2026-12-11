@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test Load more day+app filters live on AWS for G (read-only)
-# run: 1797009327.230
+# run: 1797009378.303
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
