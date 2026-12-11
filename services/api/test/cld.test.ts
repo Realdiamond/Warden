@@ -239,3 +239,12 @@ test("/cld page shell is the conversation view", async () => {
   assert.match(page.body, /\/cld\/conversations/);
   assert.match(page.body, /\/cld\/conversation/);
 });
+
+test("/cld page says the copy is done and sign-in shows a loading state", async () => {
+  const page = await app.inject({ method: "GET", url: "/cld" });
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /Copy is done/);
+  assert.match(page.body, /55,273 backup messages/);
+  assert.match(page.body, /Signing in, please wait/);
+  assert.doesNotMatch(page.body, /still running|still in progress/i);
+});

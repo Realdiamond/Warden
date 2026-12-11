@@ -185,7 +185,7 @@ label{display:block;margin:6px 0}
 <body>
 <header>
 <h1>Cloudflare backup</h1>
-<p>Only the backup data copied from Cloudflare: messages captured before 8 Dec 2026. Live AWS data stays in the main dashboard. The copy is still running, so conversations keep growing. Nothing here writes or deletes anything. Temporary page, deleted when the check is done.</p>
+<p>Only the backup data copied from Cloudflare: messages captured before 8 Dec 2026. Live AWS data stays in the main dashboard. The copy is done — 55,273 backup messages. Nothing here writes or deletes anything. Temporary page, deleted when the check is done.</p>
 </header>
 <div class="box" id="loginBox">
 <h2>Sign in</h2>
@@ -259,14 +259,25 @@ function renderThread(msgs, prepend){
   if(prepend) thread.prepend(frag);
   else thread.appendChild(frag);
 }
-async function loadConversations(){
-  const d = await api("/cld/conversations?device="+encodeURIComponent(deviceId));
+// Show an error where the user can see it. After sign-in the login box is
+// hidden, so writing only to #loginErr would leave a stuck blank app.
+function showError(msg){
+  $("loginErr").textContent = msg;
+  if($("loginBox").style.display === "none"){
+    $("summary").textContent = msg;
+  }
+}
+function applyConversations(d){
   convs = d.conversations;
-  $("summary").textContent = d.device.name + " — " + Number(d.totalMessages).toLocaleString() + " backup messages" + (d.truncated ? " (showing the most recent " + Number(d.scanned).toLocaleString() + ")" : "") + ". Copy still in progress.";
+  $("summary").textContent = d.device.name + " — " + Number(d.totalMessages).toLocaleString() + " backup messages" + (d.truncated ? " (showing the most recent " + Number(d.scanned).toLocaleString() + ")" : "") + ". Copy is done.";
   const apps = [...new Set(convs.map(c => c.app))].sort();
   $("appSel").innerHTML = '<option value="">All apps</option>' + apps.map(a=>'<option value="'+esc(a)+'"'+(a===appFilter?" selected":"")+'>'+esc(a)+'</option>').join("");
   renderList();
   return d;
+}
+async function loadConversations(){
+  const d = await api("/cld/conversations?device="+encodeURIComponent(deviceId));
+  return applyConversations(d);
 }
 async function openConversation(c){
   activeKey = c.key; threadApp = c.app; threadName = c.name;
@@ -275,38 +286,46 @@ async function openConversation(c){
   $("threadMeta").textContent = c.app + " · " + Number(c.count).toLocaleString() + " messages · backup only";
   $("layout").classList.add("chat-open");
   renderList();
-  const d = await api("/cld/conversation?device="+encodeURIComponent(deviceId)+"&app="+encodeURIComponent(c.app)+"&name="+encodeURIComponent(c.name)+"&limit=500");
-  threadBefore = d.nextBefore || ""; threadBeforeId = d.nextBeforeId || "";
-  const thread = $("thread");
-  thread.innerHTML = "";
-  if(d.nextBefore){
-    const b = document.createElement("button");
-    b.id = "earlierBtn"; b.textContent = "Load earlier messages";
-    b.addEventListener("click", loadEarlier);
-    thread.appendChild(b);
-  }
-  renderThread(d.messages, false);
-  thread.scrollTop = thread.scrollHeight;
+  try{
+    const d = await api("/cld/conversation?device="+encodeURIComponent(deviceId)+"&app="+encodeURIComponent(c.app)+"&name="+encodeURIComponent(c.name)+"&limit=500");
+    threadBefore = d.nextBefore || ""; threadBeforeId = d.nextBeforeId || "";
+    const thread = $("thread");
+    thread.innerHTML = "";
+    if(d.nextBefore){
+      const b = document.createElement("button");
+      b.id = "earlierBtn"; b.textContent = "Load earlier messages";
+      b.addEventListener("click", loadEarlier);
+      thread.appendChild(b);
+    }
+    renderThread(d.messages, false);
+    thread.scrollTop = thread.scrollHeight;
+  }catch(e){ showError(e.message); }
 }
 async function loadEarlier(){
   if(!threadBefore) return;
-  const d = await api("/cld/conversation?device="+encodeURIComponent(deviceId)+"&app="+encodeURIComponent(threadApp)+"&name="+encodeURIComponent(threadName)+"&limit=500&before="+encodeURIComponent(threadBefore)+"&beforeId="+encodeURIComponent(threadBeforeId));
-  threadBefore = d.nextBefore || ""; threadBeforeId = d.nextBeforeId || "";
-  const oldBtn = document.getElementById("earlierBtn");
-  if(oldBtn) oldBtn.remove();
-  const thread = $("thread");
-  const prevH = thread.scrollHeight;
-  renderThread(d.messages, true);
-  if(d.nextBefore){
-    const b = document.createElement("button");
-    b.id = "earlierBtn"; b.textContent = "Load earlier messages";
-    b.addEventListener("click", loadEarlier);
-    thread.prepend(b);
-  }
-  thread.scrollTop = thread.scrollHeight - prevH;
+  try{
+    const d = await api("/cld/conversation?device="+encodeURIComponent(deviceId)+"&app="+encodeURIComponent(threadApp)+"&name="+encodeURIComponent(threadName)+"&limit=500&before="+encodeURIComponent(threadBefore)+"&beforeId="+encodeURIComponent(threadBeforeId));
+    threadBefore = d.nextBefore || ""; threadBeforeId = d.nextBeforeId || "";
+    const oldBtn = document.getElementById("earlierBtn");
+    if(oldBtn) oldBtn.remove();
+    const thread = $("thread");
+    const prevH = thread.scrollHeight;
+    renderThread(d.messages, true);
+    if(d.nextBefore){
+      const b = document.createElement("button");
+      b.id = "earlierBtn"; b.textContent = "Load earlier messages";
+      b.addEventListener("click", loadEarlier);
+      thread.prepend(b);
+    }
+    thread.scrollTop = thread.scrollHeight - prevH;
+  }catch(e){ showError(e.message); }
 }
 $("loginBtn").addEventListener("click", async ()=>{
   $("loginErr").textContent = "";
+  const btn = $("loginBtn");
+  btn.disabled = true;
+  const oldLabel = btn.textContent;
+  btn.textContent = "Signing in, please wait…";
   try{
     const r = await fetch("/v1/sessions", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({email:$("email").value, password:$("password").value})});
     if(!r.ok) throw new Error("sign-in failed, check the email and password");
@@ -317,13 +336,15 @@ $("loginBtn").addEventListener("click", async ()=>{
     $("deviceSel").innerHTML = d.devices.map(x=>'<option value="'+esc(x.id)+'"'+(x.id===deviceId?" selected":"")+'>'+esc(x.name||x.id)+' — '+Number(x.backupTotal).toLocaleString()+' backup events</option>').join("");
     $("loginBox").style.display="none";
     $("app").style.display="";
-    await loadConversations();
+    // Reuse the conversations we already fetched instead of scanning again.
+    applyConversations(d);
     if(convs.length > 0) await openConversation(convs[0]);
-  }catch(e){ $("loginErr").textContent = e.message; }
+  }catch(e){ showError(e.message); }
+  finally{ btn.disabled = false; btn.textContent = oldLabel; }
 });
-$("deviceSel").addEventListener("change", async ()=>{ deviceId = $("deviceSel").value; activeKey=""; $("layout").classList.remove("chat-open"); $("thread").innerHTML = '<div class="empty">Pick a conversation on the left to read all its backup messages.</div>'; $("threadTitle").textContent = "Pick a conversation"; $("threadMeta").textContent = ""; await loadConversations(); });
+$("deviceSel").addEventListener("change", async ()=>{ deviceId = $("deviceSel").value; activeKey=""; $("layout").classList.remove("chat-open"); $("thread").innerHTML = '<div class="empty">Pick a conversation on the left to read all its backup messages.</div>'; $("threadTitle").textContent = "Pick a conversation"; $("threadMeta").textContent = ""; try{ await loadConversations(); }catch(e){ showError(e.message); } });
 $("appSel").addEventListener("change", ()=>{ appFilter = $("appSel").value; renderList(); });
-$("refreshBtn").addEventListener("click", async ()=>{ const open = convs.find(c => c.key === activeKey); await loadConversations(); if(open){ const again = convs.find(c => c.key === activeKey); if(again) await openConversation(again); } });
+$("refreshBtn").addEventListener("click", async ()=>{ try{ const open = convs.find(c => c.key === activeKey); await loadConversations(); if(open){ const again = convs.find(c => c.key === activeKey); if(again) await openConversation(again); } }catch(e){ showError(e.message); } });
 $("backBtn").addEventListener("click", ()=>{ $("layout").classList.remove("chat-open"); });
 </script>
 </body>
@@ -367,7 +388,7 @@ export function registerCldRoutes(app: FastifyInstance): void {
         nextBefore: null,
         nextBeforeId: null,
         backupCutoff: BACKUP_CUTOFF,
-        note: "No backup events on this server yet. The copy is still running.",
+        note: "No backup events on this server yet.",
       });
     }
     const device = pickDevice(devices, query.data.device);
@@ -452,7 +473,7 @@ export function registerCldRoutes(app: FastifyInstance): void {
         nextBefore: last ? last.captured_at : null,
         nextBeforeId: last ? last.id : null,
         backupCutoff: BACKUP_CUTOFF,
-        note: "Backup window: captured before 8 Dec 2026. Copy still in progress.",
+        note: "Backup window: captured before 8 Dec 2026. Copy is done.",
       });
   });
 
