@@ -335,7 +335,10 @@ $("loginBtn").addEventListener("click", async ()=>{
     deviceId = d.device.id;
     $("deviceSel").innerHTML = d.devices.map(x=>'<option value="'+esc(x.id)+'"'+(x.id===deviceId?" selected":"")+'>'+esc(x.name||x.id)+' — '+Number(x.backupTotal).toLocaleString()+' backup events</option>').join("");
     $("loginBox").style.display="none";
-    $("app").style.display="";
+    // #app is display:none in the stylesheet, so clearing the inline style
+    // would leave it hidden and sign-in would land on a blank page.
+    // Set it explicitly to block.
+    $("app").style.display="block";
     // Reuse the conversations we already fetched instead of scanning again.
     applyConversations(d);
     if(convs.length > 0) await openConversation(convs[0]);
