@@ -1473,7 +1473,7 @@ select:focus {
   font-size: 0.85rem;
   cursor: pointer;
   transition: background .15s;
-  min-height: 0;
+  min-height: 44px;
   box-shadow: none;
 }
 .load-older:hover:not(:disabled) {
@@ -2425,6 +2425,17 @@ select:focus {
 .load-more-end {
   text-align: center;
   margin: 0.35rem 0 0;
+}
+/* "Load more" at the TOP of the Chats list: full-width and thumb-sized, so the parent can
+   keep tapping it without scrolling down to the bottom of the list. It spans exactly the
+   search box's width and never overflows — the page has no horizontal scroll. */
+.load-more-top {
+  margin: 0 0 0.9rem;
+}
+.load-more-top .load-older {
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
 }
 /* "Load everything" (Device tab): range picker + big button in one row. */
 .load-all-controls {

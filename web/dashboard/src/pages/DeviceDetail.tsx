@@ -874,16 +874,25 @@ export function DeviceDetail() {
   });
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  // Load up to `pages` older pages for one source, starting from `start` (null = newest). Returns
-  // the cursor to continue from next time, whether the history is now fully loaded, how many
-  // messages this call fetched, and whether a fetch failed (so the "Load more" button can say
-  // so instead of silently going back to "Load").
+  // Load up to `pages` older pages for one source, starting from `start` (null = newest).
+  // Respects the filters the parent sees: `sinceMs` is midnight of the chosen day filter
+  // (null = "All days", no lower bound) and `app` is the chosen app (null = every app).
+  // Paging stops as soon as a page's oldest message is older than `sinceMs` — the server
+  // orders by captured time, so every later page is older still and everything from the
+  // filter's first day onwards is already on the phone. The cursor is kept, so widening
+  // the filter later carries on from exactly here instead of starting over. Returns the
+  // cursor to continue from next time, whether the server ran out of pages (`done`),
+  // whether the filter's range is fully loaded (`rangeDone`), how many messages this call
+  // added for the chosen app inside the range (`added` — the number the button reports),
+  // and whether a fetch failed.
   const loadHistoryPages = useCallback(
     async (
       source: MsgSource,
       start: Cursor | null,
       pages: number,
-    ): Promise<{ cursor: Cursor | null; done: boolean; added: number; error: boolean }> => {
+      sinceMs: number | null,
+      app: string | null,
+    ): Promise<{ cursor: Cursor | null; done: boolean; rangeDone: boolean; added: number; error: boolean }> => {
       let before = start?.before;
       let beforeId = start?.beforeId;
       let added = 0;
@@ -892,17 +901,25 @@ export function DeviceDetail() {
         try {
           r = await api.getEvents(id, "message", HISTORY_PAGE_SIZE, { source, before, beforeId });
         } catch {
-          return { cursor: before ? { before, beforeId: beforeId ?? null } : start, done: false, added, error: true };
+          return { cursor: before ? { before, beforeId: beforeId ?? null } : start, done: false, rangeDone: false, added, error: true };
         }
         const page = r.events as EventEnvelope<MessagePayload>[];
-        added += page.length;
+        for (const e of page) {
+          if (sinceMs !== null && new Date(e.capturedAt).getTime() < sinceMs) continue;
+          if (app !== null && e.payload.app !== app) continue;
+          added += 1;
+        }
         if (source === "chat") setChatMsgs((prev) => mergeMsgs(prev, page));
         else setNotifMsgs((prev) => mergeMsgs(prev, page));
-        if (!r.nextBefore) return { cursor: null, done: true, added, error: false };
+        if (!r.nextBefore) return { cursor: null, done: true, rangeDone: true, added, error: false };
+        const oldest = page[page.length - 1];
+        if (sinceMs !== null && oldest && new Date(oldest.capturedAt).getTime() < sinceMs) {
+          return { cursor: { before: r.nextBefore, beforeId: r.nextBeforeId ?? null }, done: false, rangeDone: true, added, error: false };
+        }
         before = r.nextBefore;
         beforeId = r.nextBeforeId;
       }
-      return { cursor: { before: before ?? null, beforeId: beforeId ?? null }, done: false, added, error: false };
+      return { cursor: { before: before ?? null, beforeId: beforeId ?? null }, done: false, rangeDone: false, added, error: false };
     },
     [id],
   );
@@ -915,7 +932,7 @@ export function DeviceDetail() {
     setHistDone({ chat: false, notification: false });
     (async () => {
       for (const source of ["chat", "notification"] as const) {
-        const { cursor, done } = await loadHistoryPages(source, null, INITIAL_HISTORY_PAGES);
+        const { cursor, done } = await loadHistoryPages(source, null, INITIAL_HISTORY_PAGES, filterSinceMs, activeApp);
         if (cancelled) return;
         setHistCursor((prev) => ({ ...prev, [source]: cursor }));
         setHistDone((prev) => ({ ...prev, [source]: done }));
@@ -927,41 +944,11 @@ export function DeviceDetail() {
     };
   }, [id, loadHistoryPages, cacheState]);
 
-  const moreHistory = !histDone.chat || !histDone.notification;
   // Feedback for the Chats-tab "Load more" button: how many messages the last tap added, and a
   // plain-words note. When both sources are done the button is replaced by "This is the end of
   // the list" instead of silently vanishing.
   const [loadMoreNote, setLoadMoreNote] = useState<string | null>(null);
   const [lastLoadAdded, setLastLoadAdded] = useState<number | null>(null);
-  // One tap loads the next batch for BOTH sources at once and appends it to the local cache, so
-  // the parent never has to open each conversation to load its older messages. It continues
-  // from the saved cursors, so after "Load everything" stops at its cap this button picks up
-  // exactly where that left off.
-  const loadOlderHistory = useCallback(async () => {
-    if (loadingOlder) return;
-    setLoadingOlder(true);
-    setLoadMoreNote(null);
-    try {
-      let added = 0;
-      let errored = false;
-      for (const source of ["chat", "notification"] as const) {
-        if (histDone[source]) continue;
-        const { cursor, done, added: n, error } = await loadHistoryPages(source, histCursor[source], OLDER_HISTORY_PAGES);
-        added += n;
-        if (error) errored = true;
-        setHistCursor((prev) => ({ ...prev, [source]: cursor }));
-        setHistDone((prev) => ({ ...prev, [source]: done }));
-      }
-      setLastLoadAdded(added);
-      if (errored) {
-        setLoadMoreNote("Could not load more — check your connection and try again.");
-      } else if (added > 0) {
-        setLoadMoreNote(`Loaded ${added.toLocaleString()} more messages — tap again to load more.`);
-      }
-    } finally {
-      setLoadingOlder(false);
-    }
-  }, [loadingOlder, histDone, histCursor, loadHistoryPages]);
 
   // Device list for the drawer's switcher (seed/off only; sync refreshes it when cached).
   useEffect(() => {
@@ -1482,6 +1469,80 @@ export function DeviceDetail() {
     (iso: string) => effectiveDay === "all" || startOfDayMs(iso) >= startOfDayMs(effectiveDay),
     [effectiveDay],
   );
+  // Midnight of the day filter, or null for "All days" (no lower bound). "Load more" only
+  // pulls messages from this day onwards, so "Since yesterday" loads yesterday-till-now
+  // and stops there, "Since Nov 11" loads Nov 11-till-now, and "All days" loads everything.
+  const filterSinceMs = effectiveDay === "all" ? null : startOfDayMs(effectiveDay);
+  // Oldest message loaded so far per source (state is newest-first, so the last row is oldest).
+  const oldestLoadedMs: Record<MsgSource, number | null> = {
+    chat: chatMsgs.length ? new Date(chatMsgs[chatMsgs.length - 1].capturedAt).getTime() : null,
+    notification: notifMsgs.length ? new Date(notifMsgs[notifMsgs.length - 1].capturedAt).getTime() : null,
+  };
+  // A source has nothing more to load for the CURRENT filter when the server ran out of pages
+  // for it, or its oldest loaded message is already older than the filter's first day — pages
+  // come newest-first, so everything from that day onwards is already on the phone. Picking
+  // an earlier day (or "All days") makes this false again and loading carries on from the
+  // saved cursor, so nothing is ever re-fetched.
+  const sourceRangeDone = (source: MsgSource): boolean =>
+    histDone[source] ||
+    (filterSinceMs !== null && oldestLoadedMs[source] !== null && (oldestLoadedMs[source] as number) < filterSinceMs);
+  const moreHistory = !sourceRangeDone("chat") || !sourceRangeDone("notification");
+
+  // One tap loads the next batch for BOTH sources at once and appends it to the local cache, so
+  // the parent never has to open each conversation to load its older messages. It continues
+  // from the saved cursors, so after "Load everything" stops at its cap this button picks up
+  // exactly where that left off — and it stops at the day filter's first day instead of
+  // loading the whole history when the parent only asked for one day. The count it reports
+  // is for the chosen app only ("Loaded 120 more WhatsApp messages"), so the button is
+  // honest about the app in the picker. A note from the last tap belongs to the old filter,
+  // so changing the day or the app clears it.
+  const loadOlderHistory = useCallback(async () => {
+    if (loadingOlder) return;
+    setLoadingOlder(true);
+    setLoadMoreNote(null);
+    try {
+      let added = 0;
+      let errored = false;
+      let stillMore = false;
+      for (const source of ["chat", "notification"] as const) {
+        if (sourceRangeDone(source)) continue;
+        const { cursor, done, rangeDone, added: n, error } = await loadHistoryPages(
+          source,
+          histCursor[source],
+          OLDER_HISTORY_PAGES,
+          filterSinceMs,
+          activeApp,
+        );
+        added += n;
+        if (error) errored = true;
+        if (!done && !rangeDone) stillMore = true;
+        setHistCursor((prev) => ({ ...prev, [source]: cursor }));
+        setHistDone((prev) => ({ ...prev, [source]: done }));
+      }
+      setLastLoadAdded(added);
+      const appLabel = activeApp ? appName(activeApp) : null;
+      if (errored) {
+        setLoadMoreNote("Could not load more — check your connection and try again.");
+      } else if (added > 0) {
+        setLoadMoreNote(
+          `Loaded ${added.toLocaleString()} more ${appLabel ? `${appLabel} ` : ""}messages — tap again to load more.`,
+        );
+      } else if (stillMore) {
+        setLoadMoreNote(
+          appLabel
+            ? `No new ${appLabel} messages in this batch — tap again to keep loading.`
+            : "No new messages in this batch — tap again to keep loading.",
+        );
+      }
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [loadingOlder, histDone, histCursor, loadHistoryPages, filterSinceMs, activeApp, sourceRangeDone]);
+
+  useEffect(() => {
+    setLoadMoreNote(null);
+    setLastLoadAdded(null);
+  }, [effectiveDay, activeApp]);
 
   const notifQuery = notifSearch.trim().toLowerCase();
   const notifFiltered = notifMsgs.filter((m) => {
@@ -2214,6 +2275,24 @@ export function DeviceDetail() {
                       </button>
                     )}
                   </div>
+                  {/* At the TOP, above the list: the parent taps here again and again without
+                      scrolling down, until it says "This is the end of the list". The hint names
+                      the filters a tap respects, so it is obvious what it loads. */}
+                  <div className="load-more-top">
+                    <LoadMoreBlock
+                      more={moreHistory}
+                      loading={loadingOlder}
+                      note={loadMoreNote}
+                      lastAdded={lastLoadAdded}
+                      onLoad={loadOlderHistory}
+                      buttonLabel="Load more messages"
+                      hint={
+                        effectiveDay === "all"
+                          ? "Loads older messages for all chats at once — tap again to keep loading more."
+                          : `Loads older ${activeApp ? `${appName(activeApp)} ` : ""}messages from ${lowerFirst(dayLabel(effectiveDay))} onwards — tap again to keep loading more.`
+                      }
+                    />
+                  </div>
                   {filteredAppConvs.length === 0 ? (
                     chatListSearch ? (
                       <p className="panel-empty">{`No chats match "${chatListSearch}".`}</p>
@@ -2261,15 +2340,6 @@ export function DeviceDetail() {
                       })}
                     </ul>
                   )}
-                  <LoadMoreBlock
-                    more={moreHistory}
-                    loading={loadingOlder}
-                    note={loadMoreNote}
-                    lastAdded={lastLoadAdded}
-                    onLoad={loadOlderHistory}
-                    buttonLabel="Load more messages"
-                    hint="Loads older messages for all chats at once — tap again to keep loading more."
-                  />
                 </>
               )}
             </section>
