@@ -1034,3 +1034,138 @@ test("D1 read budget: a batch that burns past the cap mid-batch stops early", as
     assert.ok(counter.rows_read >= 5000, `guard should have counted the dedup scan (got ${counter.rows_read})`);
   } finally { await mf2.dispose(); }
 });
+
+test("batch dedup: duplicates inside one batch and across batches store once", async () => {
+  // The batch endpoint pre-fetches every row the batch could collide with
+  // in three IN queries, then works from those maps — so a re-send inside
+  // the same batch, a re-send in a later batch, and a titled copy of an
+  // unknown message sent in the same batch must all dedup exactly like
+  // the old sequential per-event lookups did.
+  const { accountToken, deviceId, deviceToken } = await setup();
+  const at = new Date().toISOString();
+  const chatA = { app: "com.whatsapp", text: "hello", conversation: "Ada", sender: "Ada", direction: "in", source: "chat", appTime: "3:02 PM" };
+  const chatB = { ...chatA, text: "see you later" };
+  const unknown = { app: "com.whatsapp", text: "see you at six", conversation: "Unknown chat · 7 Dec 03:02", sender: "Unknown chat · 7 Dec 03:02", direction: "in", source: "chat", appTime: "4:00 PM" };
+  const titled = { ...unknown, conversation: "Ada", sender: "Ada" };
+  const events = [
+    { kind: "message", capturedAt: at, payload: chatA, clientId: "bd-a" },
+    { kind: "message", capturedAt: at, payload: chatA, clientId: "bd-a" }, // same clientId again
+    { kind: "message", capturedAt: at, payload: chatA, clientId: "bd-a2" }, // same content, new clientId
+    { kind: "message", capturedAt: at, payload: chatB, clientId: "bd-b" },
+    { kind: "location", capturedAt: at, payload: { lat: 6.5, lon: 3.3 }, clientId: "bd-loc" },
+    { kind: "location", capturedAt: at, payload: { lat: 6.5, lon: 3.3 }, clientId: "bd-loc" }, // same clientId again
+    { kind: "message", capturedAt: at, payload: unknown, clientId: "bd-u" },
+    { kind: "message", capturedAt: at, payload: titled, clientId: "bd-t" }, // merges into the unknown row above
+  ];
+  const first = await req("/v1/events/batch", { method: "POST", token: deviceToken, body: { events } });
+  assert.equal(first.status, 201);
+  const f = await json(first);
+  assert.equal(f.accepted, 8);
+  assert.equal(f.stored, 4); // A, B, location, unknown (titled merges into it)
+  assert.equal(f.ids[0], f.ids[1]);
+  assert.equal(f.ids[0], f.ids[2]);
+  assert.equal(f.ids[4], f.ids[5]);
+  assert.equal(f.ids[6], f.ids[7]); // titled copy re-attributes the unknown row
+  assert.deepEqual(f.acceptedClientIds, events.map((e) => e.clientId));
+  const db = await mf.getD1Database("DB");
+  assert.equal((await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 4);
+  // Re-sending the whole batch stores nothing and returns the same ids.
+  const second = await req("/v1/events/batch", { method: "POST", token: deviceToken, body: { events } });
+  assert.equal(second.status, 201);
+  const s = await json(second);
+  assert.equal(s.accepted, 8);
+  assert.equal(s.stored, 0);
+  assert.deepEqual(s.ids, f.ids);
+  assert.equal((await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 4);
+  // The merged row carries the titled conversation.
+  const list = await json(await req(`/v1/devices/${deviceId}/events?kind=message`, { token: accountToken }));
+  assert.equal(list.events.length, 3);
+  const merged = list.events.find((e) => e.payload.text === "see you at six");
+  assert.equal(merged.payload.conversation, "Ada");
+});
+
+test("batch dedup: one batched lookup costs far fewer rows than per-event lookups", async () => {
+  // Dec 10 shape, with the dedup indexes dropped: each per-event lookup
+  // scans the device's whole table, so 200 single events cost ~200 x 2
+  // scans while one 200-event batch costs 8 chunk scans (4 client_id +
+  // 4 dedup_key). With the indexes present the same batch costs ~0 rows;
+  // the dropped-index case is the one that has to stay bounded.
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-batch-dedup-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const mf2 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings: {
+      ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+      ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      MESSAGES_PLAINTEXT: "0", D1_DAILY_READ_BUDGET: "10000000",
+    },
+  });
+  try {
+    const db = await mf2.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const r2 = async (path, { method = "GET", token, body } = {}) => mf2.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const signup = await r2("/v1/accounts", { method: "POST", body: { email: "batch-dedup@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const created = await r2("/v1/devices", { method: "POST", token: accountToken, body: { name: "Batch phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r2("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Batch phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    // Warm-up so the lazy migrations run and the per-isolate caches are set.
+    const warm = await r2("/v1/events", {
+      method: "POST", token: deviceToken,
+      body: { kind: "message", capturedAt: new Date().toISOString(), payload: { text: "warm" }, clientId: "warm-1" },
+    });
+    assert.equal(warm.status, 201);
+    // Seed 6000 rows for this device straight into the table, then drop the
+    // dedup indexes the warm-up created. The worker's per-isolate cache
+    // keeps them from being recreated mid-test.
+    await db.prepare(
+      "INSERT INTO events (id, device_id, kind, captured_at, received_at, payload, encrypted, client_id, source, dedup_key, content_key) " +
+      "SELECT 'seed-' || n, ?, 'message', '2026-12-07T06:00:00.000Z', '2026-12-07T06:00:00.000Z', '{}', 0, 'seed-client-' || n, 'chat', NULL, NULL " +
+      "FROM (WITH RECURSIVE cnt(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM cnt WHERE n < 6000) SELECT n FROM cnt)",
+    ).bind(deviceId).run();
+    assert.equal((await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 6001);
+    await db.exec("DROP INDEX IF EXISTS idx_events_client");
+    await db.exec("DROP INDEX IF EXISTS idx_events_dedup");
+    await db.exec("DROP INDEX IF EXISTS idx_events_content_key");
+    const today = new Date().toISOString().slice(0, 10);
+    const counter = async () =>
+      (await db.prepare("SELECT rows_read FROM d1_read_budget WHERE day = ?").bind(today).first())?.rows_read ?? 0;
+    // Path A: 200 fresh events, one per request (per-event lookups).
+    const beforeA = await counter();
+    for (let i = 0; i < 200; i++) {
+      const r = await r2("/v1/events", {
+        method: "POST", token: deviceToken,
+        body: { kind: "message", capturedAt: new Date().toISOString(), payload: { text: `single ${i}` }, clientId: `s-${i}` },
+      });
+      assert.equal(r.status, 201);
+    }
+    const deltaA = (await counter()) - beforeA;
+    assert.equal((await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 6201);
+    // Path B: 200 fresh events in one batch (batched lookups).
+    const batchEvents = Array.from({ length: 200 }, (_, i) => ({
+      clientId: `b-${i}`, kind: "message", capturedAt: new Date().toISOString(), payload: { text: `batch ${i}` },
+    }));
+    const beforeB = await counter();
+    const batch = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: batchEvents } });
+    assert.equal(batch.status, 201);
+    assert.equal((await json(batch)).stored, 200);
+    const deltaB = (await counter()) - beforeB;
+    assert.equal((await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 6401);
+    // Same 200 rows stored either way; the batch costs far fewer rows.
+    assert.ok(deltaA > 1_000_000, `per-event path should scan millions of rows (got ${deltaA})`);
+    assert.ok(deltaB < 100_000, `batched path should scan well under 100k rows (got ${deltaB})`);
+    assert.ok(deltaB * 10 < deltaA, `batched path (${deltaB}) should cost under a tenth of per-event (${deltaA})`);
+  } finally { await mf2.dispose(); }
+});

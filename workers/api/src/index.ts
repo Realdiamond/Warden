@@ -1077,10 +1077,127 @@ async function sha256Hex(input: string): Promise<string> {
  * only on "Unknown chat" rows, so a later titled re-read of the same message can find the row it
  * belongs to and re-attribute it instead of storing a duplicate.
  */
+type MessageMeta = { source: string | null; dedupKey: string | null; contentKey: string | null };
+
+function normalizeEvent(input: InEvent, now: string): InEvent {
+  const kind = input.kind.trim().slice(0, 80) || "unknown";
+  const capturedAt = Number.isFinite(Date.parse(input.capturedAt)) ? input.capturedAt : now;
+  return { ...input, kind, capturedAt };
+}
+
+/**
+ * Batch dedup (2026-12-11): one batched lookup per key replaces the
+ * per-event lookups. A 200-event batch used to run up to 3 lookups per
+ * event (client_id, dedup_key, content_key) — 600 queries, each of which
+ * could scan the device's table when an index was missing. The batch
+ * handler now pre-fetches every row the batch could collide with in three
+ * IN queries (one per key, chunked at 50 bound values so D1's per-statement
+ * parameter cap is never near), then works from those maps. The guard
+ * still counts the batched lookups' real meta.rows_read, so a scan still
+ * trips it — there are just far fewer scans.
+ *
+ * The maps are authoritative for the batch: rows inserted earlier in the
+ * batch are added as the loop runs, and a merge consumes its content-key
+ * entry, so a later copy in the same batch sees exactly what the old
+ * sequential per-event lookups would have seen — no duplicates slip
+ * through, and nothing stored before is stored twice.
+ */
+interface BatchDedup {
+  byClient: Map<string, string>;
+  byDedup: Map<string, string>;
+  // Unknown-chat rows a later titled copy can re-attribute, keyed by
+  // content key: the earliest-received row per key (the old lookup's
+  // ORDER BY received_at ASC LIMIT 1). dedupKey is the row's current
+  // fingerprint, so a merge can retire it from byDedup when the row is
+  // re-attributed under a new fingerprint.
+  byContent: Map<string, { id: string; dedupKey: string | null; receivedAt: string }>;
+}
+
+const BATCH_LOOKUP_CHUNK = 50;
+
+async function lookupKeyBatch(
+  db: D1Database,
+  deviceId: string,
+  column: "client_id" | "dedup_key" | "content_key",
+  keys: string[],
+): Promise<{ id: string; key: string; dedupKey: string | null; receivedAt: string }[]> {
+  // No ORDER BY here on purpose: with one, SQLite preferred the
+  // (device_id, received_at) index to avoid a sort and scanned the
+  // device's whole table per chunk instead of seeking the (device_id, key)
+  // index — measured at ~6,000 rows per 50-key chunk even with the key
+  // index present. The content-key caller picks the earliest row per key
+  // in JS instead (see preloadBatchDedup).
+  const out: { id: string; key: string; dedupKey: string | null; receivedAt: string }[] = [];
+  const extra = column === "content_key" ? ", dedup_key, received_at" : ", received_at";
+  for (let i = 0; i < keys.length; i += BATCH_LOOKUP_CHUNK) {
+    const chunk = keys.slice(i, i + BATCH_LOOKUP_CHUNK);
+    const placeholders = chunk.map(() => "?").join(",");
+    const { results } = await db
+      .prepare(
+        `SELECT id, ${column} AS k${extra} FROM events WHERE device_id = ? AND ${column} IN (${placeholders})`,
+      )
+      .bind(deviceId, ...chunk)
+      .all<{ id: string; k: string; dedup_key?: string | null; received_at: string }>();
+    for (const r of results) {
+      out.push({ id: r.id, key: r.k, dedupKey: r.dedup_key ?? null, receivedAt: r.received_at });
+    }
+  }
+  return out;
+}
+
+async function preloadBatchDedup(
+  env: Env,
+  deviceId: string,
+  items: { event: InEvent; meta: MessageMeta }[],
+  testing: boolean,
+): Promise<BatchDedup> {
+  const byClient = new Map<string, string>();
+  const byDedup = new Map<string, string>();
+  const byContent = new Map<string, { id: string; dedupKey: string | null; receivedAt: string }>();
+  const clientIds = [...new Set(items.map((it) => it.event.clientId).filter((x): x is string => !!x))];
+  if (clientIds.length) {
+    for (const row of await lookupKeyBatch(env.DB, deviceId, "client_id", clientIds)) {
+      if (!byClient.has(row.key)) byClient.set(row.key, row.id);
+    }
+  }
+  if (!testing) {
+    const dedupKeys = [...new Set(items.map((it) => it.meta.dedupKey).filter((x): x is string => !!x))];
+    if (dedupKeys.length) {
+      for (const row of await lookupKeyBatch(env.DB, deviceId, "dedup_key", dedupKeys)) {
+        if (!byDedup.has(row.key)) byDedup.set(row.key, row.id);
+      }
+    }
+    // Only titled chat messages can merge, so only their content keys are
+    // worth preloading — unknown rows are the only ones that carry one.
+    const contentKeys = [
+      ...new Set(
+        items
+          .filter((it) => {
+            if (it.event.kind !== "message" || it.meta.source !== "chat" || !it.meta.contentKey) return false;
+            const conv = String(((it.event.payload ?? {}) as Record<string, unknown>).conversation ?? "");
+            return !!conv && !conv.startsWith("Unknown chat");
+          })
+          .map((it) => it.meta.contentKey as string),
+      ),
+    ];
+    if (contentKeys.length) {
+      for (const row of await lookupKeyBatch(env.DB, deviceId, "content_key", contentKeys)) {
+        // Earliest received_at per key, like the old ORDER BY received_at
+        // ASC LIMIT 1 lookup; ties keep the first row seen.
+        const prev = byContent.get(row.key);
+        if (!prev || row.receivedAt < prev.receivedAt) {
+          byContent.set(row.key, { id: row.id, dedupKey: row.dedupKey, receivedAt: row.receivedAt });
+        }
+      }
+    }
+  }
+  return { byClient, byDedup, byContent };
+}
+
 async function messageMeta(
   deviceId: string,
   e: InEvent,
-): Promise<{ source: string | null; dedupKey: string | null; contentKey: string | null }> {
+): Promise<MessageMeta> {
   if (e.kind !== "message") return { source: null, dedupKey: null, contentKey: null };
   const p = (e.payload ?? {}) as Record<string, unknown>;
   // "raw" is the testing-only unfiltered capture; keep it as its own source so it never mixes into
@@ -1117,29 +1234,42 @@ async function messageMeta(
  * from an authenticated, consented device is never silently skipped. A missing/invalid timestamp
  * falls back to server receipt time, and an unknown/missing kind is preserved under that kind
  * (or "unknown") instead of being dropped.
+ *
+ * When `opts.dedup` is passed (the batch endpoint), the preloaded maps
+ * replace the three per-event lookups: the maps are authoritative for the
+ * batch, and rows stored earlier in the batch are added to them, so
+ * behaviour matches the old sequential lookups exactly. Without it (the
+ * single-event endpoint) the per-event lookups run as before.
  */
 async function insertEvent(
   env: Env,
   deviceId: string,
   input: InEvent,
   now: string,
+  opts?: { dedup?: BatchDedup; meta?: MessageMeta },
 ): Promise<{ id: string; deduped: boolean }> {
-  const kind = input.kind.trim().slice(0, 80) || "unknown";
-  const capturedAt = Number.isFinite(Date.parse(input.capturedAt)) ? input.capturedAt : now;
-  const e: InEvent = { ...input, kind, capturedAt };
+  const e = normalizeEvent(input, now);
+  const dedup = opts?.dedup;
   if (e.clientId) {
-    // .all(), not .first(): the guard counts this lookup from meta.rows_read,
-    // and .first() exposes no meta, so it counted as 1 row even when the
-    // lookup scanned the device's whole table (index missing) — which is how
-    // the daily budget burned through on 2026-12-10 while the guard never
-    // tripped. Same fix as the unknown-chat merge lookup (2026-12-09).
-    const found = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND client_id = ?")
-      .bind(deviceId, e.clientId)
-      .all<{ id: string }>();
-    const ex = found.results[0];
-    if (ex) return { id: ex.id, deduped: true };
+    // With a batch context the preloaded map is authoritative (rows stored
+    // earlier in the batch were added to it); without one, the per-event
+    // lookup below runs exactly as before.
+    const known = dedup?.byClient.get(e.clientId);
+    if (known) return { id: known, deduped: true };
+    if (!dedup) {
+      // .all(), not .first(): the guard counts this lookup from meta.rows_read,
+      // and .first() exposes no meta, so it counted as 1 row even when the
+      // lookup scanned the device's whole table (index missing) — which is how
+      // the daily budget burned through on 2026-12-10 while the guard never
+      // tripped. Same fix as the unknown-chat merge lookup (2026-12-09).
+      const found = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND client_id = ?")
+        .bind(deviceId, e.clientId)
+        .all<{ id: string }>();
+      const ex = found.results[0];
+      if (ex) return { id: ex.id, deduped: true };
+    }
   }
-  const { source, dedupKey, contentKey } = await messageMeta(deviceId, e);
+  const { source, dedupKey, contentKey } = opts?.meta ?? (await messageMeta(deviceId, e));
   // The raw-capture study is done. Stop STORING the heavy raw stream (it was a row per screen node,
   // which is what neared the D1 daily write cap) — but ack it so the phone clears its backlog of raw
   // events without us writing any of them.
@@ -1148,13 +1278,18 @@ async function insertEvent(
   // pattern; the dedup_key is still recorded for later analysis. Outside testing, drop re-captures.
   const testing = env.MESSAGES_PLAINTEXT === "1";
   if (dedupKey && !testing) {
-    // .all(), not .first(): same guard-counting reason as the client_id
-    // lookup above — .first() counted as 1 row no matter how much it scanned.
-    const found = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND dedup_key = ?")
-      .bind(deviceId, dedupKey)
-      .all<{ id: string }>();
-    const dup = found.results[0];
-    if (dup) return { id: dup.id, deduped: true };
+    // Batch context: the preloaded map is authoritative, as above.
+    const known = dedup?.byDedup.get(dedupKey);
+    if (known) return { id: known, deduped: true };
+    if (!dedup) {
+      // .all(), not .first(): same guard-counting reason as the client_id
+      // lookup above — .first() counted as 1 row no matter how much it scanned.
+      const found = await env.DB.prepare("SELECT id FROM events WHERE device_id = ? AND dedup_key = ?")
+        .bind(deviceId, dedupKey)
+        .all<{ id: string }>();
+      const dup = found.results[0];
+      if (dup) return { id: dup.id, deduped: true };
+    }
   }
   // During the testing window, message events are stored as plaintext so their real structure is
   // visible; everything else sensitive stays encrypted.
@@ -1179,27 +1314,50 @@ async function insertEvent(
     conversation &&
     !conversation.startsWith("Unknown chat")
   ) {
-    try {
-      // .all(), not .first(): the guard counts this lookup from meta.rows_read,
-      // and .first() exposes no meta, so it counted as 1 row even when the
-      // lookup scanned the device's whole table — which is how the daily
-      // budget burned through on 2026-12-09 while the guard never tripped.
-      const found = await env.DB.prepare(
-        "SELECT id FROM events WHERE device_id = ? AND content_key = ? ORDER BY received_at ASC LIMIT 1",
-      )
-        .bind(deviceId, contentKey)
-        .all<{ id: string }>();
-      const prior = found.results[0];
-      if (prior) {
-        await env.DB.prepare(
-          "UPDATE events SET payload = ?, dedup_key = ?, content_key = NULL, received_at = ? WHERE id = ?",
+    // Batch context: the preloaded map is authoritative — rows inserted
+    // earlier in this batch were added to it, and a consumed entry is
+    // removed, so a miss means no unknown row exists for this content key
+    // and no per-event lookup is needed. Without a batch context, the
+    // per-event lookup below runs exactly as before.
+    let prior: { id: string; dedupKey: string | null } | null = null;
+    if (dedup) {
+      prior = dedup.byContent.get(contentKey) ?? null;
+    } else {
+      try {
+        // .all(), not .first(): the guard counts this lookup from meta.rows_read,
+        // and .first() exposes no meta, so it counted as 1 row even when the
+        // lookup scanned the device's whole table — which is how the daily
+        // budget burned through on 2026-12-09 while the guard never tripped.
+        const found = await env.DB.prepare(
+          "SELECT id, dedup_key FROM events WHERE device_id = ? AND content_key = ? ORDER BY received_at ASC LIMIT 1",
         )
-          .bind(stored, dedupKey, now, prior.id)
-          .run();
-        return { id: prior.id, deduped: true };
+          .bind(deviceId, contentKey)
+          .all<{ id: string; dedup_key: string | null }>();
+        const row = found.results[0];
+        prior = row ? { id: row.id, dedupKey: row.dedup_key ?? null } : null;
+      } catch {
+        // Column not ready yet (migration still running) — fall through to a plain insert.
+        prior = null;
       }
-    } catch {
-      // Column not ready yet (migration still running) — fall through to a plain insert.
+    }
+    if (prior) {
+      await env.DB.prepare(
+        "UPDATE events SET payload = ?, dedup_key = ?, content_key = NULL, received_at = ? WHERE id = ?",
+      )
+        .bind(stored, dedupKey, now, prior.id)
+        .run();
+      if (dedup) {
+        // The merged row no longer carries its old fingerprint, so a later
+        // copy of the unknown version must not dedup against it; the row
+        // now carries this message's fingerprint instead.
+        if (prior.dedupKey && dedup.byDedup.get(prior.dedupKey) === prior.id) {
+          dedup.byDedup.delete(prior.dedupKey);
+        }
+        if (dedupKey) dedup.byDedup.set(dedupKey, prior.id);
+        if (e.clientId) dedup.byClient.set(e.clientId, prior.id);
+        dedup.byContent.delete(contentKey);
+      }
+      return { id: prior.id, deduped: true };
     }
   }
   const id = crypto.randomUUID();
@@ -1211,6 +1369,18 @@ async function insertEvent(
   )
     .bind(id, deviceId, e.kind, e.capturedAt, now, stored, encrypt ? 1 : 0, e.clientId ?? null, source, dedupKey, isUnknownChat ? contentKey : null)
     .run();
+  if (dedup) {
+    // Record the new row so later events in this batch dedup against it,
+    // exactly as the old sequential lookups would have. A fresh unknown row
+    // is a merge candidate for a titled copy later in the batch; keep the
+    // earliest one per content key, like the ORDER BY received_at ASC
+    // LIMIT 1 lookup.
+    if (e.clientId) dedup.byClient.set(e.clientId, id);
+    if (dedupKey) dedup.byDedup.set(dedupKey, id);
+    if (isUnknownChat && contentKey && !dedup.byContent.has(contentKey)) {
+      dedup.byContent.set(contentKey, { id, dedupKey, receivedAt: now });
+    }
+  }
   return { id, deduped: false };
 }
 
@@ -1341,16 +1511,32 @@ app.post("/v1/events/batch", async (c) => {
   const acceptedClientIds: string[] = [];
   let stored = 0;
   const fixes: { lat: number; lon: number; capturedAt: string }[] = [];
-  const events = list as Record<string, unknown>[];
+  const events = (list as Record<string, unknown>[]).map((raw) =>
+    normalizeEvent(
+      {
+        kind: String(raw?.kind ?? ""),
+        capturedAt: String(raw?.capturedAt ?? ""),
+        payload: raw?.payload,
+        clientId: typeof raw?.clientId === "string" ? raw.clientId : undefined,
+      },
+      now,
+    ),
+  );
+  // One batched dedup lookup for the whole batch replaces the per-event
+  // client_id / dedup_key / content_key lookups (up to 3 per event, 600 per
+  // full batch). The guard still counts the batched lookups' real
+  // rows_read, and the mid-batch re-checks below are unchanged.
+  const testing = c.env.MESSAGES_PLAINTEXT === "1";
+  const metas = await Promise.all(events.map((e) => messageMeta(device.id, e)));
+  const dedup = await preloadBatchDedup(
+    c.env,
+    device.id,
+    events.map((e, i) => ({ event: e, meta: metas[i] })),
+    testing,
+  );
   for (let i = 0; i < events.length; i++) {
-    const raw = events[i];
-    const e: InEvent = {
-      kind: String(raw?.kind ?? ""),
-      capturedAt: String(raw?.capturedAt ?? ""),
-      payload: raw?.payload,
-      clientId: typeof raw?.clientId === "string" ? raw.clientId : undefined,
-    };
-    const r = await insertEvent(c.env, device.id, e, now);
+    const e = events[i];
+    const r = await insertEvent(c.env, device.id, e, now, { dedup, meta: metas[i] });
     ids.push(r.id);
     if (e.clientId) acceptedClientIds.push(e.clientId);
     if (!r.deduped) stored += 1;
