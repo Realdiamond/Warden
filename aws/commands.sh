@@ -1,23 +1,18 @@
 #!/usr/bin/env bash
-# deploy /cld backup page to EC2
-# run: 1796985502.799
+# Copy G to AWS: count G events on AWS
+# run: 1796985542.660
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
-const { execSync } = require("node:child_process");
-function sh(cmd) {
-  try { return execSync(cmd, { encoding: "utf8", timeout: 60000 }).trim(); }
-  catch (e) { return "ERR: " + String(e && e.message ? e.message : e).slice(0, 300); }
-}
-const out = {};
-out.fetch = sh("cd /opt/andsv && git fetch origin andsv 2>&1 | tail -2");
-out.checkout = sh("cd /opt/andsv && git checkout origin/andsv -- services/api/src/routes/cld.ts services/api/src/server.ts services/api/test/cld.test.ts 2>&1 | tail -2");
-out.verify = sh("grep -c 'registerCldRoutes' /opt/andsv/services/api/src/server.ts; ls -l /opt/andsv/services/api/src/routes/cld.ts");
-out.restart = sh("systemctl restart andsv-api 2>&1; sleep 3; systemctl is-active andsv-api");
-out.health = sh("curl -s -m 10 http://127.0.0.1:4000/health 2>/dev/null || echo 'health n/a'");
-out.cldPage = sh("curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:4000/cld");
-out.cldTitle = sh("curl -s -m 10 http://127.0.0.1:4000/cld | grep -o 'Cloudflare backup' | head -1");
-out.cldDataNoAuth = sh("curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:4000/cld/data");
-console.log("EC2_CLD " + JSON.stringify(out, null, 1));
+
+const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync("/opt/andsv/andsv.db");
+db.exec("PRAGMA busy_timeout = 60000;");
+db.exec("PRAGMA foreign_keys = ON;");
+
+const row = db.prepare(
+  "SELECT COUNT(*) AS c FROM events WHERE device_id = ?"
+).get("7f98f21c-a5bc-428d-b83a-99849549d4b3");
+console.log("COUNT_RESULT " + JSON.stringify({count: row.c}));
 
 EOF_NODE_7F3A
 B64=$(base64 -w0 /tmp/aws_copy.js)
