@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copy G to AWS: count G events on AWS
-# run: 1796985715.752
+# run: 1796985770.219
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
