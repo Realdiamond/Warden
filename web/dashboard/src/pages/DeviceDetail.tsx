@@ -298,6 +298,52 @@ function dayBounds(offset: number): [number, number, Date] {
   return [start.getTime(), end.getTime(), start];
 }
 
+/** Date range for the "Load everything" button in the Device tab. */
+type LoadRange = "all" | "today" | "yesterday" | "last7" | "day";
+
+/** [fromMs, toMs) local-time bounds for a load range. "day" loads one calendar day. */
+function loadRangeBounds(range: LoadRange, day: string): [number, number] {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const tomorrow = new Date(start);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (range === "today") return [start.getTime(), tomorrow.getTime()];
+  if (range === "yesterday") {
+    const y = new Date(start);
+    y.setDate(y.getDate() - 1);
+    return [y.getTime(), start.getTime()];
+  }
+  if (range === "last7") {
+    const from = new Date(start);
+    from.setDate(from.getDate() - 6);
+    return [from.getTime(), tomorrow.getTime()];
+  }
+  if (range === "day" && day) {
+    const d = new Date(`${day}T00:00:00`);
+    if (!Number.isNaN(d.getTime())) {
+      const next = new Date(d);
+      next.setDate(next.getDate() + 1);
+      return [d.getTime(), next.getTime()];
+    }
+  }
+  return [0, Number.POSITIVE_INFINITY];
+}
+
+function loadRangeLabel(range: LoadRange, day: string): string {
+  if (range === "all") return "All days";
+  if (range === "today") return "Today";
+  if (range === "yesterday") return "Yesterday";
+  if (range === "last7") return "Last 7 days";
+  return day ? dayLabel(day) : "That day";
+}
+
+// "Load everything" page caps. The server returns at most 500 rows per page; these caps bound
+// one tap so it can't pull an unbounded history into the browser at once. A single day almost
+// never hits them; "All days" on a busy phone will, and the panel says so when it happens.
+const LOAD_ALL_MSG_PAGES = 200; // 100,000 messages per source
+const LOAD_ALL_PAGES = 40; // 20,000 rows per other kind
+const LOAD_ALL_STATE_CAP = 50000;
+
 const CALL_WORDS: Record<string, string> = {
   incoming: "Incoming call",
   outgoing: "Outgoing call",
@@ -525,6 +571,50 @@ const PAGE = 40;
 
 /* ---------------------------------------------------------------- page */
 
+/** "Load more" control for the Chats tab: one button that keeps pulling older messages for
+ * every conversation at once (both the chat and the alert sources), plus a plain-words note
+ * after each tap. Once the server has nothing more, it says "This is the end of the list"
+ * instead of the button silently going back to "Load". */
+function LoadMoreBlock({
+  more,
+  loading,
+  note,
+  lastAdded,
+  onLoad,
+  buttonLabel,
+  hint,
+}: {
+  more: boolean;
+  loading: boolean;
+  note: string | null;
+  lastAdded: number | null;
+  onLoad: () => void;
+  buttonLabel: string;
+  hint?: string;
+}) {
+  if (!more) {
+    return (
+      <p className="muted load-more-end" role="status">
+        {lastAdded ? `Loaded ${lastAdded.toLocaleString()} more messages. ` : ""}
+        This is the end of the list — no more messages to load.
+      </p>
+    );
+  }
+  return (
+    <div>
+      <button className="load-older" onClick={onLoad} disabled={loading}>
+        {loading ? "Loading older messages…" : buttonLabel}
+      </button>
+      {hint && <p className="muted load-more-note">{hint}</p>}
+      {note && (
+        <p className="muted load-more-note" role="status">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Day filter shared by Chats / Alerts / Calls. */
 function DaySelect({ value, onChange, days }: { value: string; onChange: (v: string) => void; days: string[] }) {
   if (days.length === 0) return null;
@@ -587,6 +677,20 @@ export function DeviceDetail() {
   const [cacheSavedAt, setCacheSavedAt] = useState<string | null>(null);
   const [cacheNotice, setCacheNotice] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  // "Load everything" (Device tab): a full load for one date range, bypassing the incremental
+  // sync and the bounded history. The range picker sits beside the button.
+  const [loadRange, setLoadRange] = useState<LoadRange>("all");
+  const [loadDay, setLoadDay] = useState(() => {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  });
+  const [loadingAll, setLoadingAll] = useState(false);
+  const [loadAllProgress, setLoadAllProgress] = useState<string | null>(null);
+  const [loadAllResult, setLoadAllResult] = useState<string | null>(null);
+  const [loadAllError, setLoadAllError] = useState<string | null>(null);
+  const loadAllCancelRef = useRef(false);
+  const loadingAllRef = useRef(false);
   const [watchTerms, setWatchTerms] = useState<WatchTerm[] | null>(null);
   const cursorRef = useRef<{ after: string | null; afterId: string | null }>({ after: null, afterId: null });
   const bootedRef = useRef(false);
@@ -771,26 +875,34 @@ export function DeviceDetail() {
   const [loadingOlder, setLoadingOlder] = useState(false);
 
   // Load up to `pages` older pages for one source, starting from `start` (null = newest). Returns
-  // the cursor to continue from next time, and whether the history is now fully loaded.
+  // the cursor to continue from next time, whether the history is now fully loaded, how many
+  // messages this call fetched, and whether a fetch failed (so the "Load more" button can say
+  // so instead of silently going back to "Load").
   const loadHistoryPages = useCallback(
-    async (source: MsgSource, start: Cursor | null, pages: number): Promise<{ cursor: Cursor | null; done: boolean }> => {
+    async (
+      source: MsgSource,
+      start: Cursor | null,
+      pages: number,
+    ): Promise<{ cursor: Cursor | null; done: boolean; added: number; error: boolean }> => {
       let before = start?.before;
       let beforeId = start?.beforeId;
+      let added = 0;
       for (let i = 0; i < pages; i++) {
         let r;
         try {
           r = await api.getEvents(id, "message", HISTORY_PAGE_SIZE, { source, before, beforeId });
         } catch {
-          return { cursor: before ? { before, beforeId: beforeId ?? null } : start, done: false };
+          return { cursor: before ? { before, beforeId: beforeId ?? null } : start, done: false, added, error: true };
         }
         const page = r.events as EventEnvelope<MessagePayload>[];
+        added += page.length;
         if (source === "chat") setChatMsgs((prev) => mergeMsgs(prev, page));
         else setNotifMsgs((prev) => mergeMsgs(prev, page));
-        if (!r.nextBefore) return { cursor: null, done: true };
+        if (!r.nextBefore) return { cursor: null, done: true, added, error: false };
         before = r.nextBefore;
         beforeId = r.nextBeforeId;
       }
-      return { cursor: { before: before ?? null, beforeId: beforeId ?? null }, done: false };
+      return { cursor: { before: before ?? null, beforeId: beforeId ?? null }, done: false, added, error: false };
     },
     [id],
   );
@@ -816,15 +928,35 @@ export function DeviceDetail() {
   }, [id, loadHistoryPages, cacheState]);
 
   const moreHistory = !histDone.chat || !histDone.notification;
+  // Feedback for the Chats-tab "Load more" button: how many messages the last tap added, and a
+  // plain-words note. When both sources are done the button is replaced by "This is the end of
+  // the list" instead of silently vanishing.
+  const [loadMoreNote, setLoadMoreNote] = useState<string | null>(null);
+  const [lastLoadAdded, setLastLoadAdded] = useState<number | null>(null);
+  // One tap loads the next batch for BOTH sources at once and appends it to the local cache, so
+  // the parent never has to open each conversation to load its older messages. It continues
+  // from the saved cursors, so after "Load everything" stops at its cap this button picks up
+  // exactly where that left off.
   const loadOlderHistory = useCallback(async () => {
     if (loadingOlder) return;
     setLoadingOlder(true);
+    setLoadMoreNote(null);
     try {
+      let added = 0;
+      let errored = false;
       for (const source of ["chat", "notification"] as const) {
         if (histDone[source]) continue;
-        const { cursor, done } = await loadHistoryPages(source, histCursor[source], OLDER_HISTORY_PAGES);
+        const { cursor, done, added: n, error } = await loadHistoryPages(source, histCursor[source], OLDER_HISTORY_PAGES);
+        added += n;
+        if (error) errored = true;
         setHistCursor((prev) => ({ ...prev, [source]: cursor }));
         setHistDone((prev) => ({ ...prev, [source]: done }));
+      }
+      setLastLoadAdded(added);
+      if (errored) {
+        setLoadMoreNote("Could not load more — check your connection and try again.");
+      } else if (added > 0) {
+        setLoadMoreNote(`Loaded ${added.toLocaleString()} more messages — tap again to load more.`);
       }
     } finally {
       setLoadingOlder(false);
@@ -931,7 +1063,9 @@ export function DeviceDetail() {
 
   // Persist the snapshot (debounced) whenever displayed data changes.
   useEffect(() => {
-    if (!cacheOn || cacheClearedRef.current || !bootedRef.current || !seedOkRef.current) return;
+    // While a full load is running, wait until it finishes — otherwise the
+    // snapshot would be saved half-loaded over and over as pages arrive.
+    if (!cacheOn || cacheClearedRef.current || !bootedRef.current || !seedOkRef.current || loadingAllRef.current) return;
     if (cacheState !== "hit" && cacheState !== "miss") return;
     const t = setTimeout(() => {
       const savedAt = new Date().toISOString();
@@ -947,7 +1081,7 @@ export function DeviceDetail() {
       });
     }, 1000);
     return () => clearTimeout(t);
-  }, [cacheOn, cacheState, id, device, allDevices, chatMsgs, notifMsgs, calls, mediaEvents, events, crossings, usage, statusEvt, watchAll, zones, histCursor, histDone]);
+  }, [cacheOn, cacheState, id, device, allDevices, chatMsgs, notifMsgs, calls, mediaEvents, events, crossings, usage, statusEvt, watchAll, zones, histCursor, histDone, loadingAll]);
 
   async function toggleCache(on: boolean) {
     setCacheEnabled(on);
@@ -983,6 +1117,184 @@ export function DeviceDetail() {
     savedAtRef.current = null;
     setCacheNotice("Local cache cleared. D1 data is untouched; it will re-seed on next reload.");
   }
+
+  // "Load everything": force a full load for the chosen date range, bypassing the incremental
+  // sync (which only fetches events received after the cache cursor) and the bounded history
+  // (which only ever pulls the newest ~2,000 messages per source). It pages backwards through
+  // the server's event list per kind — the server orders by captured_at, so once a page's
+  // oldest event is older than the range, every later page is older still and we can stop.
+  // Everything merges into the same state the tabs read, so chats, alerts, calls, locations,
+  // media and the Today timeline all show the loaded range, and the local cache then saves it.
+  // Nothing is deleted; the database is only read, from the server being viewed right now.
+  const loadEverything = useCallback(async () => {
+    if (loadingAll) return;
+    const [fromMs, toMs] = loadRangeBounds(loadRange, loadDay);
+    const label = loadRangeLabel(loadRange, loadDay);
+    const serverName = servers.find((s) => s.id === currentServerId)?.name ?? currentServerId;
+    loadAllCancelRef.current = false;
+    loadingAllRef.current = true;
+    setLoadingAll(true);
+    setLoadAllResult(null);
+    setLoadAllError(null);
+    setLoadAllProgress("Starting…");
+    const counts = { chat: 0, notif: 0, calls: 0, locations: 0, media: 0, usage: 0, crossings: 0 };
+    let hitCap = false;
+    let stopped = false;
+    const total = () =>
+      counts.chat + counts.notif + counts.calls + counts.locations + counts.media + counts.usage + counts.crossings;
+    const inRange = (at: string) => {
+      const t = new Date(at).getTime();
+      return t >= fromMs && t < toMs;
+    };
+    try {
+      // Messages, per source (same split as the history loader).
+      for (const source of ["chat", "notification"] as const) {
+        let before: string | null = null;
+        let beforeId: string | null = null;
+        let exhausted = false;
+        let pages = 0;
+        while (pages < LOAD_ALL_MSG_PAGES && !loadAllCancelRef.current) {
+          const r = await api.getEvents(id, "message", 500, { source, before, beforeId });
+          const page = r.events as EventEnvelope<MessagePayload>[];
+          const kept = page.filter((e) => inRange(e.capturedAt));
+          if (kept.length) {
+            if (source === "chat") setChatMsgs((prev) => mergeMsgs(prev, kept));
+            else setNotifMsgs((prev) => mergeMsgs(prev, kept));
+            counts[source === "chat" ? "chat" : "notif"] += kept.length;
+            setLoadAllProgress(`Loading… ${total().toLocaleString()} events so far`);
+          }
+          pages += 1;
+          if (!r.nextBefore) {
+            exhausted = true;
+            break;
+          }
+          const oldest = page[page.length - 1];
+          if (oldest && new Date(oldest.capturedAt).getTime() < fromMs) break;
+          before = r.nextBefore;
+          beforeId = r.nextBeforeId;
+        }
+        if (pages >= LOAD_ALL_MSG_PAGES) hitCap = true;
+        if (loadAllCancelRef.current) {
+          stopped = true;
+          break;
+        }
+        // Remember where this source stopped so "Load older messages" continues from there
+        // instead of re-fetching; only mark it fully done when the server ran out of pages.
+        setHistCursor((prev) => ({ ...prev, [source]: before ? { before, beforeId } : prev[source] }));
+        if (exhausted) setHistDone((prev) => ({ ...prev, [source]: true }));
+      }
+
+      // Other kinds, newest-first, same paging. The state caps here are far above the everyday
+      // sync caps (100 calls, 200 locations) so a full load isn't silently dropped.
+      const loadKind = async <P,>(
+        kind: string,
+        key: "calls" | "locations" | "media" | "crossings",
+        apply: (kept: EventEnvelope<P>[]) => void,
+      ) => {
+        let before: string | null = null;
+        let beforeId: string | null = null;
+        let pages = 0;
+        while (pages < LOAD_ALL_PAGES && !loadAllCancelRef.current) {
+          const r = await api.getEvents(id, kind, 500, { before, beforeId });
+          const page = r.events as EventEnvelope<P>[];
+          const kept = page.filter((e) => inRange(e.capturedAt));
+          if (kept.length) {
+            apply(kept);
+            counts[key] += kept.length;
+            setLoadAllProgress(`Loading… ${total().toLocaleString()} events so far`);
+          }
+          pages += 1;
+          if (!r.nextBefore) break;
+          const oldest = page[page.length - 1];
+          if (oldest && new Date(oldest.capturedAt).getTime() < fromMs) break;
+          before = r.nextBefore;
+          beforeId = r.nextBeforeId;
+        }
+        if (pages >= LOAD_ALL_PAGES) hitCap = true;
+      };
+      if (!loadAllCancelRef.current) {
+        await loadKind<CallPayload>("call", "calls", (kept) =>
+          setCalls((prev) => mergeEvents(prev, kept, LOAD_ALL_STATE_CAP)),
+        );
+      }
+      if (!loadAllCancelRef.current) {
+        await loadKind<LocationPayload>("location", "locations", (kept) =>
+          setEvents((prev) => mergeEvents(prev, kept, LOAD_ALL_STATE_CAP)),
+        );
+      }
+      if (!loadAllCancelRef.current) {
+        await loadKind<MediaPayload>("media", "media", (kept) =>
+          setMediaEvents((prev) => mergeEvents(prev, kept, LOAD_ALL_STATE_CAP)),
+        );
+      }
+      if (!loadAllCancelRef.current) {
+        await loadKind<GeofencePayload>("geofence", "crossings", (kept) =>
+          setCrossings((prev) => mergeEvents(prev, kept, LOAD_ALL_STATE_CAP)),
+        );
+      }
+      // App usage: keep the newest value per app inside the range (same rule as the usage panel).
+      if (!loadAllCancelRef.current) {
+        const usageKept: EventEnvelope<AppUsagePayload>[] = [];
+        let before: string | null = null;
+        let beforeId: string | null = null;
+        let pages = 0;
+        while (pages < LOAD_ALL_PAGES && !loadAllCancelRef.current) {
+          const r = await api.getEvents(id, "app_usage", 500, { before, beforeId });
+          const page = r.events as EventEnvelope<AppUsagePayload>[];
+          const kept = page.filter((e) => inRange(e.capturedAt));
+          if (kept.length) {
+            usageKept.push(...kept);
+            counts.usage += kept.length;
+            setLoadAllProgress(`Loading… ${total().toLocaleString()} events so far`);
+          }
+          pages += 1;
+          if (!r.nextBefore) break;
+          const oldest = page[page.length - 1];
+          if (oldest && new Date(oldest.capturedAt).getTime() < fromMs) break;
+          before = r.nextBefore;
+          beforeId = r.nextBeforeId;
+        }
+        if (pages >= LOAD_ALL_PAGES) hitCap = true;
+        if (usageKept.length) setUsage(aggregateUsage(usageKept));
+      }
+      // Latest status only — the panels show the most recent check-in, not a history.
+      if (!loadAllCancelRef.current) {
+        const s = await api.getEvents(id, "status", 1);
+        if (s.events[0]) setStatusEvt(s.events[0] as EventEnvelope<StatusPayload>);
+      }
+      if (loadAllCancelRef.current) stopped = true;
+
+      // Show the loaded range: the day filter is "from this day onwards", so pointing it at the
+      // range start makes the loaded chats, alerts and calls visible (it stays "all" for All days).
+      if (total() > 0) setDayFilter(loadRange === "all" ? "all" : new Date(fromMs).toDateString());
+      const parts: string[] = [];
+      if (counts.chat) parts.push(pluralize(counts.chat, "chat message"));
+      if (counts.notif) parts.push(pluralize(counts.notif, "alert"));
+      if (counts.calls) parts.push(pluralize(counts.calls, "call"));
+      if (counts.locations) parts.push(pluralize(counts.locations, "location"));
+      if (counts.media) parts.push(pluralize(counts.media, "media item"));
+      if (counts.usage) parts.push(pluralize(counts.usage, "app-usage record"));
+      if (counts.crossings) parts.push(pluralize(counts.crossings, "zone crossing"));
+      setLoadAllResult(
+        stopped
+          ? `Stopped early — loaded ${total().toLocaleString()} events for ${label} so far. Open Chats, Alerts, Calls or Location to see them.`
+          : total() > 0
+            ? `Loaded ${total().toLocaleString()} events for ${label}: ${joinList(parts)}.` +
+              (hitCap
+                ? " Stopped at the safety limit — pick a shorter range to load the rest."
+                : " Open Chats, Alerts, Calls or Location to see them.")
+            : `Nothing captured for ${lowerFirst(label)}.`,
+      );
+    } catch {
+      setLoadAllError(
+        `Could not finish loading from ${serverName} — check your connection and try again. What did load is kept.`,
+      );
+    } finally {
+      loadingAllRef.current = false;
+      setLoadingAll(false);
+      setLoadAllProgress(null);
+    }
+  }, [id, loadRange, loadDay, loadingAll, currentServerId, servers]);
 
   async function saveZone() {
     if (!zoneName.trim() || !pendingCenter) return;
@@ -1841,11 +2153,14 @@ export function DeviceDetail() {
                   </div>
                   <div className="thread-body-wrap">
                     <div className="thread-body" ref={threadBodyRef} onScroll={onThreadScroll}>
-                      {moreHistory && (
-                        <button className="load-older" onClick={loadOlderHistory} disabled={loadingOlder}>
-                          {loadingOlder ? "Loading older messages…" : "Load older messages"}
-                        </button>
-                      )}
+                      <LoadMoreBlock
+                        more={moreHistory}
+                        loading={loadingOlder}
+                        note={loadMoreNote}
+                        lastAdded={lastLoadAdded}
+                        onLoad={loadOlderHistory}
+                        buttonLabel="Load older messages"
+                      />
                       {threadQuery !== "" && openMessages.length > 0 && (
                         <p className="thread-match-count">
                           {openMessages.length} {openMessages.length === 1 ? "match" : "matches"} for “{threadSearch.trim()}”
@@ -1946,11 +2261,15 @@ export function DeviceDetail() {
                       })}
                     </ul>
                   )}
-                  {moreHistory && (
-                    <button className="load-older" onClick={loadOlderHistory} disabled={loadingOlder}>
-                      {loadingOlder ? "Loading older messages…" : "Load older messages"}
-                    </button>
-                  )}
+                  <LoadMoreBlock
+                    more={moreHistory}
+                    loading={loadingOlder}
+                    note={loadMoreNote}
+                    lastAdded={lastLoadAdded}
+                    onLoad={loadOlderHistory}
+                    buttonLabel="Load more messages"
+                    hint="Loads older messages for all chats at once — tap again to keep loading more."
+                  />
                 </>
               )}
             </section>
@@ -2613,6 +2932,65 @@ export function DeviceDetail() {
                     Clear local cache
                   </button>
                 </div>
+              )}
+            </section>
+            <section className="panel" data-testid="load-everything">
+              <div className="panel-head">
+                <ChevronsDown size={18} />
+                <h2>Load everything</h2>
+              </div>
+              <p className="muted">
+                Loads the full history for one date range into this browser — chats, alerts, calls,
+                locations and media — so the day filter and search can see it. It loads from the
+                server you are viewing now: {servers.find((s) => s.id === currentServerId)?.name ?? currentServerId}.
+                This pulls a lot at once: a whole day can be thousands of events, so it can take a
+                while and use a lot of data. Nothing is deleted; the database is only read.
+              </p>
+              <div className="load-all-controls">
+                <label className="day-select">
+                  <span className="day-select-label">Range</span>
+                  <select
+                    value={loadRange}
+                    onChange={(e) => setLoadRange(e.target.value as LoadRange)}
+                    aria-label="Date range to load"
+                    disabled={loadingAll}
+                  >
+                    <option value="all">All days</option>
+                    <option value="today">Today</option>
+                    <option value="yesterday">Yesterday</option>
+                    <option value="last7">Last 7 days</option>
+                    <option value="day">One day…</option>
+                  </select>
+                </label>
+                {loadRange === "day" && (
+                  <label className="day-select">
+                    <span className="day-select-label">Day</span>
+                    <input
+                      type="date"
+                      value={loadDay}
+                      onChange={(e) => setLoadDay(e.target.value)}
+                      aria-label="Day to load"
+                      disabled={loadingAll}
+                    />
+                  </label>
+                )}
+                <button onClick={() => void loadEverything()} disabled={loadingAll}>
+                  <ChevronsDown size={15} /> {loadingAll ? "Loading…" : "Load everything"}
+                </button>
+                {loadingAll && (
+                  <button className="secondary" onClick={() => { loadAllCancelRef.current = true; }}>
+                    Stop
+                  </button>
+                )}
+              </div>
+              {loadingAll && loadAllProgress && (
+                <p className="muted" role="status" style={{ marginBottom: 0 }}>{loadAllProgress}</p>
+              )}
+              {!loadingAll && loadAllResult && (
+                <p className="muted" role="status" style={{ marginBottom: 0 }}>{loadAllResult}</p>
+              )}
+              {!loadingAll && loadAllError && (
+                <p className="muted" role="alert" style={{ marginBottom: 0 }}>{loadAllError}</p>
               )}
             </section>
             <section className="panel" data-testid="device-manage">

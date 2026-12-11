@@ -2415,6 +2415,23 @@ select:focus {
   border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0.45rem 0.65rem; cursor: pointer;
   min-height: 0; width: auto;
 }
+.day-select input[type="date"] {
+  font: inherit; font-size: 0.88rem; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0.45rem 0.65rem; cursor: pointer;
+  min-height: 0; width: auto;
+}
+/* "Load more" feedback lines in the Chats tab: centred under the button, like the button. */
+.load-more-note,
+.load-more-end {
+  text-align: center;
+  margin: 0.35rem 0 0;
+}
+/* "Load everything" (Device tab): range picker + big button in one row. */
+.load-all-controls {
+  display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: end;
+  margin: 0.9rem 0 0.4rem;
+}
+.load-all-controls .day-select { margin: 0; }
 .day-row { list-style: none; display: flex; justify-content: center; margin: 0.5rem 0; padding: 0; }
 .day-row span {
   font-size: 0.7rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase;
