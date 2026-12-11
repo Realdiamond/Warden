@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "COPY_RESULT {\"inserted\":50,\"skipped\":0,\"total\":50}\n"
+    "Output": "COUNT_RESULT {\"count\":136097}\n"
 }
