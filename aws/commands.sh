@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check TikTok conversations on AWS (read-only)
-# run: 1797007113.567
+# run: 1797007188.210
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
