@@ -1,29 +1,22 @@
 #!/usr/bin/env bash
-# check AWS keys present
-# run: 1796970375.591
+# deploy dual-key decrypt to EC2
+# run: 1796972073.275
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
-const fs = require("node:fs");
-try {
-  const text = fs.readFileSync("/etc/andsv.env", "utf8");
-  const out = {};
-  for (const line of text.split("\n")) {
-    const m = line.match(/^(ANDSV_JWT_SECRET|ANDSV_ENCRYPTION_KEY)\s*=\s*(.+)\s*$/);
-    if (m) out[m[1]] = m[2].trim();
-  }
-  // Return only whether each key was found and its length, NOT the values (they go in result.txt which is committed to GitHub).
-  // Instead, write the keys to a file on the EC2 that we will fetch differently.
-  // For now, report presence only.
-  console.log("AWS_KEYS_PRESENT " + JSON.stringify({
-    jwt_found: !!out.ANDSV_JWT_SECRET,
-    jwt_len: out.ANDSV_JWT_SECRET ? out.ANDSV_JWT_SECRET.length : 0,
-    enc_found: !!out.ANDSV_ENCRYPTION_KEY,
-    enc_len: out.ANDSV_ENCRYPTION_KEY ? out.ANDSV_ENCRYPTION_KEY.length : 0,
-    enc_is_hex64: out.ANDSV_ENCRYPTION_KEY ? /^[0-9a-fA-F]{64}$/.test(out.ANDSV_ENCRYPTION_KEY) : false
-  }));
-} catch (e) {
-  console.log("AWS_KEYS_ERROR " + String(e && e.message ? e.message : e).slice(0, 200));
+const { execSync } = require("node:child_process");
+function sh(cmd) {
+  try { return execSync(cmd, { encoding: "utf8", timeout: 60000 }).trim(); }
+  catch (e) { return "ERR: " + String(e && e.message ? e.message : e).slice(0, 300); }
 }
+const out = {};
+out.fetch = sh("cd /opt/andsv && git fetch origin andsv 2>&1 | tail -2");
+out.checkout = sh("cd /opt/andsv && git checkout origin/andsv -- services/api/src/crypto.ts services/api/src/config.ts services/api/test/crypto.test.ts 2>&1 | tail -2");
+out.verifyCode = sh("grep -n 'KEY_CF' /opt/andsv/services/api/src/crypto.ts | head -3; grep -n 'encryptionKeyHexCf' /opt/andsv/services/api/src/config.ts | head -2");
+// Check the CF key is present in env (length only, never print the value).
+out.keyPresent = sh("grep -c '^ANDSV_ENCRYPTION_KEY_CF=' /etc/andsv.env 2>/dev/null; awk -F= '/^ANDSV_ENCRYPTION_KEY_CF=/{print length($2)}' /etc/andsv.env 2>/dev/null");
+out.restart = sh("systemctl restart andsv-api 2>&1; sleep 3; systemctl is-active andsv-api");
+out.health = sh("curl -s -m 10 http://127.0.0.1:4000/health 2>/dev/null || echo 'health n/a'");
+console.log("EC2_DUALKEY " + JSON.stringify(out, null, 1));
 
 EOF_NODE_7F3A
 B64=$(base64 -w0 /tmp/aws_copy.js)
