@@ -19,11 +19,19 @@ function encryptionKey(): string {
   return randomBytes(32).toString("hex");
 }
 
+function encryptionKeyCf(): string | null {
+  const v = process.env.ANDSV_ENCRYPTION_KEY_CF;
+  if (!v) return null;
+  if (/^[0-9a-fA-F]{64}$/.test(v)) return v;
+  throw new Error("ANDSV_ENCRYPTION_KEY_CF must be 64 hex characters (32 bytes)");
+}
+
 export const config = {
   port: Number(process.env.PORT ?? 4000),
   host: process.env.HOST ?? "0.0.0.0",
   jwtSecret: secret("ANDSV_JWT_SECRET"),
   encryptionKeyHex: encryptionKey(),
+  encryptionKeyHexCf: encryptionKeyCf(),
   dbFile: process.env.ANDSV_DB ?? "andsv.db",
 };
 
