@@ -1,4 +1,19 @@
+RUNNER_S3_CHECK {
 {
-    "Status": "Success",
-    "Output": "S3_CHECK {\"s3head\":{\"ok\":false,\"out\":\"\",\"err\":\"\\naws: [ERROR]: An error occurred (403) when calling the HeadObject operation: Forbidden\\n\"},\"s3ls\":{\"ok\":false,\"out\":\"\",\"err\":\"\\naws: [ERROR]: An error occurred (AccessDenied) when calling the ListObjectsV2 operation: User: arn:aws:sts::469465348824:assumed-role/andsv-ec2-ssm/i-08b3690e102705963 is not authorized to perform: s3:ListBucket on resource: \\\"arn:aws:s3:::andsv-backup-469465348824\\\" because no identity-based policy allows the s3:ListBucket action\\n\"},\"dbInfo\":{\"g_total\":139998,\"g_backup_window\":1512},\"tmp_sql_bytes\":null,\"tmp_free_mb\":418}\n"
+    "UserId": "AROAW2TSQXLMJ2ODGM5K2:GitHubActions",
+    "Account": "469465348824",
+    "Arn": "arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions"
 }
+{
+    "AcceptRanges": "bytes",
+    "LastModified": "2026-12-11T13:28:32+00:00",
+    "ContentLength": 69823971,
+    "ETag": "\"3af00bf43f19a385de7e545cfcb46d30-5\"",
+    "ContentType": "application/x-sql",
+    "ServerSideEncryption": "AES256",
+    "Metadata": {}
+}
+--- ls ---
+2026-12-11 13:28:32   69823971 andsv-export-2026-12-11.sql
+2026-12-06 17:13:56         37 sync-test.txt
+} RUNNER_S3_CHECK
