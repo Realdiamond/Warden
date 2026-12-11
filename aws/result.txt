@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "DECRYPT_TEST {\"total_checked\":2,\"results\":[{\"id\":\"095f3623-b860-4571-91bb-0ecea323a7b7\",\"kind\":\"message\",\"received_at\":\"2026-12-10T03:22:32.490Z\",\"parts\":3,\"decrypt\":\"OK\",\"snippet\":\"{\\\"app\\\":\\\"com.whatsapp\\\",\\\"text\\\":\\\"My Forever Baby 🥹❤❤\\\",\\\"sender\\\":\\\"WhatsApp\\\",\\\"source\\\":\\\"chat\\\",\\\"direction\\\":\\\"in\\\",\\\"conversation\\\":\"},{\"id\":\"09ba42cf-d3c0-4631-8c17-6b26a4a77352\",\"kind\":\"message\",\"received_at\":\"2026-12-10T03:22:32.490Z\",\"parts\":3,\"decrypt\":\"OK\",\"snippet\":\"{\\\"app\\\":\\\"com.whatsapp\\\",\\\"text\\\":\\\"📷 Photo\\\",\\\"sender\\\":\\\"More options\\\",\\\"source\\\":\\\"chat\\\",\\\"direction\\\":\\\"in\\\",\\\"conversation\\\":\\\"More op\"}]}\n"
+    "Output": "CHECK_ENV {\n \"envFile\": \"-rw-------. 1 root root 220 Dec  6 16:43 /etc/andsv.env\",\n \"serviceUser\": \"User=andsv\\nandsv\",\n \"canWrite\": \"andsv CANNOT write\",\n \"envDir\": \"drwxr-xr-x. 76 root root 16384 Dec  6 16:43 /etc/\"\n}\n"
 }
