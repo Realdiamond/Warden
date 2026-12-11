@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "EC2_DEPLOY {\n \"fetch\": \"error: cannot open '.git/FETCH_HEAD': Permission denied\",\n \"checkout\": \"error: pathspec 'services/api/test/crypto.test.ts' did not match any file(s) known to git\",\n \"head\": \"d9b402f chore(aws): update mirror via SSM\",\n \"owner\": \"-rw-r--r--. 1 root root 2636 Dec  6 18:17 /opt/andsv/services/api/src/crypto.ts\",\n \"restart\": \"active\",\n \"health\": \"{\\\"ok\\\":true}\"\n}\n"
+    "Output": "EC2_DEPLOY2 {\n \"whoami\": \"root\\ndrwxr-xr-x. 7 andsv andsv 180 Dec 11 06:10 /opt/andsv/.git\\n-rw-r--r--. 1 root root 98 Dec  6 18:17 /opt/andsv/.git/FETCH_HEAD\",\n \"fetch\": \"From https://github.com/Realdiamond/Warden\\n * branch            andsv      -> FETCH_HEAD\\n   d9b402f..ec474c4  andsv      -> origin/andsv\",\n \"head\": \"ec474c4 deploy dual-format decrypt EC2 root\",\n \"checkout\": \"\",\n \"verify\": \"36:    // Worker format: iv.ct (Web Crypto appends the 16-byte auth tag to the\\n-rw-r--r--. 1 root root 3597 Dec 11 06:10 /opt/andsv/services/api/src/crypto.ts\",\n \"restart\": \"active\",\n \"health\": \"{\\\"ok\\\":true}\"\n}\n"
 }
