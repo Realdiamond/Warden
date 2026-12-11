@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test Load everything loader live on AWS for G (read-only)
-# run: 1797007954.626
+# run: 1797008025.267
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
