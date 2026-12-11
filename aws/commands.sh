@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Odk live PDF: full threads from Cloudflare export
-# run: 1797021417.401
+# run: 1797021509.736
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
@@ -38,7 +38,11 @@ function decryptCf(blob) {
 const SQL_FILE = "/tmp/andsv-export-2026-12-11.sql";
 const SCRATCH_DB = "/tmp/cf-export-threads.db";
 const NEEDLE = "odk";
-const SMALL_MAX = 300;
+// SSM output truncates long stdout (the previous full-threads return was
+// cut mid-JSON at ~24KB), so keep every return small: compact message
+// objects and at most 60 messages per conversation per run. Larger
+// threads are returned as counts here and fetched in chunks separately.
+const SMALL_MAX = 60;
 
 try {
   if (!fs.existsSync(SQL_FILE)) {
@@ -79,9 +83,9 @@ try {
       threads[key] = { device: devices[r.device_id] || r.device_id, app, conversation: conv || sender || "Unknown", messages: [] };
     }
     threads[key].messages.push({
-      id: r.id, captured_at: r.captured_at, received_at: r.received_at,
-      sender, direction: typeof p.direction === "string" ? p.direction : "",
-      text,
+      t: r.captured_at,
+      s: sender, d: typeof p.direction === "string" ? p.direction : "",
+      x: text,
     });
     if (text.toLowerCase().includes(NEEDLE)
         || sender.toLowerCase().includes(NEEDLE)
@@ -104,7 +108,7 @@ try {
     totalThreadMessages += t.messages.length;
     const conv = { device: t.device, app: t.app, conversation: t.conversation,
       matches: n, thread_messages: t.messages.length,
-      first_at: t.messages[0].captured_at, last_at: t.messages[t.messages.length - 1].captured_at };
+      first_at: t.messages[0].t, last_at: t.messages[t.messages.length - 1].t };
     if (t.messages.length <= SMALL_MAX) conv.messages = t.messages;
     else conv.messages = null; // large thread: fetch in chunks separately
     out.conversations.push(conv);
