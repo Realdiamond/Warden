@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# check CF key in env
-# run: 1796972140.820
+# verify dual-key live
+# run: 1796972385.007
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 const { execSync } = require("node:child_process");
@@ -9,12 +9,11 @@ function sh(cmd) {
   catch (e) { return "ERR: " + String(e && e.message ? e.message : e).slice(0, 200); }
 }
 const out = {};
-// List env var names only (never values) to see what is in the file.
-out.varNames = sh("grep -o '^[A-Z_]*=' /etc/andsv.env 2>/dev/null | sort");
-// Check for any CF-related line (name only).
-out.cfLines = sh("grep -i 'CF' /etc/andsv.env 2>/dev/null | cut -d= -f1 | head -5; echo '---'; grep -c 'ENCRYPTION' /etc/andsv.env 2>/dev/null");
-out.envLines = sh("wc -l /etc/andsv.env 2>/dev/null");
-console.log("CHECK_CFKEY " + JSON.stringify(out, null, 1));
+out.cryptoHasCf = sh("grep -c 'KEY_CF' /opt/andsv/services/api/src/crypto.ts 2>/dev/null; grep -c 'encryptionKeyHexCf' /opt/andsv/services/api/src/config.ts 2>/dev/null");
+out.service = sh("systemctl is-active andsv-api");
+out.health = sh("curl -s -m 10 http://127.0.0.1:4000/health 2>/dev/null || echo 'health n/a'");
+out.envCf = sh("grep -c '^ANDSV_ENCRYPTION_KEY_CF=' /etc/andsv.env 2>/dev/null");
+console.log("VERIFY_LIVE " + JSON.stringify(out, null, 1));
 
 EOF_NODE_7F3A
 B64=$(base64 -w0 /tmp/aws_copy.js)
