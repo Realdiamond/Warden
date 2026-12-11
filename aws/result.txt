@@ -1,4 +1,3 @@
-{
-    "Status": "Success",
-    "Output": "COPY_RESULT {\"inserted\":100,\"skipped\":0,\"total\":100}\n"
-}
+
+aws: [ERROR]: An error occurred (MaxDocumentSizeExceeded) when calling the SendCommand operation: The total size of your parameter(s) and document exceeds the 97KB limit.
+EXIT:254
