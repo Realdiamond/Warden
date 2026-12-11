@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# decrypt test v3: encrypted messages only
-# run: 1796969050.032
+# decrypt test v4: message kinds
+# run: 1796969104.802
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 const { DatabaseSync } = require("node:sqlite");
@@ -27,19 +27,23 @@ if (!keyHex) {
 const db = new DatabaseSync("/opt/andsv/andsv.db");
 db.exec("PRAGMA busy_timeout = 60000;");
 const AWS_G = "7f98f21c-a5bc-428d-b83a-99849549d4b3";
-const rows = db.prepare(
-  "SELECT id, kind, captured_at, received_at, payload, encrypted FROM events WHERE device_id = ? AND encrypted = 1 ORDER BY received_at, id LIMIT 3"
+// What kinds of encrypted events exist for G?
+const kinds = db.prepare(
+  "SELECT kind, COUNT(*) AS c FROM events WHERE device_id = ? AND encrypted = 1 GROUP BY kind ORDER BY c DESC"
 ).all(AWS_G);
-const out = { total_checked: rows.length, key_source: keySource, key_len: keyHex.length, results: [] };
-if (!keyHex || keyHex.length !== 64) {
-  out.key_error = "key not found (len=" + keyHex.length + ")";
-} else {
-  const KEY = Buffer.from(keyHex, "hex");
-  for (const r of rows) {
-    const entry = { id: r.id, kind: r.kind, encrypted: r.encrypted, received_at: r.received_at };
+// Pick 2 encrypted MESSAGE-type events (not calls) and inspect structure only.
+const msgs = db.prepare(
+  "SELECT id, kind, received_at, payload FROM events WHERE device_id = ? AND encrypted = 1 AND kind != 'call' ORDER BY received_at, id LIMIT 2"
+).all(AWS_G);
+const out = { kinds: kinds, key_source: keySource, key_len: keyHex.length, msg_tests: [] };
+const KEY = keyHex && keyHex.length === 64 ? Buffer.from(keyHex, "hex") : null;
+for (const r of msgs) {
+  const p = String(r.payload);
+  const entry = { id: r.id, kind: r.kind, received_at: r.received_at, payload_len: p.length, dot_count: (p.match(/\./g) || []).length, first_20: p.slice(0, 20) };
+  if (KEY) {
     try {
-      const parts = String(r.payload).split(".");
-      if (parts.length !== 3) throw new Error("malformed ciphertext, parts=" + parts.length);
+      const parts = p.split(".");
+      if (parts.length !== 3) throw new Error("parts=" + parts.length);
       const [ivB, tagB, dataB] = parts;
       const decipher = createDecipheriv("aes-256-gcm", KEY, Buffer.from(ivB, "base64"));
       decipher.setAuthTag(Buffer.from(tagB, "base64"));
@@ -47,10 +51,10 @@ if (!keyHex || keyHex.length !== 64) {
       entry.decrypt = "OK";
       entry.snippet = dec.toString("utf8").slice(0, 150);
     } catch (e) {
-      entry.decrypt = "FAILED: " + String(e && e.message ? e.message : e).slice(0, 120);
+      entry.decrypt = "FAILED: " + String(e && e.message ? e.message : e).slice(0, 100);
     }
-    out.results.push(entry);
   }
+  out.msg_tests.push(entry);
 }
 console.log("DECRYPT_TEST " + JSON.stringify(out));
 
