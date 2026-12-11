@@ -1,5 +1,4 @@
-
-aws: [ERROR]: An error occurred (ParamValidation): Error parsing parameter '--parameters': Expected: ',', received: 'b' for input:
- commands=["export HOME=/root", "set -e", "cd /opt/andsv && git config --global --add safe.directory /opt/andsv", "cd /opt/andsv && git fetch origin andsv", "cd /opt/andsv && git rev-parse origin/andsv", "cd /opt/andsv && git checkout origin/andsv -- services/api/src/routes/cld.ts services/api/test/cld-page.test.ts", "cd /opt/andsv && grep -c style.display="block" services/api/src/routes/cld.ts", "cd /opt/andsv && grep -c style.display="" services/api/src/routes/cld.ts || echo \"0 old-line matches\"", "sudo systemctl restart andsv-api", "systemctl is-active andsv-api", "sleep 5; curl -sf http://localhost:4000/health"]
-                                                                                                                                                                                                                                                                                                                                                                       ^
-EXIT:252
+{
+    "Status": "Success",
+    "Output": "220affe0ca489bce355d05f877606adb930bf7ef\n1\n0\n0 old-line matches\nactive\n{\"ok\":true}"
+}
