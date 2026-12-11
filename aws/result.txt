@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "COPY_RESULT {\"inserted\":50,\"skipped\":0,\"total\":50}\n"
+    "Output": "EC2_CLD2 {\n \"fetch\": \"* branch            andsv      -> FETCH_HEAD\\n   111c832..87bfeac  andsv      -> origin/andsv\",\n \"checkout\": \"\",\n \"verify\": \"4\\n4\",\n \"restart\": \"active\",\n \"health\": \"{\\\"ok\\\":true}\",\n \"cld\": \"200\",\n \"cldBody\": \"Cloudflare backup\\n4\",\n \"convsNoAuth\": \"401\"\n}\n"
 }
