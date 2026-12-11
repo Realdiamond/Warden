@@ -1,4 +1,7 @@
-{
-    "Status": "Success",
-    "Output": "3c4dda4c841052e2f81dbe7b4145c9bc62080048\n1\n2\n0\n0 stale matches\nactive\n{\"ok\":true}"
-}
+cld_http=200
+copy_done_count=1
+backup_count=1
+signing_in_count=1
+stale_count=0
+0
+{"ok":true}health_http=200
