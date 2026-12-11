@@ -1,7 +1,5 @@
-cld_http=200
-copy_done_count=1
-backup_count=1
-signing_in_count=1
-stale_count=0
-0
-{"ok":true}health_http=200
+
+aws: [ERROR]: An error occurred (ParamValidation): Error parsing parameter '--parameters': Expected: ',', received: 'b' for input:
+ commands=["export HOME=/root", "set -e", "cd /opt/andsv && git config --global --add safe.directory /opt/andsv", "cd /opt/andsv && git fetch origin andsv", "cd /opt/andsv && git rev-parse origin/andsv", "cd /opt/andsv && git checkout origin/andsv -- services/api/src/routes/cld.ts services/api/test/cld-page.test.ts", "cd /opt/andsv && grep -c style.display="block" services/api/src/routes/cld.ts", "cd /opt/andsv && grep -c style.display="" services/api/src/routes/cld.ts || echo \"0 old-line matches\"", "sudo systemctl restart andsv-api", "systemctl is-active andsv-api", "sleep 5; curl -sf http://localhost:4000/health"]
+                                                                                                                                                                                                                                                                                                                                                                       ^
+EXIT:252
