@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "SCHEMA_RESULT {\"content_key_added\":false}\n"
+    "Output": "COUNT_RESULT {\"count\":135062}\n"
 }
