@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Copy G to AWS: count G events on AWS
-# run: 1796985542.660
+# read G backup counts
+# run: 1796985555.921
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
-
 const { DatabaseSync } = require("node:sqlite");
 const db = new DatabaseSync("/opt/andsv/andsv.db");
 db.exec("PRAGMA busy_timeout = 60000;");
-db.exec("PRAGMA foreign_keys = ON;");
-
-const row = db.prepare(
-  "SELECT COUNT(*) AS c FROM events WHERE device_id = ?"
-).get("7f98f21c-a5bc-428d-b83a-99849549d4b3");
-console.log("COUNT_RESULT " + JSON.stringify({count: row.c}));
+const G = "7f98f21c-a5bc-428d-b83a-99849549d4b3";
+const CUTOFF = "2026-12-08T00:00:00.000Z";
+const total = db.prepare("SELECT COUNT(*) AS n FROM events WHERE device_id = ? AND captured_at < ?").get(G, CUTOFF);
+const byKind = db.prepare("SELECT kind, COUNT(*) AS count FROM events WHERE device_id = ? AND captured_at < ? GROUP BY kind ORDER BY count DESC").all(G, CUTOFF);
+const byDay = db.prepare("SELECT substr(captured_at,1,10) AS day, COUNT(*) AS count FROM events WHERE device_id = ? AND captured_at < ? GROUP BY day ORDER BY day DESC").all(G, CUTOFF);
+const totalAll = db.prepare("SELECT COUNT(*) AS n FROM events WHERE device_id = ?").get(G);
+console.log("CLD_COUNTS " + JSON.stringify({ backupTotal: total.n, totalAll: totalAll.n, byKind, byDay }));
 
 EOF_NODE_7F3A
 B64=$(base64 -w0 /tmp/aws_copy.js)
