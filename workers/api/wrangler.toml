@@ -6,11 +6,12 @@ compatibility_date = "2024-11-01"
 # restored now. Location/call are always encrypted regardless.
 [vars]
 MESSAGES_PLAINTEXT = "0"
-# 200,000-row cap test (2026-12-11): the old per-isolate guard never tripped
-# (12.9M rows on 2026-12-10 against a 1.5M cap), so the cap is lowered to
-# 200,000 with the new shared-counter guard and no exemptions, to prove the
-# cap actually stops traffic before any higher limit is tried.
-D1_DAILY_READ_BUDGET = "200000"
+# 1,300,000-row cap (2026-12-11): the 200,000 cap test proved the shared-counter
+# guard actually trips (223,750, held flat). With the batch dedup fix live,
+# each 200-event batch costs far fewer rows, so the cap is raised to 1.3M
+# (1M estimate + 300k contingency) to let the next tranche of oldest queued
+# events through. Freeze stays off, dashboard reads stay blocked, no exemptions.
+D1_DAILY_READ_BUDGET = "1300000"
 # Exemptions REMOVED for the 200k cap test (2026-12-11): no device bypasses
 # the cap, so the 200,000 limit applies to everyone. G's upload exemption
 # (500,000) and read exemption (100,000) were removed; re-add only after the
