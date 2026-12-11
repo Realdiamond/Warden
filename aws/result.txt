@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "COPY_RESULT {\"inserted\":0,\"skipped\":50,\"total\":50}\n"
+    "Output": "DECRYPT_TEST {\"total_checked\":3,\"results\":[],\"key_error\":\"ANDSV_ENCRYPTION_KEY missing or not 64 hex chars (len=0)\"}\n"
 }
