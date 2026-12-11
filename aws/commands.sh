@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Copy G to AWS: look up SM-G960U1 device on AWS
-# run: 1796950268.471
+# Copy G to AWS: add content_key column + index on AWS events
+# run: 1796950317.801
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
@@ -9,10 +9,16 @@ const db = new DatabaseSync("/opt/andsv/andsv.db");
 db.exec("PRAGMA busy_timeout = 60000;");
 db.exec("PRAGMA foreign_keys = ON;");
 
-const rows = db.prepare(
-  "SELECT id, name, last_seen_at FROM devices WHERE name = 'SM-G960U1'"
-).all();
-console.log("LOOKUP_RESULT " + JSON.stringify(rows));
+const cols = db.prepare("SELECT name FROM pragma_table_info('events')")
+  .all().map(c => c.name);
+let added = false;
+if (!cols.includes("content_key")) {
+  db.exec("ALTER TABLE events ADD COLUMN content_key TEXT");
+  added = true;
+}
+db.exec("CREATE INDEX IF NOT EXISTS idx_events_content_key"
+  + " ON events(device_id, content_key) WHERE content_key IS NOT NULL");
+console.log("SCHEMA_RESULT " + JSON.stringify({content_key_added: added}));
 
 EOF_NODE_7F3A
 B64=$(base64 -w0 /tmp/aws_copy.js)
