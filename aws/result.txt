@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "COUNT_RESULT {\"count\":135062}\n"
+    "Output": "EC2_CLD {\n \"fetch\": \"* branch            andsv      -> FETCH_HEAD\\n   1a82da2..111c832  andsv      -> origin/andsv\",\n \"checkout\": \"\",\n \"verify\": \"2\\n-rw-r--r--. 1 root root 12150 Dec 11 10:38 /opt/andsv/services/api/src/routes/cld.ts\",\n \"restart\": \"active\",\n \"health\": \"{\\\"ok\\\":true}\",\n \"cldPage\": \"200\",\n \"cldTitle\": \"Cloudflare backup\",\n \"cldDataNoAuth\": \"401\"\n}\n"
 }
