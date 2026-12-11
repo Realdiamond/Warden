@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Copy G to AWS: look up SM-G960U1 device on AWS
+# run: 1796948711.980
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
