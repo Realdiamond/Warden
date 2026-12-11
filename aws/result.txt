@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "CHECK_CFKEY {\n \"varNames\": \"ANDSV_DB=\\nANDSV_ENCRYPTION_KEY=\\nANDSV_JWT_SECRET=\\nHOST=\\nPORT=\",\n \"cfLines\": \"---\\n1\",\n \"envLines\": \"5 /etc/andsv.env\"\n}\n"
+    "Output": "VERIFY_LIVE {\n \"cryptoHasCf\": \"3\\n1\",\n \"service\": \"active\",\n \"health\": \"{\\\"ok\\\":true}\",\n \"envCf\": \"ERR: Command failed: grep -c '^ANDSV_ENCRYPTION_KEY_CF=' /etc/andsv.env 2>/dev/null\"\n}\n"
 }
