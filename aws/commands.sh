@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# inspect EC2 Node API layout
-# run: 1796969332.445
+# deploy dual-format decryptJson to EC2
+# run: 1796969385.198
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 const { execSync } = require("node:child_process");
-const fs = require("node:fs");
 function sh(cmd) {
-  try { return execSync(cmd, { encoding: "utf8", timeout: 15000 }).trim(); }
-  catch (e) { return "ERR: " + String(e.message).slice(0, 200); }
+  try { return execSync(cmd, { encoding: "utf8", timeout: 60000 }).trim(); }
+  catch (e) { return "ERR: " + String(e && e.message ? e.message : e).slice(0, 300) + " | out: " + String(e && e.stdout ? e.stdout : "").slice(0, 300); }
 }
 const out = {};
-out.service_status = sh("systemctl is-active andsv-api; systemctl show andsv-api --property=MainPID,ExecStart 2>/dev/null | head -5");
-out.working_dir = sh("systemctl show andsv-api --property=WorkingDirectory 2>/dev/null");
-out.env_file = sh("grep -h EnvironmentFile /etc/systemd/system/andsv-api.service 2>/dev/null; ls -la /opt/andsv/ 2>/dev/null | head -20");
-out.git = sh("cd /opt/andsv 2>/dev/null && git rev-parse --is-inside-work-tree 2>/dev/null; cd /opt/andsv 2>/dev/null && git log --oneline -2 2>/dev/null; cd /opt/andsv 2>/dev/null && git status --short 2>/dev/null | head -5");
-out.node = sh("node --version; ls /opt/andsv/services/api/src/crypto.ts 2>/dev/null; ls /opt/andsv/src/crypto.ts 2>/dev/null; find /opt/andsv -maxdepth 3 -name 'crypto.ts' 2>/dev/null");
-console.log("EC2_INSPECT " + JSON.stringify(out, null, 1));
+// Update only crypto.ts (+ test) from origin/andsv, as the andsv user so ownership stays right.
+out.fetch = sh("cd /opt/andsv && sudo -u andsv git fetch origin andsv 2>&1 | tail -3");
+out.checkout = sh("cd /opt/andsv && sudo -u andsv git checkout origin/andsv -- services/api/src/crypto.ts services/api/test/crypto.test.ts 2>&1 | tail -3");
+out.head = sh("cd /opt/andsv && git log --oneline -1 origin/andsv 2>/dev/null; grep -n 'Worker format' /opt/andsv/services/api/src/crypto.ts | head -3");
+out.owner = sh("ls -l /opt/andsv/services/api/src/crypto.ts");
+// Restart the service to pick up the new code.
+out.restart = sh("systemctl restart andsv-api 2>&1; sleep 3; systemctl is-active andsv-api");
+out.health = sh("curl -s -m 10 http://127.0.0.1:4000/health 2>/dev/null || curl -s -m 10 https://d1yiq28wlvp26a.cloudfront.net/health 2>/dev/null || echo 'health check n/a'");
+console.log("EC2_DEPLOY " + JSON.stringify(out, null, 1));
 
 EOF_NODE_7F3A
 B64=$(base64 -w0 /tmp/aws_copy.js)
