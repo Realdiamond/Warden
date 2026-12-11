@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "EC2_DUALKEY {\n \"fetch\": \"* branch            andsv      -> FETCH_HEAD\\n   ec474c4..1a82da2  andsv      -> origin/andsv\",\n \"checkout\": \"\",\n \"verifyCode\": \"16:const KEY_CF = config.encryptionKeyHexCf\\n68:    if (KEY_CF && e instanceof Error && e.message !== \\\"malformed ciphertext\\\") {\\n69:      return tryDecryptWithKey(blob, KEY_CF) as T;\\n34:  encryptionKeyHexCf: encryptionKeyCf(),\",\n \"keyPresent\": \"0\",\n \"restart\": \"active\",\n \"health\": \"{\\\"ok\\\":true}\"\n}\n"
+    "Output": "CHECK_CFKEY {\n \"varNames\": \"ANDSV_DB=\\nANDSV_ENCRYPTION_KEY=\\nANDSV_JWT_SECRET=\\nHOST=\\nPORT=\",\n \"cfLines\": \"---\\n1\",\n \"envLines\": \"5 /etc/andsv.env\"\n}\n"
 }
