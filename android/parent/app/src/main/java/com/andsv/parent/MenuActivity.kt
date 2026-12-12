@@ -199,7 +199,7 @@ class MenuActivity : AppCompatActivity() {
                         detail.id,
                         detail.pairedAt ?: getString(R.string.never_seen),
                         detail.lastSeenAt ?: getString(R.string.never_seen),
-                        BuildConfig.VERSION_NAME,
+                        appVersion(),
                     ),
                 )
                 setInfo("blocked", blocked)
@@ -295,6 +295,12 @@ class MenuActivity : AppCompatActivity() {
         store.signOut()
         startActivity(Intent(this, LoginActivity::class.java))
         finish()
+    }
+
+    private fun appVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    } catch (e: Exception) {
+        "?"
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
