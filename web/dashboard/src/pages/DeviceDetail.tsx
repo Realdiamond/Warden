@@ -89,6 +89,21 @@ import {
   shortTime,
 } from "../lib/format.ts";
 
+// The app picker value for "every app at once". The server pages come
+// newest-first across all apps and are merged into one list, so loading and
+// searching every app together costs nothing extra — the data is already
+// fetched. "all" is not a real app package, so it must never be passed to
+// loadHistoryPages as an app filter (that takes null for "no filter").
+const ALL_APPS = "all";
+const loadAppArg = (app: string | null): string | null => (app === ALL_APPS ? null : app);
+// Friendly names for the picker value: "All apps" for the pseudo-app, the
+// app's friendly name otherwise, "" when no app is chosen — so load notes
+// can omit the app word instead of printing "All apps messages".
+const appDisplay = (app: string | null): string =>
+  app === ALL_APPS ? "All apps" : app ? appName(app) : "";
+const appWord = (app: string | null): string =>
+  app && app !== ALL_APPS ? `${appName(app)} ` : "";
+
 /* ---------------------------------------------------------------- data shaping */
 
 interface UsageRow {
@@ -730,8 +745,17 @@ export function DeviceDetail() {
   const cursorRef = useRef<{ after: string | null; afterId: string | null }>({ after: null, afterId: null });
   const bootedRef = useRef(false);
   const seedOkRef = useRef(false);
-  const [chatApp, setChatApp] = useState<string | null>(null);
-  const [chatListSearch, setChatListSearch] = useState("");
+  // The chosen app and the list search word live in the URL too (?app= and
+  // ?q=, like the tab and the open conversation already do), so a reload
+  // comes back to the same app with the same word typed — instead of
+  // silently flipping to whichever app was most recently active and
+  // searching that one instead.
+  const [chatApp, setChatApp] = useState<string | null>(() => new URLSearchParams(window.location.search).get("app"));
+  const [chatListSearch, setChatListSearch] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
+  // The list search word, remembered separately for each app: switching
+  // from WhatsApp to TikTok must not throw the WhatsApp word away, and
+  // switching back must bring it back — the word is what finds the chat.
+  const chatSearchByAppRef = useRef<Record<string, string>>({});
   // Search inside the open chat: filters that conversation's loaded messages
   // to just the ones containing the word, with a match count.
   const [threadSearch, setThreadSearch] = useState("");
@@ -766,6 +790,22 @@ export function DeviceDetail() {
       }),
     [setSearchParams],
   );
+  // Write the chosen app and the list search back into the URL (replace,
+  // so typing never grows the history), so a reload restores them.
+  useEffect(() => {
+    setSearchParams((prev) => {
+      if (chatApp) prev.set("app", chatApp);
+      else prev.delete("app");
+      return prev;
+    }, { replace: true });
+  }, [chatApp, setSearchParams]);
+  useEffect(() => {
+    setSearchParams((prev) => {
+      if (chatListSearch) prev.set("q", chatListSearch);
+      else prev.delete("q");
+      return prev;
+    }, { replace: true });
+  }, [chatListSearch, setSearchParams]);
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [relinkBusy, setRelinkBusy] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -975,7 +1015,7 @@ export function DeviceDetail() {
     setHistDone({ chat: false, notification: false });
     (async () => {
       for (const source of ["chat", "notification"] as const) {
-        const { cursor, done } = await loadHistoryPages(source, null, INITIAL_HISTORY_PAGES, filterSinceMs, activeApp);
+        const { cursor, done } = await loadHistoryPages(source, null, INITIAL_HISTORY_PAGES, filterSinceMs, loadAppArg(activeApp));
         if (cancelled) return;
         setHistCursor((prev) => ({ ...prev, [source]: cursor }));
         setHistDone((prev) => ({ ...prev, [source]: done }));
@@ -1489,17 +1529,33 @@ export function DeviceDetail() {
     }
     return [...latest.entries()].sort((a, b) => b[1] - a[1]).map(([app]) => app);
   }, [conversations, notifMsgs]);
-  const activeApp = chatApp && chatApps.includes(chatApp) ? chatApp : chatApps[0] ?? null;
+  const activeApp =
+    chatApp === ALL_APPS ? ALL_APPS : chatApp && chatApps.includes(chatApp) ? chatApp : chatApps[0] ?? null;
   const appConvs = useMemo(
-    () => conversations.filter((c) => c.app === activeApp),
+    () => (activeApp === ALL_APPS ? conversations : conversations.filter((c) => c.app === activeApp)),
     [conversations, activeApp],
   );
   // Does the chosen app have alerts (notifications)? If it has no on-screen chats, we point the
-  // parent to the Alerts tab instead of showing a bare "nothing here".
+  // parent to the Alerts tab instead of showing a bare "nothing here". "All apps" never
+  // takes this shortcut — with no chats at all there is nothing to point at.
   const activeAppHasAlerts = useMemo(
-    () => !!activeApp && notifMsgs.some((m) => m.payload.app === activeApp),
+    () => !!activeApp && activeApp !== ALL_APPS && notifMsgs.some((m) => m.payload.app === activeApp),
     [notifMsgs, activeApp],
   );
+  // Type in the list search, and remember the word under the app it was
+  // typed for, so it is still there when the parent comes back to this app.
+  const setListSearch = useCallback((v: string) => {
+    setChatListSearch(v);
+    if (activeApp) chatSearchByAppRef.current[activeApp] = v;
+  }, [activeApp]);
+  // Switch apps without losing the search: save this app's word, open the
+  // other app, and restore the word typed there (if any) — never blank it.
+  const switchChatApp = useCallback((next: string) => {
+    if (activeApp) chatSearchByAppRef.current[activeApp] = chatListSearch;
+    setChatApp(next);
+    setSelectedConv(null);
+    setChatListSearch(chatSearchByAppRef.current[next] ?? "");
+  }, [activeApp, chatListSearch, setSelectedConv]);
   const openConv = selectedConv ? conversations.find((c) => c.key === selectedConv) ?? null : null;
   // When a conversation is opened (e.g. from the Today timeline), switch the app selector to match.
   useEffect(() => {
@@ -1573,7 +1629,7 @@ export function DeviceDetail() {
           histCursor[source],
           OLDER_HISTORY_PAGES,
           filterSinceMs,
-          activeApp,
+          loadAppArg(activeApp),
         );
         added += n;
         if (error) errored = true;
@@ -1582,7 +1638,7 @@ export function DeviceDetail() {
         setHistDone((prev) => ({ ...prev, [source]: done }));
       }
       setLastLoadAdded(added);
-      const appLabel = activeApp ? appName(activeApp) : null;
+      const appLabel = activeApp && activeApp !== ALL_APPS ? appName(activeApp) : null;
       if (errored) {
         setLoadMoreNote("Could not load more — check your connection and try again.");
       } else if (added > 0) {
@@ -1631,7 +1687,7 @@ export function DeviceDetail() {
     // Snapshot the filters this run loads for; the loop stops if they change.
     const startSinceMs = filterSinceMs;
     const startApp = activeApp;
-    const appLabel = startApp ? appName(startApp) : null;
+    const appLabel = startApp && startApp !== ALL_APPS ? appName(startApp) : null;
     autoCancelRef.current = false;
     autoRunningRef.current = true;
     setAutoLoading(true);
@@ -1669,7 +1725,7 @@ export function DeviceDetail() {
             cursors[source],
             OLDER_HISTORY_PAGES,
             startSinceMs,
-            startApp,
+            loadAppArg(startApp),
           );
           if (autoCancelRef.current) break;
           addedThisTap += n;
@@ -1745,12 +1801,14 @@ export function DeviceDetail() {
 
   // While searching, show every message in the opened conversation (ignore
   // the day filter) so a match from another day is visible when the parent
-  // opens it; otherwise the day filter applies as before. The in-chat search
-  // further filters to just the messages containing the word.
+  // opens it; otherwise the day filter applies as before. Either search
+  // lifts the day filter on its own — the in-chat search must not depend
+  // on the list search happening to be active, or a word typed inside a
+  // chat finds nothing from an older day even though it is loaded.
   const threadQuery = threadSearch.trim().toLowerCase();
   const openMessages = openConv
     ? openConv.messages.filter((m) =>
-        (chatListSearch.trim() !== "" || onDay(m.at)) &&
+        (chatListSearch.trim() !== "" || threadQuery !== "" || onDay(m.at)) &&
         (threadQuery === "" || m.text.toLowerCase().includes(threadQuery)),
       )
     : [];
@@ -2344,12 +2402,9 @@ export function DeviceDetail() {
                         <select
                           value={activeApp ?? ""}
                           aria-label="Choose app"
-                          onChange={(e) => {
-                            setChatApp(e.target.value);
-                            setSelectedConv(null);
-                            setChatListSearch("");
-                          }}
+                          onChange={(e) => switchChatApp(e.target.value)}
                         >
+                          <option value={ALL_APPS}>All apps</option>
                           {chatApps.map((app) => (
                             <option key={app} value={app}>
                               {appName(app)}
@@ -2372,7 +2427,7 @@ export function DeviceDetail() {
                 /* Drilled into one conversation — its message thread. */
                 <div className="chat-thread-full" data-testid="chat-thread">
                   <div className="thread-head">
-                    <button className="thread-back" onClick={() => setSelectedConv(null)} aria-label={`Back to ${appName(activeApp ?? "")}`}>
+                    <button className="thread-back" onClick={() => setSelectedConv(null)} aria-label={`Back to ${appDisplay(activeApp)}`}>
                       <ArrowLeft size={18} />
                     </button>
                     <span className="conv-avatar sm" style={{ background: `hsl(${avatarHue(openConv.name)} 48% 40%)` }}>
@@ -2455,12 +2510,12 @@ export function DeviceDetail() {
                     <input
                       type="text"
                       aria-label="Search chats"
-                      placeholder={`Search names and messages in ${appName(activeApp ?? "")}…`}
+                      placeholder={`Search names and messages in ${appDisplay(activeApp)}…`}
                       value={chatListSearch}
-                      onChange={(e) => setChatListSearch(e.target.value)}
+                      onChange={(e) => setListSearch(e.target.value)}
                     />
                     {chatListSearch && (
-                      <button className="search-clear" onClick={() => setChatListSearch("")} aria-label="Clear search">
+                      <button className="search-clear" onClick={() => setListSearch("")} aria-label="Clear search">
                         <X size={14} />
                       </button>
                     )}
@@ -2483,7 +2538,7 @@ export function DeviceDetail() {
                       hint={
                         effectiveDay === "all"
                           ? "Loads older messages for all chats at once — tap again to keep loading more."
-                          : `Loads older ${activeApp ? `${appName(activeApp)} ` : ""}messages from ${lowerFirst(dayLabel(effectiveDay))} onwards — tap again to keep loading more.`
+                          : `Loads older ${appWord(activeApp)}messages from ${lowerFirst(dayLabel(effectiveDay))} onwards — tap again to keep loading more.`
                       }
                     />
                   </div>
@@ -2494,7 +2549,7 @@ export function DeviceDetail() {
                       // The app has only alerts (no on-screen chat was ever read) — send them to Alerts.
                       <div className="panel-empty">
                         <p>
-                          No on-screen chats captured in <strong>{appName(activeApp ?? "")}</strong> — only
+                          No on-screen chats captured in <strong>{appDisplay(activeApp)}</strong> — only
                           notifications. Open a chat on the phone to capture its messages here.
                         </p>
                         <button className="link-btn" onClick={() => setTab("notifications")}>
@@ -2504,8 +2559,8 @@ export function DeviceDetail() {
                     ) : (
                       <p className="panel-empty">
                         {effectiveDay !== "all"
-                          ? `No chats in ${appName(activeApp ?? "")} ${lowerFirst(sinceDayLabel(effectiveDay))}. Try an earlier day or "All days".`
-                          : `No chats captured in ${appName(activeApp ?? "")} yet.`}
+                          ? `No chats in ${appDisplay(activeApp)} ${lowerFirst(sinceDayLabel(effectiveDay))}. Try an earlier day or "All days".`
+                          : `No chats captured in ${appDisplay(activeApp)} yet.`}
                       </p>
                     )
                   ) : (
