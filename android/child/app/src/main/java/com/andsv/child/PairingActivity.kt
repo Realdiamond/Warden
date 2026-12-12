@@ -17,7 +17,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.andsv.child.databinding.ActivityPairingBinding
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 
 /**
@@ -45,6 +47,7 @@ class PairingActivity : AppCompatActivity() {
 
         showLastCrashIfAny()
         binding.errorLogButton.setOnClickListener { showErrorLog() }
+        binding.exportQueueButton.setOnClickListener { exportQueue() }
         // The main server comes from the owner-signed list and cannot be edited
         // on this phone; the field only shows where pairing will connect.
         binding.baseUrl.setText(store.mainDestination().baseUrl)
@@ -137,6 +140,9 @@ class PairingActivity : AppCompatActivity() {
         } else {
             binding.screenShareButton.visibility = View.GONE
         }
+
+        // Export the waiting-message queues to Downloads (copy only — uploading keeps going).
+        binding.exportQueueButton.visibility = if (paired) View.VISIBLE else View.GONE
 
         val dpm = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val admin = ComponentName(this, AndsvAdminReceiver::class.java)
@@ -304,6 +310,37 @@ class PairingActivity : AppCompatActivity() {
         if (store.crashSeen) return
         store.crashSeen = true
         showCrashDialog(trace)
+    }
+
+    /**
+     * Copy every server queue to Downloads (e.g. andsv-outbox-cloudflare-2026-12-12.db) so the
+     * waiting messages can be read from the phone later. Copy only: nothing is deleted or
+     * cleared, and uploading keeps going exactly as before.
+     */
+    private fun exportQueue() {
+        binding.exportQueueButton.isEnabled = false
+        setStatus(getString(R.string.export_queue_running), StatusTone.NEUTRAL)
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val results = OutboxExport.exportAll(this@PairingActivity)
+                val saved = results.joinToString(", ") { "${it.fileName} (${it.events} events)" }
+                withContext(Dispatchers.Main) {
+                    setStatus(getString(R.string.export_queue_done, saved), StatusTone.OK)
+                    Toast.makeText(
+                        this@PairingActivity,
+                        getString(R.string.export_queue_done, saved),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    Diag.log(this@PairingActivity, "export", "saved $saved")
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    setStatus(getString(R.string.export_queue_failed, e.message ?: "unknown"), StatusTone.DANGER)
+                }
+            } finally {
+                withContext(Dispatchers.Main) { binding.exportQueueButton.isEnabled = true }
+            }
+        }
     }
 
     /** The "View last error log" button — show the last saved crash, or say there is none. */

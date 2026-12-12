@@ -92,6 +92,19 @@ class Outbox private constructor(context: Context, dbName: String) :
             if (it.moveToFirst()) it.getInt(0) else 0
         }
 
+    /**
+     * Copy-only snapshot of this queue's database file into [out]. Nothing is
+     * deleted or cleared — the queue keeps uploading exactly as before.
+     * Holding this instance lock means no enqueue/delete can interleave, and
+     * the journal mode is the default (delete), so the file is consistent
+     * once the lock is held. Used by the on-device queue export.
+     */
+    @Synchronized
+    fun copyTo(out: java.io.OutputStream) {
+        val file = java.io.File(readableDatabase.path)
+        java.io.FileInputStream(file).use { it.copyTo(out) }
+    }
+
     companion object {
         private val instances = HashMap<String, Outbox>()
 
