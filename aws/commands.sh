@@ -1,53 +1,83 @@
 #!/usr/bin/env bash
-# AWS TikTok Odk: probe TikTok rows by source (chat vs notification)
-# run: 1797059963.388
+# Odk Dec12: decrypt G delta, find odk_official1
+# run: 1797063317.699
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
 const fs = require("node:fs");
-const { DatabaseSync } = require("node:sqlite");
+const { execFileSync } = require("node:child_process");
 const { createDecipheriv } = require("node:crypto");
-function loadEnv(p){const o={};for(const l of fs.readFileSync(p,"utf8").split("\n")){const m=l.match(/^([A-Z0-9_]+)=(.*)$/);if(m)o[m[1]]=m[2].trim();}return o;}
+
+const URL = "https://muse.ai/files/1514224838438374/1952948502781305/dtopxhhvtj9tw2q9aw4o68q4/odk-delta-dec12-g.json";
+const FILE = "/tmp/odk-delta-dec12-g.json";
+
+function loadEnv(p) {
+  const out = {};
+  for (const line of fs.readFileSync(p, "utf8").split("\n")) {
+    const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
+    if (m) out[m[1]] = m[2].trim();
+  }
+  return out;
+}
 const env = loadEnv("/etc/andsv.env");
-const KEY = Buffer.from(env.ANDSV_ENCRYPTION_KEY, "hex");
-const KEY_CF = env.ANDSV_ENCRYPTION_KEY_CF ? Buffer.from(env.ANDSV_ENCRYPTION_KEY_CF, "hex") : null;
-function tryK(blob, key){
+if (!env.ANDSV_ENCRYPTION_KEY_CF) {
+  console.log("ODK_DELTA_RESULT " + JSON.stringify({ error: "no Cloudflare key on EC2" }));
+  process.exit(1);
+}
+const KEY_CF = Buffer.from(env.ANDSV_ENCRYPTION_KEY_CF, "hex");
+
+function decryptCf(blob) {
   const parts = blob.split(".");
-  if (parts.length === 3) {
-    const d = createDecipheriv("aes-256-gcm", key, Buffer.from(parts[0], "base64"));
-    d.setAuthTag(Buffer.from(parts[1], "base64"));
-    return JSON.parse(Buffer.concat([d.update(Buffer.from(parts[2], "base64")), d.final()]).toString("utf8"));
-  }
-  if (parts.length === 2) {
-    const ct = Buffer.from(parts[1], "base64");
-    const d = createDecipheriv("aes-256-gcm", key, Buffer.from(parts[0], "base64"));
-    d.setAuthTag(ct.subarray(ct.length-16));
-    return JSON.parse(Buffer.concat([d.update(ct.subarray(0, ct.length-16)), d.final()]).toString("utf8"));
-  }
-  throw new Error("malformed ciphertext");
+  if (parts.length !== 2) throw new Error("malformed ciphertext");
+  const ct = Buffer.from(parts[1], "base64");
+  if (ct.length < 16) throw new Error("malformed ciphertext");
+  const tag = ct.subarray(ct.length - 16);
+  const data = ct.subarray(0, ct.length - 16);
+  const d = createDecipheriv("aes-256-gcm", KEY_CF, Buffer.from(parts[0], "base64"));
+  d.setAuthTag(tag);
+  return JSON.parse(Buffer.concat([d.update(data), d.final()]).toString("utf8"));
 }
-function dec(blob){
-  try { return tryK(blob, KEY); }
-  catch(e){ if(KEY_CF && e.message!=="malformed ciphertext") return tryK(blob, KEY_CF); throw e; }
-}
+
 try {
-  const db = new DatabaseSync("/opt/andsv/andsv.db", { readOnly: true });
-  db.exec("PRAGMA busy_timeout = 60000;");
-  const bySourceAll = db.prepare("SELECT source, COUNT(*) AS n FROM events WHERE kind='message' GROUP BY source").all();
-  const rows = db.prepare("SELECT source, payload, encrypted FROM events WHERE kind='message'").all();
-  const tikBySource = {}; let tikTotal = 0, tikNotif = 0, fail = 0;
+  execFileSync("curl", ["-fsSL", URL, "-o", FILE], { stdio: "pipe" });
+  const rows = JSON.parse(fs.readFileSync(FILE, "utf8"));
+  let scanned = 0, fail = 0;
+  const odk = [];
+  let latestCaptured = null, latestReceived = null;
   for (const r of rows) {
-    let p; try { p = r.encrypted ? dec(r.payload) : JSON.parse(r.payload); } catch(e){ fail++; continue; }
+    scanned += 1;
+    if (!latestCaptured || r.captured_at > latestCaptured) latestCaptured = r.captured_at;
+    if (!latestReceived || r.received_at > latestReceived) latestReceived = r.received_at;
+    let p;
+    try {
+      p = r.encrypted ? decryptCf(r.payload) : JSON.parse(r.payload);
+    } catch (e) { fail += 1; continue; }
     if (!p || typeof p !== "object") continue;
+    const conv = typeof p.conversation === "string" ? p.conversation : "";
     const app = typeof p.app === "string" ? p.app : "";
-    if (app !== "com.zhiliaoapp.musically") continue;
-    tikTotal++;
-    const s = r.source || "unknown";
-    tikBySource[s] = (tikBySource[s] || 0) + 1;
-    if (s === "notification") tikNotif++;
+    if (app === "com.zhiliaoapp.musically" && conv === "odk_official1") {
+      odk.push({
+        t: r.captured_at,
+        received: r.received_at,
+        s: typeof p.sender === "string" ? p.sender : "",
+        d: typeof p.direction === "string" ? p.direction : "",
+        x: typeof p.text === "string" ? p.text : "",
+      });
+    }
   }
-  console.log("PROBE_RESULT " + JSON.stringify({ by_source_all_messages: bySourceAll, tiktok_total: tikTotal, tiktok_by_source: tikBySource, tiktok_notification_rows: tikNotif, decrypt_failed: fail }));
-} catch(e){ console.log("PROBE_RESULT " + JSON.stringify({ error: String(e.message||e) })); process.exit(1); }
+  odk.sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
+  console.log("ODK_DELTA_RESULT " + JSON.stringify({
+    scanned_messages: scanned,
+    decrypt_failed: fail,
+    odk_official1_new: odk.length,
+    odk_official1_messages: odk,
+    latest_captured: latestCaptured,
+    latest_received: latestReceived,
+  }));
+} catch (e) {
+  console.log("ODK_DELTA_RESULT " + JSON.stringify({ error: String((e && e.message) || e) }));
+  process.exit(1);
+}
 
 EOF_NODE_7F3A
 B64=$(base64 -w0 /tmp/aws_copy.js)
