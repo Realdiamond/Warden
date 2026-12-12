@@ -6,19 +6,34 @@ import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.andsv.parent.databinding.ActivityDeviceBinding
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
+/**
+ * Today tab for one device: what happened today, at a glance — messages and alerts
+ * saved on this phone today, calls from the server today, the latest activity, and
+ * the latest location. The other tabs (Chats, Alerts, Calls, Location) live in the
+ * bottom bar, the same sections as the web dashboard's device tabs.
+ */
 class DeviceActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityDeviceBinding
     private lateinit var store: Store
+    private lateinit var db: LocalDb
     private var latest: LocationEvent? = null
     private var deviceId: String = ""
     private var deviceName: String = ""
+    private var serverId: String = "cloudflare"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        db = LocalDb(this)
+        serverId = store.currentServerId
         binding = ActivityDeviceBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -30,6 +45,7 @@ class DeviceActivity : AppCompatActivity() {
         this.deviceId = deviceId
         deviceName = intent.getStringExtra("deviceName") ?: getString(R.string.app_name)
         binding.title.text = deviceName
+        binding.serverLine.text = store.currentServer.name
         binding.openChats.setOnClickListener {
             val intent = Intent(this, ChatsActivity::class.java)
             intent.putExtra("deviceId", this.deviceId)
@@ -46,7 +62,13 @@ class DeviceActivity : AppCompatActivity() {
                 startActivity(Intent(Intent.ACTION_VIEW, uri))
             }
         }
+        DeviceNav.bind(binding.bottomNav.root, this, DeviceNav.Tab.TODAY, deviceId, deviceName)
         load(deviceId)
+    }
+
+    override fun onDestroy() {
+        db.close()
+        super.onDestroy()
     }
 
     private fun load(deviceId: String) {
@@ -58,37 +80,54 @@ class DeviceActivity : AppCompatActivity() {
             val msgs = api.messages(deviceId, 100)
             val calls = api.calls(deviceId, 100)
 
-            binding.status.text = ""
-
-            binding.messages.text = if (msgs.isEmpty()) {
-                getString(R.string.none)
-            } else {
-                msgs.joinToString("\n\n") { m ->
-                    val tag = if (m.source == "chat") " · on-screen" else ""
-                    "${m.sender ?: "Unknown"} · ${appLabel(m.app)}$tag\n${m.text}"
-                }
+            val todayStart = DateTimeFormatter.ISO_INSTANT.format(
+                LocalDate.now(ZoneId.systemDefault()).atStartOfDay(ZoneId.systemDefault()).toInstant(),
+            )
+            val chatsToday: Long
+            val alertsToday: Long
+            val savedChats: Long
+            val savedAlerts: Long
+            val savedMb: Double
+            withContext(Dispatchers.IO) {
+                chatsToday = db.countSince(serverId, deviceId, "message", "chat", todayStart)
+                alertsToday = db.countSince(serverId, deviceId, "message", "notification", todayStart)
+                savedChats = db.countEvents(serverId, deviceId, "message", "chat")
+                savedAlerts = db.countEvents(serverId, deviceId, "message", "notification")
+                savedMb = db.storedBytes(this@DeviceActivity) / 1_048_576.0
             }
+            val callsToday = calls.count { it.capturedAt >= todayStart }
 
-            binding.calls.text = if (calls.isEmpty()) {
-                getString(R.string.none)
-            } else {
-                calls.joinToString("\n") { c ->
-                    "${c.direction}  ${c.number ?: "Unknown"}  ${c.durationSec}s"
-                }
+            binding.status.text = ""
+            binding.chatsToday.text = chatsToday.toString()
+            binding.alertsToday.text = alertsToday.toString()
+            binding.callsToday.text = callsToday.toString()
+            binding.savedValue.text = getString(
+                R.string.saved_today_value, savedChats + savedAlerts, savedMb,
+            )
+
+            val latestMsg = msgs.firstOrNull()
+            val latestCall = calls.firstOrNull()
+            binding.latest.text = when {
+                latestMsg == null && latestCall == null -> getString(R.string.no_activity_yet)
+                else -> listOfNotNull(
+                    latestMsg?.let {
+                        "${it.sender ?: "Unknown"} · ${appLabel(it.app)}\n${it.text}"
+                    },
+                    latestCall?.let {
+                        "${getString(R.string.latest_call)}: ${it.number ?: "Unknown"} · ${it.durationSec}s"
+                    },
+                ).joinToString("\n\n")
             }
 
             latest = events.firstOrNull()
             val first = events.firstOrNull()
             if (first == null) {
-                binding.latest.text = getString(R.string.no_location)
-                binding.history.text = getString(R.string.none)
+                binding.latestLocation.text = getString(R.string.no_location)
                 binding.openMap.isEnabled = false
             } else {
-                binding.latest.text = getString(R.string.latest_fmt, first.lat, first.lon, first.capturedAt)
+                binding.latestLocation.text =
+                    getString(R.string.latest_fmt, first.lat, first.lon, first.capturedAt)
                 binding.openMap.isEnabled = true
-                binding.history.text = events.joinToString("\n") {
-                    "${it.capturedAt} — ${"%.5f".format(it.lat)}, ${"%.5f".format(it.lon)}"
-                }
             }
         }
     }

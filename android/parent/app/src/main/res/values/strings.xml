@@ -65,6 +65,44 @@
     <string name="location_label">Location</string>
     <string name="none">Nothing yet.</string>
 
+    <!-- Device tabs: the same sections as the web dashboard, in the bottom bar -->
+    <string name="tab_today">Today</string>
+    <string name="tab_chats">Chats</string>
+    <string name="tab_alerts">Alerts</string>
+    <string name="tab_calls">Calls</string>
+    <string name="tab_location">Location</string>
+
+    <!-- Today tab -->
+    <string name="messages_today">Messages today</string>
+    <string name="alerts_today">Alerts today</string>
+    <string name="calls_today">Calls today</string>
+    <string name="saved_on_phone_label">Saved on this phone</string>
+    <string name="saved_today_value">%1$d · %2$.1f MB</string>
+    <string name="latest_activity">Latest activity</string>
+    <string name="latest_call">Latest call</string>
+    <string name="no_activity_yet">Nothing yet today. Open Chats or Alerts and tap “Load all” to load from the server.</string>
+
+    <!-- Alerts tab -->
+    <string name="alerts_title">Alerts</string>
+    <string name="search_alerts_hint">Search alerts…</string>
+    <string name="load_more_alerts">Load more alerts</string>
+    <string name="load_all_alerts">Load all alerts</string>
+    <string name="no_alerts_saved">Nothing saved on this phone yet. Tap “Load all alerts” to load from the server.</string>
+    <string name="alerts_saved">Saved on this phone: %1$d alerts · %2$.1f MB</string>
+
+    <!-- Calls tab -->
+    <string name="calls_title">Calls</string>
+    <string name="no_calls">No calls yet.</string>
+    <string name="calls_summary">%1$d calls · %2$d incoming · %3$d outgoing · %4$d min total</string>
+    <string name="incoming">Incoming</string>
+    <string name="outgoing">Outgoing</string>
+
+    <!-- Location tab -->
+    <string name="location_title">Location</string>
+    <string name="latest_location">Latest location</string>
+    <string name="no_locations">No locations yet.</string>
+    <string name="locations_count">%1$d locations</string>
+
     <string name="pin_title_set">Set a 4-digit PIN</string>
     <string name="pin_title_unlock">Enter your PIN</string>
     <string name="pin_title_change">Change PIN</string>

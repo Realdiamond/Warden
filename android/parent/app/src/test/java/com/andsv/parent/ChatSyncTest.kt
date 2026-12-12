@@ -161,4 +161,31 @@ class ChatSyncTest {
         assertTrue(state != null && !state.done)
         assertEquals("2026-12-10T10:00:00Z", state!!.nextBefore)
     }
+
+    @Test
+    fun notificationSyncKeepsSeparateStateFromChat() = runBlocking {
+        val chatSync = ChatSync(
+            fetchPage = { _, _ -> page(listOf(item("c1")), null, null) },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        val alertSync = ChatSync(
+            fetchPage = { _, _ ->
+                page(listOf(item("a1").copy(source = "notification")), null, null)
+            },
+            db = db, server = "aws", deviceId = "device-g", source = "notification",
+        )
+        chatSync.loadAll(dayStart = null)
+        alertSync.loadAll(dayStart = null)
+        assertEquals(1L, db.countEvents("aws", "device-g", "message", "chat"))
+        assertEquals(1L, db.countEvents("aws", "device-g", "message", "notification"))
+        assertEquals(2L, db.countEvents("aws", "device-g", "message"))
+        // The Chats list still shows only the chat; the Alerts feed only the alert.
+        assertEquals(1, db.conversations("aws", "device-g", null, null, null).size)
+        val alerts = db.alertMessages("aws", "device-g", null, null)
+        assertEquals(1, alerts.size)
+        assertEquals("a1", alerts[0].id)
+        // Each sync has its own saved cursor.
+        assertTrue(db.getSyncState("aws", "device-g", "message", "chat")!!.done)
+        assertTrue(db.getSyncState("aws", "device-g", "message", "notification")!!.done)
+    }
 }

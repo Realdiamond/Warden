@@ -180,7 +180,12 @@ class LocalDb(context: Context) :
         }
     }
 
-    fun countEvents(server: String, deviceId: String, kind: String? = null): Long {
+    fun countEvents(
+        server: String,
+        deviceId: String,
+        kind: String? = null,
+        source: String? = null,
+    ): Long {
         val db = readableDatabase
         val where = StringBuilder("server = ? AND device_id = ?")
         val args = mutableListOf(server, deviceId)
@@ -188,7 +193,29 @@ class LocalDb(context: Context) :
             where.append(" AND kind = ?")
             args.add(kind)
         }
+        if (source != null) {
+            where.append(" AND source = ?")
+            args.add(source)
+        }
         db.rawQuery("SELECT COUNT(*) FROM events WHERE $where", args.toTypedArray()).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else 0L
+        }
+    }
+
+    /** Events of one kind + source captured at or after [dayStart] (an ISO instant). */
+    fun countSince(
+        server: String,
+        deviceId: String,
+        kind: String,
+        source: String,
+        dayStart: String,
+    ): Long {
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT COUNT(*) FROM events WHERE server = ? AND device_id = ? " +
+                "AND kind = ? AND source = ? AND captured_at >= ?",
+            arrayOf(server, deviceId, kind, source, dayStart),
+        ).use { c ->
             return if (c.moveToFirst()) c.getLong(0) else 0L
         }
     }
@@ -296,6 +323,50 @@ class LocalDb(context: Context) :
             where.append(" AND captured_at >= ?")
             args.add(dayStart)
         }
+        if (trimmed.isNotEmpty()) {
+            val match = matchClause(trimmed, args, "events")
+            if (match != null) where.append(" AND ($match)")
+        }
+        if (before != null) {
+            val parts = before.split("|", limit = 2)
+            if (parts.size == 2) {
+                where.append(" AND (captured_at < ? OR (captured_at = ? AND id < ?))")
+                args.add(parts[0])
+                args.add(parts[0])
+                args.add(parts[1])
+            }
+        }
+        val sql = "SELECT * FROM events WHERE $where " +
+            "ORDER BY captured_at DESC, id DESC LIMIT ?"
+        args.add(limit.toString())
+        val out = mutableListOf<StoredEvent>()
+        db.rawQuery(sql, args.toTypedArray()).use { c ->
+            while (c.moveToNext()) out.add(rowToEvent(c))
+        }
+        return out
+    }
+
+    /**
+     * Notification messages (alerts), newest first, paged by captured time — the Alerts tab
+     * feed. Unlike [messages], alerts are a flat feed, not grouped into conversations, and
+     * they live in the same table as chats but under source = 'notification', so the two
+     * never mix. [query] searches sender/app/text; [before] is "captured_at|id" of the
+     * oldest row shown, for paging further back.
+     */
+    fun alertMessages(
+        server: String,
+        deviceId: String,
+        query: String?,
+        before: String?,
+        limit: Int = 500,
+    ): List<StoredEvent> {
+        val db = readableDatabase
+        val args = mutableListOf<String>()
+        val where = StringBuilder(
+            "server = ? AND device_id = ? AND kind = 'message' AND source = 'notification'",
+        )
+        args.addAll(listOf(server, deviceId))
+        val trimmed = query?.trim().orEmpty()
         if (trimmed.isNotEmpty()) {
             val match = matchClause(trimmed, args, "events")
             if (match != null) where.append(" AND ($match)")

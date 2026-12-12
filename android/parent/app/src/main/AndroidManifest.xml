@@ -40,6 +40,18 @@
             android:exported="false" />
 
         <activity
+            android:name=".AlertsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".CallsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".LocationActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ThreadActivity"
             android:exported="false" />
 

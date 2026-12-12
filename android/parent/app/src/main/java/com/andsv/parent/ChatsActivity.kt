@@ -127,6 +127,10 @@ class ChatsActivity : AppCompatActivity() {
         binding.stopLoading.setOnClickListener { stopLoading() }
         binding.syncNew.setOnClickListener { syncNew() }
         binding.eraseSaved.setOnClickListener { askErase() }
+        DeviceNav.bind(
+            binding.bottomNav.root, this, DeviceNav.Tab.CHATS,
+            deviceId, binding.title.text.toString(),
+        )
 
         refreshAppSpinner()
         restoreSearchWord()
@@ -207,7 +211,7 @@ class ChatsActivity : AppCompatActivity() {
 
     private fun refreshSavedLine() {
         lifecycleScope.launch(Dispatchers.IO) {
-            val count = db.countEvents(serverId, deviceId, "message")
+            val count = db.countEvents(serverId, deviceId, "message", "chat")
             val mb = db.storedBytes(this@ChatsActivity) / 1_048_576.0
             withContext(Dispatchers.Main) {
                 binding.savedLine.text = getString(R.string.saved_on_phone, count, mb)

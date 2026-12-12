@@ -24,12 +24,13 @@ class LocalDbTest {
         capturedAt: String = "2026-12-10T16:51:46Z",
         deviceId: String = "device-g",
         server: String = "aws",
+        source: String = "chat",
     ) = LocalDb.StoredEvent(
         server = server,
         deviceId = deviceId,
         id = id,
         kind = "message",
-        source = "chat",
+        source = source,
         app = app,
         conversation = conversation,
         sender = sender,
@@ -175,8 +176,7 @@ class LocalDbTest {
     }
 
     @Test
-    fun messagesPageNewestFirstAndOlder() {
-        db.upsertEvents(
+    fun messagesPageNewestFirstAndOlder() {        db.upsertEvents(
             listOf(
                 event("1", capturedAt = "2026-12-10T10:00:00Z"),
                 event("2", capturedAt = "2026-12-10T11:00:00Z"),
@@ -193,5 +193,57 @@ class LocalDbTest {
             before = "${oldest.capturedAt}|${oldest.id}", limit = 2,
         )
         assertEquals(listOf("1"), page2.map { it.id })
+    }
+
+    @Test
+    fun countEventsRespectsSource() {
+        db.upsertEvents(
+            listOf(
+                event("1", source = "chat"),
+                event("2", source = "notification"),
+                event("3", source = "notification"),
+            ),
+        )
+        assertEquals(1L, db.countEvents("aws", "device-g", "message", "chat"))
+        assertEquals(2L, db.countEvents("aws", "device-g", "message", "notification"))
+        assertEquals(3L, db.countEvents("aws", "device-g", "message"))
+    }
+
+    @Test
+    fun countSinceCountsOnlyFromThatDay() {
+        db.upsertEvents(
+            listOf(
+                event("1", source = "chat", capturedAt = "2026-12-09T23:00:00Z"),
+                event("2", source = "chat", capturedAt = "2026-12-10T00:00:00Z"),
+                event("3", source = "chat", capturedAt = "2026-12-10T10:00:00Z"),
+            ),
+        )
+        assertEquals(2L, db.countSince("aws", "device-g", "message", "chat", "2026-12-10T00:00:00Z"))
+        assertEquals(
+            0L,
+            db.countSince("aws", "device-g", "message", "notification", "2026-12-10T00:00:00Z"),
+        )
+    }
+
+    @Test
+    fun alertMessagesReturnsOnlyNotificationsNewestFirst() {
+        db.upsertEvents(
+            listOf(
+                event("1", source = "chat", text = "chat hello", capturedAt = "2026-12-10T10:00:00Z"),
+                event("2", source = "notification", text = "alert one", capturedAt = "2026-12-10T11:00:00Z"),
+                event("3", source = "notification", text = "alert two", capturedAt = "2026-12-10T12:00:00Z"),
+            ),
+        )
+        val rows = db.alertMessages("aws", "device-g", null, null)
+        assertEquals(listOf("3", "2"), rows.map { it.id })
+        assertEquals(1, db.alertMessages("aws", "device-g", "alert one", null).size)
+        assertEquals(0, db.alertMessages("aws", "device-g", "chat hello", null).size)
+        val page1 = db.alertMessages("aws", "device-g", null, null, limit = 1)
+        assertEquals(listOf("3"), page1.map { it.id })
+        val oldest = page1.last()
+        val page2 = db.alertMessages(
+            "aws", "device-g", null, "${oldest.capturedAt}|${oldest.id}", limit = 1,
+        )
+        assertEquals(listOf("2"), page2.map { it.id })
     }
 }
