@@ -99,7 +99,7 @@ class LocationActivity : AppCompatActivity() {
             text = "%.5f, %.5f".format(event.lat, event.lon)
             setTextColor(ContextCompat.getColor(this@LocationActivity, R.color.faint))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTypeface(typeface, android.graphics.Typeface.MONOSPACE)
+            typeface = android.graphics.Typeface.MONOSPACE
         }
         row.addView(whenView)
         row.addView(whereView)
