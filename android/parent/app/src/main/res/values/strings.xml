@@ -42,7 +42,7 @@
     <string name="no_chats_loaded">Nothing saved on this phone yet. Tap “Load all messages” to load from the server.</string>
     <string name="saved_on_phone">Saved on this phone: %1$d messages · %2$.1f MB</string>
     <string name="erase_saved_copy">Erase saved copy</string>
-    <string name="erase_saved_confirm">Delete every message saved on this phone for this server and device? The server still has them — this only erases the phone's copy.</string>
+    <string name="erase_saved_confirm">Delete every message saved on this phone for this server and device? The server still has them — this only erases the phone\'s copy.</string>
     <string name="erase">Erase</string>
     <string name="cancel">Cancel</string>
     <string name="erased">Saved copy erased.</string>
