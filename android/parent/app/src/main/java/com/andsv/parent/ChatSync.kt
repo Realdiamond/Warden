@@ -85,7 +85,7 @@ class ChatSync(
                 db.upsertEvents(kept)
                 batches++
                 // Day bound: stop once a page reaches older than the chosen first day.
-                val oldest = page.events.minOfOrNull { parseOrNull(it.capturedAt) }
+                val oldest = page.events.mapNotNull { parseOrNull(it.capturedAt) }.minOrNull()
                 val pastDay = dayStart != null && oldest != null && oldest < dayStart
                 // The server sets nextBefore only when more rows exist, so a null cursor
                 // is the end of the list — a short page alone does not prove it.
