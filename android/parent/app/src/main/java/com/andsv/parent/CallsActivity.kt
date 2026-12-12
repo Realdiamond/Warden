@@ -37,11 +37,65 @@ class CallsActivity : AppCompatActivity() {
         binding.title.text = getString(R.string.calls_title)
         binding.serverLine.text =
             "${intent.getStringExtra("deviceName") ?: getString(R.string.app_name)} · ${store.currentServer.name}"
+        DeviceNav.bindMenuButton(
+            binding.menuButton, this, deviceId,
+            intent.getStringExtra("deviceName") ?: "",
+        )
         DeviceNav.bind(
             binding.bottomNav.root, this, DeviceNav.Tab.CALLS,
             deviceId, intent.getStringExtra("deviceName") ?: "",
         )
+        val dayAdapter = android.widget.ArrayAdapter(
+            this, android.R.layout.simple_spinner_item, dayOptions.map { it.first },
+        )
+        dayAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        binding.daySpinner.adapter = dayAdapter
+        binding.daySpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>, view: android.view.View?, position: Int, id: Long) {
+                if (!spinnerReady) return
+                dayIndex = position
+                renderCalls()
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>) = Unit
+        }
+        spinnerReady = true
         load()
+    }
+
+    private val dayOptions = listOf(
+        "All days" to null,
+        "Today" to 0,
+        "Yesterday" to 1,
+        "Last 7 days" to 7,
+    )
+    private var dayIndex = 0
+    private var spinnerReady = false
+    private var allCalls: List<CallItem> = emptyList()
+
+    private fun dayStartInstant(): java.time.Instant? {
+        val daysBack = dayOptions[dayIndex].second ?: return null
+        val zone = java.time.ZoneId.systemDefault()
+        return java.time.LocalDate.now(zone).minusDays(daysBack.toLong())
+            .atStartOfDay(zone).toInstant()
+    }
+
+    private fun renderCalls() {
+        val dayStart = dayStartInstant()
+        val shown = allCalls.filter { call ->
+            dayStart == null || (TimeFormat.parse(call.capturedAt)?.let { it >= dayStart } ?: true)
+        }
+        binding.list.removeAllViews()
+        if (shown.isEmpty()) {
+            binding.status.text = getString(R.string.no_calls)
+            return
+        }
+        val totalMin = shown.sumOf { it.durationSec } / 60
+        val incoming = shown.count { it.direction == "in" }
+        val outgoing = shown.count { it.direction == "out" }
+        binding.status.text = getString(
+            R.string.calls_summary, shown.size, incoming, outgoing, totalMin,
+        )
+        for (call in shown) binding.list.addView(callRow(call))
     }
 
     private fun load() {
@@ -49,18 +103,8 @@ class CallsActivity : AppCompatActivity() {
         binding.status.text = getString(R.string.loading)
         lifecycleScope.launch {
             val calls = Api(store.baseUrl, token).calls(deviceId, 200)
-            binding.list.removeAllViews()
-            if (calls.isEmpty()) {
-                binding.status.text = getString(R.string.no_calls)
-                return@launch
-            }
-            val totalMin = calls.sumOf { it.durationSec } / 60
-            val incoming = calls.count { it.direction == "in" }
-            val outgoing = calls.count { it.direction == "out" }
-            binding.status.text = getString(
-                R.string.calls_summary, calls.size, incoming, outgoing, totalMin,
-            )
-            for (call in calls) binding.list.addView(callRow(call))
+            allCalls = calls
+            renderCalls()
         }
     }
 
@@ -105,7 +149,7 @@ class CallsActivity : AppCompatActivity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         val metaView = TextView(this).apply {
-            text = "${formatDuration(call.durationSec)} · ${call.capturedAt}"
+            text = "${formatDuration(call.durationSec)} · ${TimeFormat.formatDayTime(call.capturedAt)}"
             setTextColor(ContextCompat.getColor(this@CallsActivity, R.color.faint))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         }

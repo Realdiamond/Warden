@@ -19,6 +19,11 @@ import kotlinx.coroutines.withContext
  * Watchlist, from the web dashboard: names, numbers and keywords to watch, and
  * everything that matched them. A term matches as a case-insensitive substring,
  * and numbers match on digits only — the same rule the server uses.
+ *
+ * The list works like the browser: an "All matches" row first, then one row
+ * per term. Tapping a row opens a new page with that search's results — the
+ * search runs against the server's database and the result is saved on the
+ * phone, so the page shows the saved copy at once and updates itself.
  */
 class WatchlistActivity : AppCompatActivity() {
 
@@ -26,14 +31,15 @@ class WatchlistActivity : AppCompatActivity() {
     private lateinit var store: Store
 
     private var deviceId: String = ""
+    private var deviceName: String = ""
     private var serverId: String = "cloudflare"
-    private var selectedTerm: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
         serverId = store.currentServerId
         deviceId = intent.getStringExtra("deviceId") ?: ""
+        deviceName = intent.getStringExtra("deviceName") ?: getString(R.string.app_name)
         if (deviceId.isEmpty()) {
             finish()
             return
@@ -41,8 +47,8 @@ class WatchlistActivity : AppCompatActivity() {
         binding = ActivityWatchlistBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.title.text = getString(R.string.watchlist_title)
-        binding.serverLine.text =
-            "${intent.getStringExtra("deviceName") ?: getString(R.string.app_name)} · ${store.currentServer.name}"
+        binding.serverLine.text = "$deviceName · ${store.currentServer.name}"
+        DeviceNav.bindMenuButton(binding.menuButton, this, deviceId, deviceName)
         binding.addTerm.setOnClickListener { addTerm() }
         load()
     }
@@ -52,14 +58,16 @@ class WatchlistActivity : AppCompatActivity() {
     private fun load() {
         lifecycleScope.launch(Dispatchers.IO) {
             val terms = api().watchTerms(deviceId)
-            val matches = selectedTerm?.let { api().watchMatches(deviceId, it) }
-            withContext(Dispatchers.Main) { render(terms, matches) }
+            withContext(Dispatchers.Main) { render(terms) }
         }
     }
 
-    private fun render(terms: List<WatchTerm>, matches: WatchMatches?) {
+    /** "All matches" first, like the browser, then one row per term. Tapping
+     * a row opens that search on its own page. */
+    private fun render(terms: List<WatchTerm>) {
         val content = binding.content
         content.removeAllViews()
+        content.addView(allRow())
         if (terms.isEmpty()) {
             content.addView(infoText(getString(R.string.no_terms)))
             return
@@ -67,19 +75,37 @@ class WatchlistActivity : AppCompatActivity() {
         for (term in terms) {
             content.addView(termRow(term))
         }
-        selectedTerm?.let { term ->
-            content.addView(sectionTitle(getString(R.string.watch_matches_for, term)))
-            val list = matches
-            if (list == null || list.groups.isEmpty()) {
-                content.addView(infoText(getString(R.string.no_matches)))
-            } else {
-                content.addView(infoText(getString(R.string.watch_total, list.totalMatches)))
-                for (group in list.groups) {
-                    content.addView(infoText("• ${group.title} — ${group.count}"))
-                    group.firstText?.let { content.addView(infoText("    $it")) }
-                }
-            }
+    }
+
+    private fun openResults(term: String?) {
+        val intent = Intent(this, WatchlistResultsActivity::class.java)
+        intent.putExtra("deviceId", deviceId)
+        intent.putExtra("deviceName", deviceName)
+        if (term != null) intent.putExtra("term", term)
+        startActivity(intent)
+    }
+
+    private fun allRow(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.card_bg)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+            setOnClickListener { openResults(null) }
         }
+        val name = TextView(this).apply {
+            text = getString(R.string.watch_all)
+            setTextColor(ContextCompat.getColor(this@WatchlistActivity, R.color.ink))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(name)
+        return row
     }
 
     private fun termRow(term: WatchTerm): LinearLayout {
@@ -92,6 +118,7 @@ class WatchlistActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(8) }
+            setOnClickListener { openResults(term.term) }
         }
         val name = TextView(this).apply {
             text = term.term
@@ -99,25 +126,16 @@ class WatchlistActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val view = Button(this).apply {
-            text = getString(R.string.view_matches)
-            setOnClickListener {
-                selectedTerm = term.term
-                load()
-            }
-        }
         val delete = Button(this).apply {
             text = getString(R.string.delete)
             setOnClickListener {
                 lifecycleScope.launch(Dispatchers.IO) {
                     api().deleteWatchTerm(deviceId, term.id)
-                    if (selectedTerm == term.term) selectedTerm = null
                     withContext(Dispatchers.Main) { load() }
                 }
             }
         }
         row.addView(name)
-        row.addView(view)
         row.addView(delete)
         return row
     }
@@ -138,14 +156,6 @@ class WatchlistActivity : AppCompatActivity() {
                 }
             }
         }
-    }
-
-    private fun sectionTitle(text: String): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(ContextCompat.getColor(this@WatchlistActivity, R.color.ink))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
-        setPadding(0, dp(18), 0, dp(6))
     }
 
     private fun infoText(text: String): TextView = TextView(this).apply {

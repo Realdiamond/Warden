@@ -38,6 +38,15 @@ class AlertsActivity : AppCompatActivity() {
     /** Alerts currently shown, so "Load older alerts" can append the next page. */
     private var shown: List<LocalDb.StoredEvent> = emptyList()
 
+    private val dayOptions = listOf(
+        "All days" to null,
+        "Today" to 0,
+        "Yesterday" to 1,
+        "Last 7 days" to 7,
+    )
+    private var dayIndex = 0
+    private var spinnerReady = false
+
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
     private var loadJob: Job? = null
@@ -79,10 +88,28 @@ class AlertsActivity : AppCompatActivity() {
         binding.loadAll.setOnClickListener { loadAll() }
         binding.stopLoading.setOnClickListener { stopLoading() }
         binding.loadOlder.setOnClickListener { loadOlder() }
+        DeviceNav.bindMenuButton(
+            binding.menuButton, this, deviceId,
+            intent.getStringExtra("deviceName") ?: "",
+        )
         DeviceNav.bind(
             binding.bottomNav.root, this, DeviceNav.Tab.ALERTS,
             deviceId, intent.getStringExtra("deviceName") ?: "",
         )
+        val dayAdapter = android.widget.ArrayAdapter(
+            this, android.R.layout.simple_spinner_item, dayOptions.map { it.first },
+        )
+        dayAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        binding.daySpinner.adapter = dayAdapter
+        binding.daySpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>, view: android.view.View?, position: Int, id: Long) {
+                if (!spinnerReady) return
+                dayIndex = position
+                refreshList()
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>) = Unit
+        }
+        spinnerReady = true
 
         refreshList()
         refreshSavedLine()
@@ -97,10 +124,18 @@ class AlertsActivity : AppCompatActivity() {
 
     private fun currentQuery(): String = binding.search.text?.toString() ?: ""
 
+    private fun dayStartIso(): String? {
+        val daysBack = dayOptions[dayIndex].second ?: return null
+        val zone = java.time.ZoneId.systemDefault()
+        val start = java.time.LocalDate.now(zone).minusDays(daysBack.toLong())
+            .atStartOfDay(zone).toInstant()
+        return java.time.format.DateTimeFormatter.ISO_INSTANT.format(start)
+    }
+
     private fun refreshList() {
         val query = currentQuery()
         lifecycleScope.launch(Dispatchers.IO) {
-            val rows = db.alertMessages(serverId, deviceId, query, null)
+            val rows = db.alertMessages(serverId, deviceId, query, null, dayStart = dayStartIso())
             withContext(Dispatchers.Main) {
                 shown = rows
                 adapter.update(rows)
@@ -116,7 +151,7 @@ class AlertsActivity : AppCompatActivity() {
         val before = "${last.capturedAt}|${last.id}"
         val query = currentQuery()
         lifecycleScope.launch(Dispatchers.IO) {
-            val rows = db.alertMessages(serverId, deviceId, query, before)
+            val rows = db.alertMessages(serverId, deviceId, query, before, dayStart = dayStartIso())
             withContext(Dispatchers.Main) {
                 shown = shown + rows
                 adapter.update(shown)

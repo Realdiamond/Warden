@@ -21,6 +21,8 @@ data class LocationEvent(
     val lon: Double,
     val accuracyM: Double?,
     val capturedAt: String,
+    /** Place name the phone recorded (e.g. "Oda Road, Akure"), if it knew one. */
+    val place: String?,
 )
 
 data class MessageItem(
@@ -60,6 +62,21 @@ data class WatchTerm(
     val createdAt: String?,
 )
 
+/** One watchlist match, with where it came from — the results page shows the
+ * text, the app and conversation it was found in, whether it was a chat, an
+ * alert or a call, and when it happened, like the web dashboard does. */
+data class WatchMatch(
+    val id: String,
+    val capturedAt: String,
+    val kind: String,
+    val term: String,
+    val source: String?,
+    val text: String?,
+    val number: String?,
+    val name: String?,
+    val app: String?,
+)
+
 data class WatchGroup(
     val key: String,
     val title: String,
@@ -67,6 +84,8 @@ data class WatchGroup(
     val count: Int,
     val firstText: String?,
     val firstCapturedAt: String?,
+    /** Every match in this group, newest first — the results page lists them. */
+    val matches: List<WatchMatch> = emptyList(),
 )
 
 data class WatchMatches(
@@ -215,6 +234,50 @@ class Api(private val baseUrl: String, private val token: String? = null) {
         )
     }
 
+    /**
+     * Raw event payloads of one kind, newest first, paged — the Media and App
+     * usage screens walk the whole history this way, so they load everything
+     * from the server instead of stopping after the first 500 rows. Returns
+     * (items, nextBefore, nextBeforeId); an empty page with a null cursor is
+     * the end of the list, and a failed request is an empty page with a null
+     * cursor too — callers must not mistake a failure for the end when they
+     * still have rows to show, so they keep the last good cursor and say the
+     * load failed instead.
+     */
+    suspend fun eventsRawPaged(
+        deviceId: String,
+        kind: String,
+        limit: Int = 500,
+        before: String? = null,
+        beforeId: String? = null,
+    ): Triple<List<JSONObject>, String?, String?> = withContext(Dispatchers.IO) {
+        val params = StringBuilder("kind=").append(URLEncoder.encode(kind, "UTF-8"))
+            .append("&limit=$limit")
+        if (before != null) params.append("&before=").append(URLEncoder.encode(before, "UTF-8"))
+        if (beforeId != null) params.append("&beforeId=").append(URLEncoder.encode(beforeId, "UTF-8"))
+        val path = "/v1/devices/" + URLEncoder.encode(deviceId, "UTF-8") + "/events?$params"
+        val (code, text) = request("GET", path, null)
+        if (code !in 200..299) return@withContext Triple(emptyList(), null, null)
+        try {
+            val root = JSONObject(text)
+            val arr = root.getJSONArray("events")
+            val items = (0 until arr.length()).mapNotNull { i ->
+                try {
+                    val o = arr.getJSONObject(i)
+                    val p = o.optJSONObject("payload") ?: JSONObject()
+                    p.put("capturedAt", o.optString("capturedAt", ""))
+                    p.put("eventId", o.optString("id", ""))
+                    p
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            Triple(items, root.optStringOrNull("nextBefore"), root.optStringOrNull("nextBeforeId"))
+        } catch (e: Exception) {
+            Triple(emptyList(), null, null)
+        }
+    }
+
     suspend fun locationEvents(deviceId: String, limit: Int = 100): List<LocationEvent> =
         withContext(Dispatchers.IO) {
             val path = "/v1/devices/" + URLEncoder.encode(deviceId, "UTF-8") + "/events?kind=location&limit=" + limit
@@ -229,6 +292,7 @@ class Api(private val baseUrl: String, private val token: String? = null) {
                     p.getDouble("lon"),
                     if (p.has("accuracyM")) p.getDouble("accuracyM") else null,
                     o.getString("capturedAt"),
+                    p.optStringOrNull("place"),
                 )
             }
         }
@@ -294,6 +358,56 @@ class Api(private val baseUrl: String, private val token: String? = null) {
         code in 200..299
     }
 
+    /**
+     * Save blocked apps and/or capture settings for a device (PUT /v1/devices/:id/rules).
+     * The server merges capture settings over the stored ones, so a setting the
+     * parent does not touch keeps its current value instead of resetting.
+     * False when the server refused it.
+     */
+    suspend fun updateRules(
+        deviceId: String,
+        blockedApps: List<String>? = null,
+        captureSettings: Map<String, Any>? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val path = "/v1/devices/" + URLEncoder.encode(deviceId, "UTF-8") + "/rules"
+        val body = JSONObject()
+        if (blockedApps != null) body.put("blockedApps", JSONArray(blockedApps))
+        if (captureSettings != null) {
+            val settings = JSONObject()
+            for ((k, v) in captureSettings) settings.put(k, v)
+            body.put("captureSettings", settings)
+        }
+        val (code, _) = request("PUT", path, body.toString())
+        code in 200..299
+    }
+
+    /** Download one media file's bytes (GET /v1/devices/:id/media/:mediaId). Null
+     * when the server refused it or the file is gone — the caller shows a note
+     * instead of crashing. */
+    suspend fun mediaBytes(deviceId: String, mediaId: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val path = "/v1/devices/" + URLEncoder.encode(deviceId, "UTF-8") +
+                "/media/" + URLEncoder.encode(mediaId, "UTF-8")
+            getBytes(path)
+        }
+
+    private fun getBytes(path: String): ByteArray? {
+        val connection = URL(baseUrl + path).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 60_000
+        if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
+        return try {
+            val code = connection.responseCode
+            if (code !in 200..299) null
+            else connection.inputStream.use { it.readBytes() }
+        } catch (e: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     /** Watch terms (names, numbers, keywords) for a device. Empty when unsupported. */
     suspend fun watchTerms(deviceId: String): List<WatchTerm> = withContext(Dispatchers.IO) {
         val path = "/v1/devices/" + URLEncoder.encode(deviceId, "UTF-8") + "/watch-terms"
@@ -333,35 +447,63 @@ class Api(private val baseUrl: String, private val token: String? = null) {
     }
 
     /** Everything matching the device's watch terms, grouped by chat / contact. */
-    suspend fun watchMatches(deviceId: String, term: String? = null): WatchMatches =
+    suspend fun watchMatches(deviceId: String, term: String? = null): WatchMatches {
+        val text = watchMatchesRaw(deviceId, term) ?: return WatchMatches(0, emptyList())
+        return parseWatchMatches(text)
+    }
+
+    /** The raw /watch-matches response, for saving on the phone — the results
+     * page shows the saved copy at once, then a fresh search replaces it. */
+    suspend fun watchMatchesRaw(deviceId: String, term: String? = null): String? =
         withContext(Dispatchers.IO) {
             val params = if (term.isNullOrBlank()) "" else "?term=" + URLEncoder.encode(term, "UTF-8")
             val path = "/v1/devices/" + URLEncoder.encode(deviceId, "UTF-8") + "/watch-matches$params"
             val (code, text) = request("GET", path, null)
-            if (code !in 200..299) return@withContext WatchMatches(0, emptyList())
-            try {
-                val root = JSONObject(text)
-                val total = root.optInt("totalMatches", 0)
-                val groups = root.optJSONArray("groups")?.let { arr ->
-                    (0 until arr.length()).map { i ->
-                        val g = arr.getJSONObject(i)
-                        WatchGroup(
-                            key = g.optString("key", ""),
-                            title = g.optString("title", "Unknown"),
-                            app = g.optString("app", ""),
-                            count = g.optInt("count", 0),
-                            firstText = g.optJSONArray("matches")?.optJSONObject(0)
-                                ?.optStringOrNull("text"),
-                            firstCapturedAt = g.optJSONArray("matches")?.optJSONObject(0)
-                                ?.optStringOrNull("capturedAt"),
-                        )
-                    }
-                } ?: emptyList()
-                WatchMatches(total, groups)
-            } catch (e: Exception) {
-                WatchMatches(0, emptyList())
-            }
+            if (code !in 200..299) null else text
         }
+
+    /** Parse a /watch-matches response. Pure, so the tests can check it exactly:
+     * every match in a group is kept, with its source, app and time, not just
+     * the first one — the results page lists them all. */
+    internal fun parseWatchMatches(text: String): WatchMatches {
+        return try {
+            val root = JSONObject(text)
+            val total = root.optInt("totalMatches", 0)
+            val groups = root.optJSONArray("groups")?.let { arr ->
+                (0 until arr.length()).map { i ->
+                    val g = arr.getJSONObject(i)
+                    val matches = g.optJSONArray("matches")?.let { mArr ->
+                        (0 until mArr.length()).mapNotNull { j ->
+                            val m = mArr.optJSONObject(j) ?: return@mapNotNull null
+                            WatchMatch(
+                                id = m.optString("id", ""),
+                                capturedAt = m.optString("capturedAt", ""),
+                                kind = m.optString("kind", ""),
+                                term = m.optString("term", ""),
+                                source = m.optStringOrNull("source"),
+                                text = m.optStringOrNull("text"),
+                                number = m.optStringOrNull("number"),
+                                name = m.optStringOrNull("name"),
+                                app = m.optStringOrNull("app"),
+                            )
+                        }
+                    } ?: emptyList()
+                    WatchGroup(
+                        key = g.optString("key", ""),
+                        title = g.optString("title", "Unknown"),
+                        app = g.optString("app", ""),
+                        count = g.optInt("count", matches.size),
+                        firstText = matches.firstOrNull()?.text,
+                        firstCapturedAt = matches.firstOrNull()?.capturedAt,
+                        matches = matches,
+                    )
+                }
+            } ?: emptyList()
+            WatchMatches(total, groups)
+        } catch (e: Exception) {
+            WatchMatches(0, emptyList())
+        }
+    }
 
     /** The device's safe zones (geofences). Empty when unsupported. */
     suspend fun geofences(deviceId: String): List<GeofenceZone> = withContext(Dispatchers.IO) {
@@ -395,6 +537,15 @@ class Api(private val baseUrl: String, private val token: String? = null) {
             val (code, _) = request("POST", path, body)
             if (code !in 200..299) return@withContext null
             GeofenceZone("", name, lat, lon, radiusM, null)
+        }
+
+    /** Remove a safe zone. False when the server refused it. */
+    suspend fun deleteGeofence(deviceId: String, zoneId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val path = "/v1/devices/" + URLEncoder.encode(deviceId, "UTF-8") + "/geofences/" +
+                URLEncoder.encode(zoneId, "UTF-8")
+            val (code, _) = request("DELETE", path, null)
+            code in 200..299
         }
 
     /** Raw event payloads of one kind, newest first — for Media and App usage, whose

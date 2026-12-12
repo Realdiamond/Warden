@@ -24,6 +24,9 @@ class AppLabelTest {
         assertEquals("TikTok", AppLabel.label("musically"))
         assertEquals("Android system", AppLabel.label("android"))
         assertEquals("WhatsApp", AppLabel.label("whatsapp"))
+        // "orca" is Messenger's package tail — it must never show as "Orca".
+        assertEquals("Messenger", AppLabel.label("orca"))
+        assertEquals("Messenger", AppLabel.label("com.facebook.orca"))
     }
 
     @Test

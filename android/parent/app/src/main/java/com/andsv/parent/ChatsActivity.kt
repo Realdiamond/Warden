@@ -130,6 +130,9 @@ class ChatsActivity : AppCompatActivity() {
         binding.loadMore.setOnClickListener { loadMore() }
         binding.loadAll.setOnClickListener { loadAll() }
         binding.stopLoading.setOnClickListener { stopLoading() }
+        DeviceNav.bindMenuButton(
+            binding.menuButton, this, deviceId, binding.title.text.toString(),
+        )
         DeviceNav.bind(
             binding.bottomNav.root, this, DeviceNav.Tab.CHATS,
             deviceId, binding.title.text.toString(),

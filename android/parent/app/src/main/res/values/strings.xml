@@ -186,4 +186,52 @@
 
     <!-- Alerts paging -->
     <string name="load_older_alerts">Load older alerts</string>
+
+    <!-- Media filters -->
+    <string name="media_type_label">Type</string>
+    <string name="load_all_media">Load all media</string>
+    <string name="load_more_media">Load more media</string>
+    <string name="media_loaded">%1$d files loaded.</string>
+
+    <!-- App usage -->
+    <string name="load_all_usage">Load all usage</string>
+    <string name="load_more_usage">Load more usage</string>
+    <string name="usage_loaded">%1$d usage reports loaded.</string>
+
+    <!-- Generic load progress (not tied to messages) -->
+    <string name="load_progress">Loaded %1$d more so far — %2$d batches.</string>
+
+    <!-- Location place names -->
+    <string name="location_no_place">Place unknown</string>
+
+    <!-- Watchlist results page -->
+    <string name="watch_all">All matches</string>
+    <string name="watch_where_chat">Chat</string>
+    <string name="watch_where_alert">Alert</string>
+    <string name="watch_where_call">Call</string>
+    <string name="watch_no_text">No text</string>
+    <string name="watch_saved_at">Saved on this phone: %1$s</string>
+    <string name="watch_updated">Updated from the server just now.</string>
+
+    <!-- Diagnostics page -->
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_filter_hint">Filter diagnostics…</string>
+    <string name="diag_device">Device</string>
+    <string name="diag_paired">Paired</string>
+    <string name="diag_last_seen">Last seen</string>
+    <string name="diag_app_version">App version</string>
+    <string name="diag_server">Server</string>
+    <string name="diag_saved_chats">Saved chats</string>
+    <string name="diag_saved_alerts">Saved alerts</string>
+    <string name="diag_chat_load">Chat load</string>
+    <string name="diag_alert_load">Alert load</string>
+    <string name="diag_done">Finished — end of the list</string>
+    <string name="diag_not_done">Not finished yet</string>
+
+    <!-- Capture settings page -->
+    <string name="capture_title">Capture settings</string>
+    <string name="capture_section">What the phone captures</string>
+    <string name="capture_max_mb">Largest media file (MB)</string>
+    <string name="save_settings">Save settings</string>
+    <string name="settings_saved">Settings saved.</string>
 </resources>

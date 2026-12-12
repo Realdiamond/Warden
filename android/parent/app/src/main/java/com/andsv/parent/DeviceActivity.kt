@@ -62,6 +62,7 @@ class DeviceActivity : AppCompatActivity() {
                 startActivity(Intent(Intent.ACTION_VIEW, uri))
             }
         }
+        DeviceNav.bindMenuButton(binding.menuButton, this, deviceId, deviceName)
         DeviceNav.bind(binding.bottomNav.root, this, DeviceNav.Tab.TODAY, deviceId, deviceName)
         load(deviceId)
     }
@@ -125,8 +126,12 @@ class DeviceActivity : AppCompatActivity() {
                 binding.latestLocation.text = getString(R.string.no_location)
                 binding.openMap.isEnabled = false
             } else {
-                binding.latestLocation.text =
-                    getString(R.string.latest_fmt, first.lat, first.lon, first.capturedAt)
+                val place = first.place?.takeIf { it.isNotBlank() }
+                binding.latestLocation.text = if (place != null) {
+                    "$place · ${TimeFormat.formatDayTime(first.capturedAt)}"
+                } else {
+                    getString(R.string.latest_fmt, first.lat, first.lon, TimeFormat.formatDayTime(first.capturedAt))
+                }
                 binding.openMap.isEnabled = true
             }
         }

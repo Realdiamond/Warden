@@ -58,7 +58,8 @@ class MenuActivity : AppCompatActivity() {
         setContentView(binding.root)
         binding.title.text = getString(R.string.menu_title)
         binding.serverLine.text = "$deviceName · ${store.currentServer.name}"
-        DeviceNav.bind(binding.bottomNav.root, this, DeviceNav.Tab.MENU, deviceId, deviceName)
+        binding.menuButton.setOnClickListener { finish() }
+        DeviceNav.bind(binding.bottomNav.root, this, null, deviceId, deviceName)
         buildMenu()
         refreshSavedLine()
         loadDeviceDetail()
@@ -90,10 +91,12 @@ class MenuActivity : AppCompatActivity() {
 
         section(content, getString(R.string.menu_diagnostics))
         infoRow(content, "detail", getString(R.string.loading))
-        section(content, getString(R.string.menu_blocked))
-        infoRow(content, "blocked", getString(R.string.loading))
-        section(content, getString(R.string.menu_capture))
-        infoRow(content, "capture", getString(R.string.loading))
+        rowButton(content, getString(R.string.diagnostics_title)) {
+            open(DiagnosticsActivity::class.java)
+        }
+        rowButton(content, getString(R.string.capture_title)) {
+            open(CaptureSettingsActivity::class.java)
+        }
 
         section(content, getString(R.string.menu_account))
         rowButton(content, getString(R.string.open_web_dashboard)) {
@@ -178,32 +181,20 @@ class MenuActivity : AppCompatActivity() {
             withContext(Dispatchers.Main) {
                 if (detail == null) {
                     setInfo("detail", getString(R.string.not_available_server))
-                    setInfo("blocked", "")
-                    setInfo("capture", "")
                     return@withContext
-                }
-                val blocked = if (detail.blockedApps.isEmpty()) {
-                    getString(R.string.none_blocked)
-                } else {
-                    detail.blockedApps.joinToString(", ") { AppLabel.label(it) }
-                }
-                val capture = if (detail.captureSettings.isEmpty()) {
-                    getString(R.string.capture_default)
-                } else {
-                    detail.captureSettings.entries.joinToString("\n") { (k, v) -> "$k: $v" }
                 }
                 setInfo(
                     "detail",
                     getString(
                         R.string.menu_diagnostics_text,
                         detail.id,
-                        detail.pairedAt ?: getString(R.string.never_seen),
-                        detail.lastSeenAt ?: getString(R.string.never_seen),
+                        detail.pairedAt?.let { TimeFormat.formatDayTime(it) }
+                            ?: getString(R.string.never_seen),
+                        detail.lastSeenAt?.let { TimeFormat.formatDayTime(it) }
+                            ?: getString(R.string.never_seen),
                         appVersion(),
                     ),
                 )
-                setInfo("blocked", blocked)
-                setInfo("capture", capture)
             }
         }
     }

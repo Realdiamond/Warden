@@ -52,7 +52,7 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                 val row = item.event
                 val outgoing = row.direction == "out"
                 val who = if (outgoing) "You" else row.sender ?: "Unknown"
-                binding.meta.text = "$who · ${row.capturedAt}"
+                binding.meta.text = "$who · ${TimeFormat.timeOnly(row.capturedAt)}"
                 binding.text.text = row.text ?: ""
                 binding.bubble.setBackgroundResource(
                     if (outgoing) R.drawable.bubble_out else R.drawable.bubble_in,

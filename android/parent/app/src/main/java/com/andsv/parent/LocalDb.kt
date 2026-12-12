@@ -21,7 +21,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * histories.
  */
 class LocalDb(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "andsv_parent.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "andsv_parent.db", null, 2) {
 
     /** True once the FTS5 table was created; false when this SQLite has no FTS5. */
     var ftsAvailable: Boolean = false
@@ -75,6 +75,19 @@ class LocalDb(context: Context) :
                 "query TEXT NOT NULL, " +
                 "PRIMARY KEY (server, device_id, app))",
         )
+        // Watchlist results fetched from the server, saved on the phone: when the
+        // parent opens a watchlist result again, the saved copy shows at once and
+        // a fresh server search then updates it, so the list is never empty
+        // while the server is being asked.
+        db.execSQL(
+            "CREATE TABLE watch_results (" +
+                "server TEXT NOT NULL, " +
+                "device_id TEXT NOT NULL, " +
+                "term TEXT NOT NULL, " +
+                "fetched_at INTEGER NOT NULL, " +
+                "json TEXT NOT NULL, " +
+                "PRIMARY KEY (server, device_id, term))",
+        )
         ftsAvailable = try {
             db.execSQL(
                 "CREATE VIRTUAL TABLE events_fts USING fts5(" +
@@ -87,7 +100,19 @@ class LocalDb(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Version 1 is the first release; nothing to migrate yet.
+        // Version 2 adds the watch_results cache; existing messages, sync state
+        // and search words are kept exactly as they are.
+        if (oldVersion < 2) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS watch_results (" +
+                    "server TEXT NOT NULL, " +
+                    "device_id TEXT NOT NULL, " +
+                    "term TEXT NOT NULL, " +
+                    "fetched_at INTEGER NOT NULL, " +
+                    "json TEXT NOT NULL, " +
+                    "PRIMARY KEY (server, device_id, term))",
+            )
+        }
     }
 
     override fun onOpen(db: SQLiteDatabase) {
@@ -381,6 +406,7 @@ class LocalDb(context: Context) :
         query: String?,
         before: String?,
         limit: Int = 500,
+        dayStart: String? = null,
     ): List<StoredEvent> {
         val db = readableDatabase
         val args = mutableListOf<String>()
@@ -392,6 +418,10 @@ class LocalDb(context: Context) :
         if (trimmed.isNotEmpty()) {
             val match = matchClause(trimmed, args, "events")
             if (match != null) where.append(" AND ($match)")
+        }
+        if (dayStart != null) {
+            where.append(" AND captured_at >= ?")
+            args.add(dayStart)
         }
         if (before != null) {
             val parts = before.split("|", limit = 2)
@@ -496,6 +526,46 @@ class LocalDb(context: Context) :
         db.insertWithOnConflict("sync_state", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    /**
+     * Save a watchlist search result (the raw /watch-matches JSON) on the phone,
+     * under the term that was searched — "" means "all terms". The results page
+     * shows this saved copy at once, then a fresh server search replaces it,
+     * so the list updates itself for the latest every time it is opened.
+     */
+    fun putWatchResults(server: String, deviceId: String, term: String, json: String) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("server", server)
+            put("device_id", deviceId)
+            put("term", term)
+            put("fetched_at", System.currentTimeMillis())
+            put("json", json)
+        }
+        db.insertWithOnConflict("watch_results", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /** The saved watchlist result for a term, or null when it was never searched. */
+    fun getWatchResults(server: String, deviceId: String, term: String): String? {
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT json FROM watch_results WHERE server = ? AND device_id = ? AND term = ?",
+            arrayOf(server, deviceId, term),
+        ).use { c ->
+            return if (c.moveToFirst()) c.getString(0) else null
+        }
+    }
+
+    /** When a watchlist result was last saved, or null when never searched. */
+    fun watchResultsFetchedAt(server: String, deviceId: String, term: String): Long? {
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT fetched_at FROM watch_results WHERE server = ? AND device_id = ? AND term = ?",
+            arrayOf(server, deviceId, term),
+        ).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else null
+        }
+    }
+
     fun searchWordFor(server: String, deviceId: String, app: String): String {
         val db = readableDatabase
         db.rawQuery(
@@ -536,6 +606,7 @@ class LocalDb(context: Context) :
             db.delete("events", "server = ? AND device_id = ?", arrayOf(server, deviceId))
             db.delete("sync_state", "server = ? AND device_id = ?", arrayOf(server, deviceId))
             db.delete("search_words", "server = ? AND device_id = ?", arrayOf(server, deviceId))
+            db.delete("watch_results", "server = ? AND device_id = ?", arrayOf(server, deviceId))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()

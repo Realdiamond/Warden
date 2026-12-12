@@ -2,6 +2,9 @@ package com.andsv.parent
 
 import android.os.Bundle
 import android.util.TypedValue
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -39,6 +42,10 @@ class GeofencesActivity : AppCompatActivity() {
         binding.title.text = getString(R.string.geofences_title)
         binding.serverLine.text =
             "${intent.getStringExtra("deviceName") ?: getString(R.string.app_name)} · ${store.currentServer.name}"
+        DeviceNav.bindMenuButton(
+            binding.menuButton, this, deviceId,
+            intent.getStringExtra("deviceName") ?: "",
+        )
         binding.addZone.setOnClickListener { addZone() }
         load()
     }
@@ -60,8 +67,54 @@ class GeofencesActivity : AppCompatActivity() {
             return
         }
         for (zone in zones) {
-            content.addView(infoText("• ${zone.name} — ${zone.lat}, ${zone.lon} · ${zone.radiusM.toInt()} m"))
+            content.addView(zoneRow(zone))
         }
+    }
+
+    /** One zone: its name, radius, place and when it was made — with a delete
+     * button, so a zone can be removed from here instead of only from the web. */
+    private fun zoneRow(zone: GeofenceZone): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.card_bg)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        val text = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val name = TextView(this).apply {
+            this.text = zone.name
+            setTextColor(ContextCompat.getColor(this@GeofencesActivity, R.color.ink))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val meta = TextView(this).apply {
+            val whenText = zone.createdAt?.let { TimeFormat.formatDayTime(it) }.orEmpty()
+            this.text = "${zone.radiusM.toInt()} m · ${"%.5f".format(zone.lat)}, ${"%.5f".format(zone.lon)}" +
+                if (whenText.isNotEmpty()) " · $whenText" else ""
+            setTextColor(ContextCompat.getColor(this@GeofencesActivity, R.color.faint))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        }
+        text.addView(name)
+        text.addView(meta)
+        val delete = Button(this).apply {
+            this.text = getString(R.string.delete)
+            setOnClickListener {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    api().deleteGeofence(deviceId, zone.id)
+                    withContext(Dispatchers.Main) { load() }
+                }
+            }
+        }
+        row.addView(text)
+        row.addView(delete)
+        return row
     }
 
     private fun addZone() {

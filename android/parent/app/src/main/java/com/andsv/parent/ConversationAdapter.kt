@@ -31,7 +31,7 @@ class ConversationAdapter(
         } else {
             "${row.lastSender}: $preview"
         }
-        holder.binding.meta.text = "${row.count} messages · ${row.lastCapturedAt}"
+        holder.binding.meta.text = "${row.count} messages · ${TimeFormat.formatDayTime(row.lastCapturedAt)}"
         holder.binding.appPill.text = appLabel(row.app)
         holder.itemView.setOnClickListener { onClick(row) }
     }

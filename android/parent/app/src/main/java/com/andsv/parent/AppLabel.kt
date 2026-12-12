@@ -15,6 +15,7 @@ object AppLabel {
         "com.whatsapp" to "WhatsApp",
         "com.whatsapp.w4b" to "WhatsApp Business",
         "com.zhiliaoapp.musically" to "TikTok",
+        "com.ss.android.ugc.trill" to "TikTok",
         "com.facebook.orca" to "Messenger",
         "com.instagram.android" to "Instagram",
         "com.snapchat.android" to "Snapchat",
@@ -29,6 +30,7 @@ object AppLabel {
         put("musically", "TikTok")
         put("tiktok", "TikTok")
         put("messenger", "Messenger")
+        put("orca", "Messenger")
         put("instagram", "Instagram")
         put("snapchat", "Snapchat")
         put("telegram", "Telegram")

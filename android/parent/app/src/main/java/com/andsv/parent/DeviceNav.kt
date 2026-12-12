@@ -16,6 +16,9 @@ import androidx.core.widget.ImageViewCompat
  * tabs, so the parent can move between them without going back. Every tab is
  * an icon plus a label; the current tab sits in a brand pill and does nothing
  * when tapped again.
+ *
+ * The Menu is NOT a bottom tab any more: it lives behind a hamburger button
+ * at the top left of every screen, like a normal app — see [bindMenuButton].
  */
 object DeviceNav {
 
@@ -25,19 +28,27 @@ object DeviceNav {
         ALERTS(AlertsActivity::class.java),
         CALLS(CallsActivity::class.java),
         LOCATION(LocationActivity::class.java),
-        MENU(MenuActivity::class.java),
     }
 
-    private data class TabViews(
-        val container: LinearLayout,
-        val icon: ImageView,
-        val label: TextView,
-    )
+    /** The hamburger at the top left of a screen: opens the Menu for this device. */
+    fun bindMenuButton(
+        button: View,
+        activity: AppCompatActivity,
+        deviceId: String,
+        deviceName: String,
+    ) {
+        button.setOnClickListener {
+            val intent = Intent(activity, MenuActivity::class.java)
+            intent.putExtra("deviceId", deviceId)
+            intent.putExtra("deviceName", deviceName)
+            activity.startActivity(intent)
+        }
+    }
 
     fun bind(
         nav: View,
         activity: AppCompatActivity,
-        current: Tab,
+        current: Tab?,
         deviceId: String,
         deviceName: String,
     ) {
@@ -66,11 +77,6 @@ object DeviceNav {
                 nav.findViewById(R.id.navLocation),
                 nav.findViewById(R.id.navLocationIcon),
                 nav.findViewById(R.id.navLocationLabel),
-            ),
-            Tab.MENU to TabViews(
-                nav.findViewById(R.id.navMenu),
-                nav.findViewById(R.id.navMenuIcon),
-                nav.findViewById(R.id.navMenuLabel),
             ),
         )
         for ((tab, views) in tabs) {

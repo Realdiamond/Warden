@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- One conversation row: a 48dp avatar with the first letter, the name, a preview
-     of the last message, and the app as a pill on the right. -->
+     of the last message, and the app as a pill on the right. Rows have a gap
+     between them, so the list reads as separate cards, not one solid block. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:layout_marginBottom="12dp"
     android:background="@drawable/card_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"

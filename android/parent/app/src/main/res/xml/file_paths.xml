@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Files the parent opens from Media: downloaded to the cache and handed
+         to a viewer app through the FileProvider, never stored anywhere else. -->
+    <cache-path name="media" path="." />
+</paths>
