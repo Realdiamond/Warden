@@ -12,7 +12,6 @@ import {
   type ServerEntry,
   type ServerId,
 } from "./api.ts";
-import { clearSnapshot } from "./cache.ts";
 
 interface AuthValue {
   authed: boolean;
@@ -62,7 +61,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   function signOut() {
-    void clearSnapshot();
+    // Signing out clears only the login token. The saved copy in this browser is
+    // kept, so the loaded chats are still here after signing back in — the copy is
+    // only read after a fresh sign-in, so the password still protects it on a
+    // shared computer. To erase this browser's saved copy, use Device → Local
+    // cache → "Clear local cache".
     setToken(null);
     setAuthed(false);
   }

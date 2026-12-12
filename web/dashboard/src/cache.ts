@@ -111,18 +111,22 @@ export async function loadSnapshot(deviceId: string): Promise<DeviceSnapshot | n
   }
 }
 
-export async function saveSnapshot(snap: DeviceSnapshot): Promise<void> {
-  if (!cacheEnabled() || typeof indexedDB === "undefined") return;
+export async function saveSnapshot(snap: DeviceSnapshot): Promise<boolean> {
+  if (!cacheEnabled() || typeof indexedDB === "undefined") return true;
   // Never persist a failed/empty seed as a valid cache.
   const empty =
     !snap.chatMsgs.length && !snap.notifMsgs.length && !snap.calls.length &&
     !snap.mediaEvents.length && !snap.locations.length && !snap.crossings.length;
-  if (!snap.cursorAfter && empty) return;
+  if (!snap.cursorAfter && empty) return true;
   try {
     snap.server = getServer();
     await tx("readwrite", (s) => s.put(snap, snapshotKey(snap.deviceId)));
+    return true;
   } catch {
-    // Quota/private-mode failures must never break the dashboard.
+    // Quota/private-mode failures must never break the dashboard — but the
+    // caller needs to know the copy was not saved, so it can warn instead of
+    // staying silent while the parent believes their load is kept.
+    return false;
   }
 }
 
@@ -132,7 +136,10 @@ export async function clearSnapshot(deviceId?: string): Promise<void> {
     if (deviceId) {
       await tx("readwrite", (s) => s.delete(snapshotKey(deviceId)));
     } else {
-      // Sign-out: clear only the current server's snapshots, keep the other server's.
+      // Clear every snapshot for the current server, keep the other server's.
+      // Sign-out no longer calls this: the saved copy survives sign-in/out and is
+      // only erased from Device → Local cache → "Clear local cache", or when a
+      // device is deleted.
       const prefix = `${getServer()}:`;
       const db = await openDb();
       try {

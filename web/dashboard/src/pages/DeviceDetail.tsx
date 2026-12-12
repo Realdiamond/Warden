@@ -703,6 +703,14 @@ export function DeviceDetail() {
   );
   const [cacheSavedAt, setCacheSavedAt] = useState<string | null>(null);
   const [cacheNotice, setCacheNotice] = useState<string | null>(null);
+  // Shown when the browser refused to store the local copy (usually too big) —
+  // the load is still on the server, but it would not survive sign-out.
+  const [cacheSaveError, setCacheSaveError] = useState<string | null>(null);
+  // First load done (cache hit hydrated, or the initial seed finished). While it
+  // is false the Today tab shows "Loading…" instead of "Nothing captured" — the
+  // page has not heard from the database yet, so 0 events means "not loaded",
+  // not "none".
+  const [seedDone, setSeedDone] = useState(false);
   const [syncing, setSyncing] = useState(false);
   // "Load everything" (Device tab): a full load for one date range, bypassing the incremental
   // sync and the bounded history. The range picker sits beside the button.
@@ -827,6 +835,11 @@ export function DeviceDetail() {
         setBlocked(r.device.blockedApps ?? []);
         const evs = r.events;
         if (evs.length) {
+          // New data arrived from the server: saving may resume again. (After
+          // "Clear local cache" the flag above blocks saves, so a clear is not
+          // undone by re-saving the same data — but anything newly loaded
+          // after the clear is kept.)
+          cacheClearedRef.current = false;
           const by = (kind: string) => evs.filter((e) => e.kind === kind);
           const msgs = by("message") as EventEnvelope<MessagePayload>[];
           setChatMsgs((prev) => mergeMsgs(prev, msgs.filter((e) => (e.source ?? e.payload.source) === "chat")));
@@ -931,6 +944,9 @@ export function DeviceDetail() {
           return { cursor: before ? { before, beforeId: beforeId ?? null } : start, done: false, rangeDone: false, added, error: true };
         }
         const page = r.events as EventEnvelope<MessagePayload>[];
+        // A page arrived from the server: saving may resume again, so this load
+        // is kept even if "Clear local cache" was tapped earlier.
+        if (page.length) cacheClearedRef.current = false;
         for (const e of page) {
           if (sinceMs !== null && new Date(e.capturedAt).getTime() < sinceMs) continue;
           if (app !== null && e.payload.app !== app) continue;
@@ -964,7 +980,10 @@ export function DeviceDetail() {
         setHistCursor((prev) => ({ ...prev, [source]: cursor }));
         setHistDone((prev) => ({ ...prev, [source]: done }));
       }
-      if (!cancelled) bootedRef.current = true;
+      if (!cancelled) {
+        bootedRef.current = true;
+        setSeedDone(true);
+      }
     })();
     return () => {
       cancelled = true;
@@ -1053,6 +1072,7 @@ export function DeviceDetail() {
         bootedRef.current = true;
         seedOkRef.current = true;
         setCacheState("hit");
+        setSeedDone(true);
       } else {
         try {
           const cp = await api.syncDevice(id, null, null, true);
@@ -1089,9 +1109,16 @@ export function DeviceDetail() {
         device, allDevices, chatMsgs, notifMsgs, calls, mediaEvents,
         locations: events, crossings, usage, statusEvt, watchAll, zones, histCursor, histDone,
       };
-      void saveSnapshot(snap).then(() => {
-        savedAtRef.current = savedAt;
-        setCacheSavedAt(savedAt);
+      void saveSnapshot(snap).then((ok) => {
+        if (ok) {
+          savedAtRef.current = savedAt;
+          setCacheSavedAt(savedAt);
+          setCacheSaveError(null);
+        } else {
+          setCacheSaveError(
+            "Could not save the local copy in this browser — the browser refused to store it (the saved copy may be too big). Your messages are still safe on the server, but they may not be here after you sign out. Try freeing browser storage, or tap “Force reload from database”.",
+          );
+        }
       });
     }, 1000);
     return () => clearTimeout(t);
@@ -1103,6 +1130,8 @@ export function DeviceDetail() {
     cacheClearedRef.current = false;
     bootedRef.current = false;
     seedOkRef.current = false;
+    setSeedDone(false);
+    setCacheSaveError(null);
     if (!on) {
       await clearSnapshot(id);
       setCacheSavedAt(null);
@@ -1118,6 +1147,8 @@ export function DeviceDetail() {
     cacheClearedRef.current = false;
     bootedRef.current = false;
     seedOkRef.current = false;
+    setSeedDone(false);
+    setCacheSaveError(null);
     setChatMsgs([]); setNotifMsgs([]); setCalls([]); setMediaEvents([]);
     setEvents([]); setCrossings([]); setUsage([]); setStatusEvt(null); setWatchAll(null);
     setCacheNotice(null);
@@ -1129,7 +1160,8 @@ export function DeviceDetail() {
     cacheClearedRef.current = true;
     setCacheSavedAt(null);
     savedAtRef.current = null;
-    setCacheNotice("Local cache cleared. D1 data is untouched; it will re-seed on next reload.");
+    setCacheSaveError(null);
+    setCacheNotice("Local cache cleared. D1 data is untouched; the next load will save a fresh copy.");
   }
 
   // "Load everything": force a full load for the chosen date range, bypassing the incremental
@@ -1280,7 +1312,10 @@ export function DeviceDetail() {
 
       // Show the loaded range: the day filter is "from this day onwards", so pointing it at the
       // range start makes the loaded chats, alerts and calls visible (it stays "all" for All days).
-      if (total() > 0) setDayFilter(loadRange === "all" ? "all" : new Date(fromMs).toDateString());
+      if (total() > 0) {
+        cacheClearedRef.current = false;
+        setDayFilter(loadRange === "all" ? "all" : new Date(fromMs).toDateString());
+      }
       const parts: string[] = [];
       if (counts.chat) parts.push(pluralize(counts.chat, "chat message"));
       if (counts.notif) parts.push(pluralize(counts.notif, "alert"));
@@ -1834,6 +1869,9 @@ export function DeviceDetail() {
     for (const it of raw) c[it.kind]++;
     return c;
   }, [raw]);
+  // Until the first load finishes, 0 events means "not loaded yet", not "none" —
+  // so Today says "Loading…" instead of "Nothing captured".
+  const todayLoading = cacheState === "checking" || !seedDone;
   const rows = useMemo(
     () =>
       groupForDisplay(
@@ -2168,7 +2206,7 @@ export function DeviceDetail() {
               <div className="today-head">
                 <div>
                   <h2>{dayLabel(bounds[2])}</h2>
-                  <p className="today-summary">{summarize(kindCounts)}</p>
+                  <p className="today-summary">{todayLoading ? "Loading today’s activity…" : summarize(kindCounts)}</p>
                 </div>
                 <div className="day-step">
                   <button className="secondary" aria-label="Previous day" onClick={() => stepDay(-1)}>
@@ -2234,7 +2272,9 @@ export function DeviceDetail() {
               {rows.length === 0 ? (
                 <p className="panel-empty">
                   {raw.length === 0
-                    ? "Nothing was captured on this day."
+                    ? todayLoading
+                      ? "Loading…"
+                      : "Nothing was captured on this day."
                     : "Nothing matches these filters."}
                 </p>
               ) : (
@@ -3144,6 +3184,9 @@ export function DeviceDetail() {
                   </label>
                 </li>
               </ul>
+              {cacheSaveError && (
+                <p className="error" role="alert" data-testid="cache-save-error">{cacheSaveError}</p>
+              )}
               {cacheOn && (
                 <div className="live-controls">
                   <button className="secondary" onClick={() => void syncNow()} disabled={syncing}>
