@@ -233,7 +233,7 @@ class LocalDb(context: Context) :
         dayStart: String?,
         query: String?,
         limit: Int = 500,
-    ): List<ConversationRow> = conversations(
+    ): List<ConversationRow> = conversationsForApps(
         server, deviceId,
         apps = if (app == null) null else listOf(app),
         dayStart, query, limit,
@@ -244,8 +244,10 @@ class LocalDb(context: Context) :
      * A list is needed because one app can be stored under more than one value —
      * TikTok as "com.zhiliaoapp.musically" and as "musically" — and picking TikTok
      * must show both, not only the one the picker value happens to match.
+     * Named differently from conversations() on purpose: a null third argument
+     * would be ambiguous between one app (String?) and many (List<String>?).
      */
-    fun conversations(
+    fun conversationsForApps(
         server: String,
         deviceId: String,
         apps: List<String>?,

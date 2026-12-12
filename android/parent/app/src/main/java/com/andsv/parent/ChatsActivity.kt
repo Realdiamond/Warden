@@ -232,7 +232,7 @@ class ChatsActivity : AppCompatActivity() {
         val dayStart = dayStartIso()
         val query = binding.search.text?.toString() ?: ""
         lifecycleScope.launch(Dispatchers.IO) {
-            val rows = db.conversations(serverId, deviceId, apps, dayStart, query)
+            val rows = db.conversationsForApps(serverId, deviceId, apps, dayStart, query)
             withContext(Dispatchers.Main) {
                 adapter.update(rows)
                 binding.empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
