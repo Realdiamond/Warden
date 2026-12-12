@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# AWS TikTok Odk: fetch threads slice 5/14
-# run: 1797059524.720
+# AWS TikTok Odk: fetch threads slice 6/14
+# run: 1797059568.335
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
 const fs = require("node:fs");
 const FILE = "/tmp/odk-aws-threads-full.b64";
-const INDEX = 4;
+const INDEX = 5;
 const CHARS = 18000;
 try {
   const b64 = fs.readFileSync(FILE, "utf8");
