@@ -2437,6 +2437,19 @@ select:focus {
   min-height: 48px;
   margin: 0;
 }
+/* "Load all messages": the auto-load button next to "Load more". Same thumb-sized
+   shape, stacked below it on the narrow mobile layout instead of squeezed beside
+   it, so it stays as easy to tap. */
+.load-more-top .load-all,
+.load-more-top .load-all-stop {
+  width: 100%;
+  min-height: 48px;
+  margin: 0.5rem 0 0;
+}
+.load-all {
+  background: var(--surface-2);
+  font-weight: 600;
+}
 /* "Load everything" (Device tab): range picker + big button in one row. */
 .load-all-controls {
   display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: end;

@@ -574,7 +574,9 @@ const PAGE = 40;
 /** "Load more" control for the Chats tab: one button that keeps pulling older messages for
  * every conversation at once (both the chat and the alert sources), plus a plain-words note
  * after each tap. Once the server has nothing more, it says "This is the end of the list"
- * instead of the button silently going back to "Load". */
+ * instead of the button silently going back to "Load". Beside it sits "Load all messages":
+ * one tap there keeps tapping "Load more" by itself — wait for each batch, then tap again —
+ * until the end of the list, so the parent never has to tap dozens of times by hand. */
 function LoadMoreBlock({
   more,
   loading,
@@ -583,6 +585,10 @@ function LoadMoreBlock({
   onLoad,
   buttonLabel,
   hint,
+  autoLoading,
+  autoProgress,
+  onAutoLoad,
+  onAutoStop,
 }: {
   more: boolean;
   loading: boolean;
@@ -591,6 +597,10 @@ function LoadMoreBlock({
   onLoad: () => void;
   buttonLabel: string;
   hint?: string;
+  autoLoading?: boolean;
+  autoProgress?: string | null;
+  onAutoLoad?: () => void;
+  onAutoStop?: () => void;
 }) {
   if (!more) {
     return (
@@ -603,8 +613,25 @@ function LoadMoreBlock({
   return (
     <div>
       <button className="load-older" onClick={onLoad} disabled={loading}>
-        {loading ? "Loading older messages…" : buttonLabel}
+        {loading && !autoLoading ? "Loading older messages…" : buttonLabel}
       </button>
+      {onAutoLoad && !autoLoading && (
+        <button className="load-older load-all" onClick={onAutoLoad} disabled={loading}>
+          Load all messages
+        </button>
+      )}
+      {autoLoading && (
+        <>
+          {autoProgress && (
+            <p className="muted load-more-note" role="status">
+              {autoProgress}
+            </p>
+          )}
+          <button className="load-older load-all-stop" onClick={onAutoStop}>
+            Stop loading
+          </button>
+        </>
+      )}
       {hint && <p className="muted load-more-note">{hint}</p>}
       {note && (
         <p className="muted load-more-note" role="status">
@@ -1539,6 +1566,125 @@ export function DeviceDetail() {
     }
   }, [loadingOlder, histDone, histCursor, loadHistoryPages, filterSinceMs, activeApp, sourceRangeDone]);
 
+  // "Load all messages": tap once and the page keeps tapping "Load more" by itself — wait
+  // for each batch, then tap again — until the server has nothing more for the chosen day
+  // and app filters, or the parent taps Stop. It reuses exactly the same per-tap loader
+  // as the manual button (same page size, same cursors, same filters), so after "Load
+  // everything" stops at its 100,000-message cap this carries on from the saved cursor
+  // instead of starting over, and the local cache saves each batch as it lands (the same
+  // debounced snapshot the manual button relies on — nothing is saved half-loaded).
+  // Safety cap: one run stops after this many taps even if the server keeps returning
+  // pages, so a runaway loop can never pull unbounded history; tapping again carries on.
+  const MAX_AUTO_TAPS = 250;
+  const [autoLoading, setAutoLoading] = useState(false);
+  const [autoProgress, setAutoProgress] = useState<string | null>(null);
+  const autoCancelRef = useRef(false);
+  const autoRunningRef = useRef(false);
+  // The loop reads the live filter values through these refs so it stops (instead of
+  // loading for the wrong filter) when the parent changes the day or app mid-run.
+  const filterSinceMsRef = useRef(filterSinceMs);
+  const activeAppRef = useRef(activeApp);
+  useEffect(() => {
+    filterSinceMsRef.current = filterSinceMs;
+  }, [filterSinceMs]);
+  useEffect(() => {
+    activeAppRef.current = activeApp;
+  }, [activeApp]);
+
+  const loadAllOlderHistory = useCallback(async () => {
+    if (autoRunningRef.current || loadingOlder) return;
+    // Snapshot the filters this run loads for; the loop stops if they change.
+    const startSinceMs = filterSinceMs;
+    const startApp = activeApp;
+    const appLabel = startApp ? appName(startApp) : null;
+    autoCancelRef.current = false;
+    autoRunningRef.current = true;
+    setAutoLoading(true);
+    setLoadingOlder(true);
+    setLoadMoreNote(null);
+    setAutoProgress("Loading all messages…");
+    let totalAdded = 0;
+    let taps = 0;
+    let errored = false;
+    let filterChanged = false;
+    let hitCap = false;
+    // Local cursor/done state, seeded from the saved cursors so this run continues
+    // exactly where the manual button (or "Load everything") left off. A source is
+    // finished for this run when the server runs out of pages for it (done) or its
+    // range is fully loaded for the filter (rangeDone).
+    let cursors: Record<MsgSource, Cursor | null> = { ...histCursor };
+    const dones: Record<MsgSource, boolean> = { ...histDone };
+    const rangeFinished: Record<MsgSource, boolean> = {
+      chat: sourceRangeDone("chat"),
+      notification: sourceRangeDone("notification"),
+    };
+    try {
+      while (!autoCancelRef.current) {
+        if (filterSinceMsRef.current !== startSinceMs || activeAppRef.current !== startApp) {
+          filterChanged = true;
+          break;
+        }
+        const left = (["chat", "notification"] as const).filter((s) => !dones[s] && !rangeFinished[s]);
+        if (left.length === 0) break;
+        let addedThisTap = 0;
+        let finishedThisTap = 0;
+        for (const source of left) {
+          const { cursor, done, rangeDone, added: n, error } = await loadHistoryPages(
+            source,
+            cursors[source],
+            OLDER_HISTORY_PAGES,
+            startSinceMs,
+            startApp,
+          );
+          if (autoCancelRef.current) break;
+          addedThisTap += n;
+          if (error) errored = true;
+          if (done) dones[source] = true;
+          if (rangeDone) rangeFinished[source] = true;
+          if (done || rangeDone) finishedThisTap += 1;
+          cursors[source] = cursor;
+          setHistCursor((prev) => ({ ...prev, [source]: cursor }));
+          setHistDone((prev) => ({ ...prev, [source]: done }));
+        }
+        if (autoCancelRef.current) break;
+        totalAdded += addedThisTap;
+        taps += 1;
+        setLastLoadAdded(totalAdded);
+        setAutoProgress(
+          `Loaded ${totalAdded.toLocaleString()} more ${appLabel ? `${appLabel} ` : ""}messages so far — ${taps} ${taps === 1 ? "batch" : "batches"}.`,
+        );
+        if (errored) break;
+        if (finishedThisTap === left.length) break;
+        if (taps >= MAX_AUTO_TAPS) {
+          hitCap = true;
+          break;
+        }
+        // Let the page paint (and the Stop tap land) between batches.
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    } finally {
+      autoRunningRef.current = false;
+      setAutoLoading(false);
+      setLoadingOlder(false);
+      setAutoProgress(null);
+      if (filterChanged) {
+        setLoadMoreNote("Stopped — the day or app filter changed. Tap “Load all messages” to carry on with the new filter.");
+      } else if (errored) {
+        setLoadMoreNote("Could not finish loading — check your connection and tap “Load all messages” to carry on.");
+      } else if (autoCancelRef.current) {
+        setLoadMoreNote(`Stopped — loaded ${totalAdded.toLocaleString()} more messages so far. Tap “Load all messages” to carry on.`);
+      } else if (hitCap) {
+        setLoadMoreNote(`Stopped at the safety limit after ${totalAdded.toLocaleString()} more messages — tap “Load all messages” to carry on.`);
+      }
+      // On a clean finish there is nothing to say here: both sources are done, so the
+      // block above shows "This is the end of the list" with the total just loaded.
+    }
+  }, [loadingOlder, histCursor, histDone, loadHistoryPages, filterSinceMs, activeApp, sourceRangeDone]);
+
+  const stopAutoLoad = useCallback(() => {
+    autoCancelRef.current = true;
+  }, []);
+
   useEffect(() => {
     setLoadMoreNote(null);
     setLastLoadAdded(null);
@@ -2216,11 +2362,15 @@ export function DeviceDetail() {
                     <div className="thread-body" ref={threadBodyRef} onScroll={onThreadScroll}>
                       <LoadMoreBlock
                         more={moreHistory}
-                        loading={loadingOlder}
+                        loading={loadingOlder || autoLoading}
                         note={loadMoreNote}
                         lastAdded={lastLoadAdded}
                         onLoad={loadOlderHistory}
                         buttonLabel="Load older messages"
+                        autoLoading={autoLoading}
+                        autoProgress={autoProgress}
+                        onAutoLoad={loadAllOlderHistory}
+                        onAutoStop={stopAutoLoad}
                       />
                       {threadQuery !== "" && openMessages.length > 0 && (
                         <p className="thread-match-count">
@@ -2281,11 +2431,15 @@ export function DeviceDetail() {
                   <div className="load-more-top">
                     <LoadMoreBlock
                       more={moreHistory}
-                      loading={loadingOlder}
+                      loading={loadingOlder || autoLoading}
                       note={loadMoreNote}
                       lastAdded={lastLoadAdded}
                       onLoad={loadOlderHistory}
                       buttonLabel="Load more messages"
+                      autoLoading={autoLoading}
+                      autoProgress={autoProgress}
+                      onAutoLoad={loadAllOlderHistory}
+                      onAutoStop={stopAutoLoad}
                       hint={
                         effectiveDay === "all"
                           ? "Loads older messages for all chats at once — tap again to keep loading more."
