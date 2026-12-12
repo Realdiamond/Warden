@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.andsv.parent.databinding.ActivityLoginBinding
@@ -15,11 +16,36 @@ class LoginActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityLoginBinding
     private lateinit var store: Store
+    private lateinit var pinStorage: PinStorage
     private var signup = false
+
+    /**
+     * The PIN lock runs before anything else in the app, on every launch. Until the
+     * parent types the right 4 digits (or sets one on first launch), nothing here can
+     * be reached — not the sign-in screen and not the device list. Going back from
+     * the lock screen closes the app instead of letting anyone past it.
+     */
+    private val pinGate = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == RESULT_OK) showLoginOrDevices() else finish()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        pinStorage = PinStorage(this)
+        if (savedInstanceState == null) {
+            val pinIntent = Intent(this, PinLockActivity::class.java)
+            pinIntent.putExtra(
+                PinLockActivity.EXTRA_MODE,
+                if (pinStorage.isSet) PinLockActivity.MODE_UNLOCK else PinLockActivity.MODE_SET,
+            )
+            pinGate.launch(pinIntent)
+        }
+    }
+
+    private fun showLoginOrDevices() {
         if (store.isLoggedIn) {
             goToDevices()
             return

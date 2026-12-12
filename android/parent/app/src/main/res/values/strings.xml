@@ -64,4 +64,21 @@
     <string name="calls_label">Calls</string>
     <string name="location_label">Location</string>
     <string name="none">Nothing yet.</string>
+
+    <string name="pin_title_set">Set a 4-digit PIN</string>
+    <string name="pin_title_unlock">Enter your PIN</string>
+    <string name="pin_title_change">Change PIN</string>
+    <string name="pin_subtitle_set">Choose 4 digits to lock this app. You will need them every time you open it.</string>
+    <string name="pin_subtitle_unlock">Enter your 4-digit PIN to open the app.</string>
+    <string name="pin_subtitle_current">Enter your current PIN.</string>
+    <string name="pin_subtitle_new">Choose a new 4-digit PIN.</string>
+    <string name="pin_subtitle_confirm">Enter the new PIN again to confirm.</string>
+    <string name="pin_wrong">Wrong PIN, try again.</string>
+    <string name="pin_mismatch">The two PINs did not match. Try again.</string>
+    <string name="pin_changed">PIN changed.</string>
+    <string name="change_pin">Change PIN</string>
+    <string name="pin_forgot">Forgot PIN?</string>
+    <string name="pin_forgot_title">Forgot your PIN?</string>
+    <string name="pin_forgot_message">This signs you out and erases the PIN on this phone. Your saved messages stay on this phone. Sign in again with your parent account and set a new PIN.</string>
+    <string name="pin_forgot_confirm">Sign out and erase PIN</string>
 </resources>

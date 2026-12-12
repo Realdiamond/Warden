@@ -10,6 +10,8 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -21,6 +23,14 @@ class DevicesActivity : AppCompatActivity() {
     private lateinit var binding: ActivityDevicesBinding
     private lateinit var store: Store
 
+    private val changePin = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            Toast.makeText(this, R.string.pin_changed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
@@ -30,6 +40,11 @@ class DevicesActivity : AppCompatActivity() {
             store.signOut()
             startActivity(Intent(this, LoginActivity::class.java))
             finish()
+        }
+        binding.changePin.setOnClickListener {
+            val intent = Intent(this, PinLockActivity::class.java)
+            intent.putExtra(PinLockActivity.EXTRA_MODE, PinLockActivity.MODE_CHANGE)
+            changePin.launch(intent)
         }
         binding.switchServer.text = store.currentServer.name
         binding.switchServer.setOnClickListener {
