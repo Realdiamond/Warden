@@ -4,8 +4,17 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
-/** Watchlist results: every match is kept, with its source, app and time. */
+/**
+ * Watchlist results: every match is kept, with its source, app and time.
+ *
+ * Runs under Robolectric: org.json and the Activity classes are Android
+ * stubs in a plain JVM unit test, so parsing would throw and every
+ * "empty" assertion would pass for the wrong reason.
+ */
+@RunWith(RobolectricTestRunner::class)
 class ApiParseTest {
 
     private val api = Api("https://example.invalid", null)
