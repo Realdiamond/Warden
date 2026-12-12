@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -160,6 +161,171 @@ class ChatSyncTest {
         val state = db.getSyncState("aws", "device-g", "message", "chat")
         assertTrue(state != null && !state.done)
         assertEquals("2026-12-10T10:00:00Z", state!!.nextBefore)
+    }
+
+    @Test
+    fun loadAllPast250PagesLoadsEverything() = runBlocking {
+        // The old 250-page cap stopped a big load part-way and called it done.
+        // All days means everything on the server: 300 pages must all land.
+        val totalPages = 300
+        var calls = 0
+        val sync = ChatSync(
+            fetchPage = { _, _ ->
+                calls++
+                val id = "m$calls"
+                val next = if (calls < totalPages) "2026-12-10T10:00:00Z" else null
+                val nextId = if (calls < totalPages) id else null
+                page(listOf(item(id)), next, nextId)
+            },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        val result = sync.loadAll(dayStart = null)
+        assertEquals(totalPages, calls)
+        assertEquals(totalPages, result.batches)
+        assertEquals(totalPages.toLong(), result.loadedTotal)
+        assertTrue(result.endReached)
+        assertEquals(totalPages.toLong(), db.countEvents("aws", "device-g", "message"))
+    }
+
+    @Test
+    fun poisonedDoneIsRecoveredByProbe() = runBlocking {
+        // The old bug: one failed page saved done = true at 11,500 messages, and
+        // every later Load all trusted it and stopped at once. A saved "done" must
+        // be probed: if the newest page holds anything new, walk from the start.
+        db.upsertEvents(listOf(item("1"), item("2")).map {
+            LocalDb.StoredEvent(
+                server = "aws", deviceId = "device-g", id = it.id, kind = "message",
+                source = "chat", app = it.app, conversation = "Preshy", sender = "Preshy",
+                text = it.text, direction = "in",
+                capturedAt = it.capturedAt, receivedAt = it.receivedAt,
+            )
+        })
+        db.putSyncState(
+            "aws", "device-g", "message", "chat",
+            LocalDb.SyncState(null, null, true),
+        )
+        var calls = 0
+        val sync = ChatSync(
+            fetchPage = { _, _ ->
+                calls++
+                if (calls == 1) {
+                    // Probe: the newest page holds a message we do not have.
+                    page(listOf(item("3")), "2026-12-10T10:00:00Z", "3")
+                } else {
+                    // The walk from the start: everything, then the end.
+                    page(listOf(item("1"), item("2"), item("3")), null, null)
+                }
+            },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        val result = sync.loadAll(dayStart = null)
+        assertTrue(result.endReached)
+        assertEquals(3L, db.countEvents("aws", "device-g", "message"))
+        assertTrue(db.getSyncState("aws", "device-g", "message", "chat")!!.done)
+    }
+
+    @Test
+    fun doneIsBelievedWhenProbeFindsNothingNew() = runBlocking {
+        db.upsertEvents(listOf(item("1")).map {
+            LocalDb.StoredEvent(
+                server = "aws", deviceId = "device-g", id = it.id, kind = "message",
+                source = "chat", app = it.app, conversation = "Preshy", sender = "Preshy",
+                text = it.text, direction = "in",
+                capturedAt = it.capturedAt, receivedAt = it.receivedAt,
+            )
+        })
+        db.putSyncState(
+            "aws", "device-g", "message", "chat",
+            LocalDb.SyncState(null, null, true),
+        )
+        var calls = 0
+        val sync = ChatSync(
+            fetchPage = { _, _ ->
+                calls++
+                page(listOf(item("1")), null, null)
+            },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        val result = sync.loadAll(dayStart = null)
+        assertEquals(1, calls)
+        assertTrue(result.endReached)
+        assertEquals(1L, db.countEvents("aws", "device-g", "message"))
+    }
+
+    @Test
+    fun emptyPageWithCursorDoesNotEndLoad() = runBlocking {
+        var calls = 0
+        val sync = ChatSync(
+            fetchPage = { _, _ ->
+                calls++
+                when (calls) {
+                    1 -> page(listOf(item("1")), "2026-12-10T10:00:00Z", "1")
+                    2 -> page(emptyList(), "2026-12-09T10:00:00Z", "2")
+                    else -> page(listOf(item("2")), null, null)
+                }
+            },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        val result = sync.loadAll(dayStart = null)
+        assertTrue(result.endReached)
+        assertEquals(2L, db.countEvents("aws", "device-g", "message"))
+        assertEquals(3, result.batches)
+    }
+
+    @Test
+    fun tooManyEmptyPagesStopsWithErrorNotDone() = runBlocking {
+        var calls = 0
+        val sync = ChatSync(
+            fetchPage = { _, _ ->
+                calls++
+                page(emptyList(), "2026-12-10T10:00:00Z", "e$calls")
+            },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        val result = sync.loadAll(dayStart = null)
+        assertEquals("empty_pages", result.error)
+        assertFalse(result.endReached)
+        val state = db.getSyncState("aws", "device-g", "message", "chat")
+        assertTrue(state == null || !state.done)
+    }
+
+    @Test
+    fun syncNewClearsPoisonedDone() = runBlocking {
+        db.upsertEvents(listOf(item("1")).map {
+            LocalDb.StoredEvent(
+                server = "aws", deviceId = "device-g", id = it.id, kind = "message",
+                source = "chat", app = it.app, conversation = "Preshy", sender = "Preshy",
+                text = it.text, direction = "in",
+                capturedAt = it.capturedAt, receivedAt = it.receivedAt,
+            )
+        })
+        db.putSyncState(
+            "aws", "device-g", "message", "chat",
+            LocalDb.SyncState("2026-12-10T10:00:00Z", "1", true),
+        )
+        val sync = ChatSync(
+            fetchPage = { _, _ -> page(listOf(item("2")), null, null) },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        sync.syncNew()
+        val state = db.getSyncState("aws", "device-g", "message", "chat")
+        assertTrue(state != null && !state.done)
+        assertEquals("2026-12-10T10:00:00Z", state!!.nextBefore)
+        assertEquals(2L, db.countEvents("aws", "device-g", "message"))
+    }
+
+    @Test
+    fun resetSyncForgetsCursorAndDone() = runBlocking {
+        db.putSyncState(
+            "aws", "device-g", "message", "chat",
+            LocalDb.SyncState("2026-12-10T10:00:00Z", "1", true),
+        )
+        val sync = ChatSync(
+            fetchPage = { _, _ -> page(listOf(item("1")), null, null) },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        sync.resetSync()
+        assertNull(db.getSyncState("aws", "device-g", "message", "chat"))
     }
 
     @Test

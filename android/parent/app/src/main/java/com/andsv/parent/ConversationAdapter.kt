@@ -43,5 +43,5 @@ class ConversationAdapter(
         notifyDataSetChanged()
     }
 
-    private fun appLabel(pkg: String): String = pkg.substringAfterLast('.')
+    private fun appLabel(pkg: String): String = AppLabel.label(pkg)
 }

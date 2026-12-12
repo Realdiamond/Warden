@@ -25,6 +25,7 @@ object DeviceNav {
         ALERTS(AlertsActivity::class.java),
         CALLS(CallsActivity::class.java),
         LOCATION(LocationActivity::class.java),
+        MENU(MenuActivity::class.java),
     }
 
     private data class TabViews(
@@ -65,6 +66,11 @@ object DeviceNav {
                 nav.findViewById(R.id.navLocation),
                 nav.findViewById(R.id.navLocationIcon),
                 nav.findViewById(R.id.navLocationLabel),
+            ),
+            Tab.MENU to TabViews(
+                nav.findViewById(R.id.navMenu),
+                nav.findViewById(R.id.navMenuIcon),
+                nav.findViewById(R.id.navMenuLabel),
             ),
         )
         for ((tab, views) in tabs) {

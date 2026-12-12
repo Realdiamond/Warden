@@ -130,4 +130,60 @@
     <string name="pin_forgot_title">Forgot your PIN?</string>
     <string name="pin_forgot_message">This signs you out and erases the PIN on this phone. Your saved messages stay on this phone. Sign in again with your parent account and set a new PIN.</string>
     <string name="pin_forgot_confirm">Sign out and erase PIN</string>
+
+    <!-- Menu tab -->
+    <string name="tab_menu">Menu</string>
+    <string name="menu_title">Menu</string>
+    <string name="menu_storage">Storage and sync</string>
+    <string name="menu_watch">Watch, zones, media and usage</string>
+    <string name="menu_device">Device controls</string>
+    <string name="menu_diagnostics">Diagnostics</string>
+    <string name="menu_blocked">Blocked apps</string>
+    <string name="menu_capture">Capture settings</string>
+    <string name="menu_account">Account</string>
+    <string name="menu_saved">Saved on this phone: %1$d chats · %2$d alerts · %3$.1f MB</string>
+    <string name="menu_diagnostics_text">Device: %1$s\nPaired: %2$s\nLast seen: %3$s\nApp version: %4$s</string>
+    <string name="reload_from_start">Reload from start</string>
+    <string name="reload_confirm">Forget how far loading has got and start again from the newest messages? Your saved messages stay — the next Load all will check them against the server and add anything missing.</string>
+    <string name="reload">Reload</string>
+    <string name="reloaded">Ready to load from the start again.</string>
+    <string name="lock_phone">Lock phone</string>
+    <string name="unlock_phone">Unlock phone</string>
+    <string name="lock_confirm">Send a lock command to this phone?</string>
+    <string name="unlock_confirm">Send an unlock command to this phone?</string>
+    <string name="send">Send</string>
+    <string name="command_sent">Command sent.</string>
+    <string name="command_failed">Could not send the command.</string>
+    <string name="not_available_server">This server does not have that yet.</string>
+    <string name="none_blocked">No apps blocked.</string>
+    <string name="capture_default">Capture is set to the defaults.</string>
+
+    <!-- Watchlist -->
+    <string name="watchlist_title">Watchlist</string>
+    <string name="watch_term_hint">Name, number or keyword…</string>
+    <string name="add">Add</string>
+    <string name="view_matches">Matches</string>
+    <string name="delete">Delete</string>
+    <string name="no_terms">Nothing on the watchlist yet. Add a name, number or keyword above.</string>
+    <string name="watch_matches_for">Matches for “%1$s”</string>
+    <string name="no_matches">No matches yet.</string>
+    <string name="watch_total">%1$d matches</string>
+
+    <!-- Safe zones -->
+    <string name="geofences_title">Safe zones</string>
+    <string name="zone_name_hint">Zone name, e.g. Home</string>
+    <string name="add_zone">Add zone</string>
+    <string name="no_zones">No safe zones yet. Add one around the latest location above.</string>
+
+    <!-- Media -->
+    <string name="media_title">Media</string>
+    <string name="no_media">No media captured yet.</string>
+    <string name="media_note">Open a file from the web dashboard to view it.</string>
+
+    <!-- App usage -->
+    <string name="usage_title">App usage</string>
+    <string name="no_usage">No app usage reported yet.</string>
+
+    <!-- Alerts paging -->
+    <string name="load_older_alerts">Load older alerts</string>
 </resources>

@@ -233,6 +233,25 @@ class LocalDb(context: Context) :
         dayStart: String?,
         query: String?,
         limit: Int = 500,
+    ): List<ConversationRow> = conversations(
+        server, deviceId,
+        apps = if (app == null) null else listOf(app),
+        dayStart, query, limit,
+    )
+
+    /**
+     * Conversations for any of [apps] (or all apps when [apps] is null), newest first.
+     * A list is needed because one app can be stored under more than one value —
+     * TikTok as "com.zhiliaoapp.musically" and as "musically" — and picking TikTok
+     * must show both, not only the one the picker value happens to match.
+     */
+    fun conversations(
+        server: String,
+        deviceId: String,
+        apps: List<String>?,
+        dayStart: String?,
+        query: String?,
+        limit: Int = 500,
     ): List<ConversationRow> {
         val db = readableDatabase
         val args = mutableListOf<String>()
@@ -241,9 +260,10 @@ class LocalDb(context: Context) :
         )
         args.add(server)
         args.add(deviceId)
-        if (app != null) {
-            where.append(" AND app = ?")
-            args.add(app)
+        if (apps != null) {
+            if (apps.isEmpty()) return emptyList()
+            where.append(" AND app IN (${apps.joinToString(",") { "?" }})")
+            args.addAll(apps)
         }
         if (dayStart != null) {
             where.append(" AND captured_at >= ?")
@@ -402,6 +422,39 @@ class LocalDb(context: Context) :
             while (c.moveToNext()) c.getString(0)?.let { out.add(it) }
         }
         return out
+    }
+
+    /** True when an event with this id is already saved for this server + device. */
+    fun hasEvent(server: String, deviceId: String, id: String): Boolean {
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT COUNT(*) FROM events WHERE server = ? AND device_id = ? AND id = ?",
+            arrayOf(server, deviceId, id),
+        ).use { c ->
+            return c.moveToFirst() && c.getLong(0) > 0
+        }
+    }
+
+    /**
+     * Forget the saved paging cursor and "done" for one kind + source, so the next
+     * Load all walks from the newest page again. Used by "Reload from start" in the
+     * Menu. It deletes only the sync state — never the saved messages.
+     */
+    fun clearSyncState(server: String, deviceId: String, kind: String, source: String) {
+        writableDatabase.delete(
+            "sync_state",
+            "server = ? AND device_id = ? AND kind = ? AND source = ?",
+            arrayOf(server, deviceId, kind, source),
+        )
+    }
+
+    /** Forget the saved paging state for every source of one kind (chat + alerts). */
+    fun clearSyncStateForKind(server: String, deviceId: String, kind: String) {
+        writableDatabase.delete(
+            "sync_state",
+            "server = ? AND device_id = ? AND kind = ?",
+            arrayOf(server, deviceId, kind),
+        )
     }
 
     fun getSyncState(server: String, deviceId: String, kind: String, source: String): SyncState? {

@@ -133,6 +133,39 @@ class LocalDbTest {
     }
 
     @Test
+    fun hasEventFindsSavedEventOnly() {
+        db.upsertEvents(listOf(event("1")))
+        assertTrue(db.hasEvent("aws", "device-g", "1"))
+        assertFalse(db.hasEvent("aws", "device-g", "2"))
+        assertFalse(db.hasEvent("cloudflare", "device-g", "1"))
+    }
+
+    @Test
+    fun clearSyncStateForgetsCursorAndDone() {
+        db.putSyncState(
+            "aws", "device-g", "message", "chat",
+            LocalDb.SyncState("2026-12-09T00:00:00Z", "evt-9", true),
+        )
+        db.clearSyncState("aws", "device-g", "message", "chat")
+        assertNull(db.getSyncState("aws", "device-g", "message", "chat"))
+    }
+
+    @Test
+    fun clearSyncStateForKindClearsChatAndAlerts() {
+        db.putSyncState(
+            "aws", "device-g", "message", "chat",
+            LocalDb.SyncState("2026-12-09T00:00:00Z", "evt-9", true),
+        )
+        db.putSyncState(
+            "aws", "device-g", "message", "notification",
+            LocalDb.SyncState("2026-12-09T00:00:00Z", "evt-9", true),
+        )
+        db.clearSyncStateForKind("aws", "device-g", "message")
+        assertNull(db.getSyncState("aws", "device-g", "message", "chat"))
+        assertNull(db.getSyncState("aws", "device-g", "message", "notification"))
+    }
+
+    @Test
     fun syncStateRoundTrip() {
         assertNull(db.getSyncState("aws", "device-g", "message", "chat"))
         db.putSyncState(

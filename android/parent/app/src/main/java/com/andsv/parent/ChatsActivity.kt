@@ -1,20 +1,16 @@
 package com.andsv.parent
 
 import android.content.Intent
-import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
-import android.util.TypedValue
 import android.view.View
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.andsv.parent.databinding.ActivityChatsBinding
@@ -31,9 +27,18 @@ import java.time.format.DateTimeFormatter
 /**
  * Native Chats: conversations saved on this phone, from the phone's own SQLite database —
  * not the browser. Loading, searching, and signing out behave like the fixed web dashboard:
- * "Load all messages" keeps tapping "Load more" by itself until the end; signing out never
- * deletes the saved copy; the search word is kept per app; and switching apps never wipes it.
- * Day and App are chips, not dropdowns — one tap, always visible, like the web's filters.
+ * "Load all messages" keeps loading by itself until the server has nothing more; signing
+ * out never deletes the saved copy; the search word is kept per app; and switching apps
+ * never wipes it.
+ *
+ * Day and App are dropdowns, as they were before the chips — one tap to open the list,
+ * like the web's filters. The App list shows real names (WhatsApp, WhatsApp Business,
+ * TikTok, Messenger, Instagram, Snapchat, Telegram, Facebook) for every app the family
+ * uses, even one with no messages saved yet, never raw values like "android" or
+ * "musically". Picking an app shows every stored spelling of it.
+ *
+ * "Sync new" and "Erase saved copy" live in the Menu tab now, not at the bottom of
+ * this screen.
  */
 class ChatsActivity : AppCompatActivity() {
 
@@ -53,9 +58,13 @@ class ChatsActivity : AppCompatActivity() {
         "Last 7 days" to 7,
     )
     private var dayIndex = 0
+    /** Picker values: null means All apps, otherwise a stored app value. */
     private var appValues: List<String?> = listOf(null)
     private var appIndex = 0
+    /** Raw app values already saved on this phone, for matching stored spellings. */
+    private var savedAppValues: List<String> = emptyList()
     private var settingSearchText = false
+    private var spinnersReady = false
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
     private var loadJob: Job? = null
@@ -88,7 +97,20 @@ class ChatsActivity : AppCompatActivity() {
         binding.list.layoutManager = LinearLayoutManager(this)
         binding.list.adapter = adapter
 
-        buildDayChips()
+        setupDropdown(binding.daySpinner, dayOptions.map { it.first }) { position ->
+            if (dayIndex != position) {
+                dayIndex = position
+                refreshList()
+            }
+        }
+        setupDropdown(binding.appSpinner, listOf(getString(R.string.all_apps))) { position ->
+            if (appIndex != position) {
+                appIndex = position
+                restoreSearchWord()
+                refreshAppDropdown()
+                refreshList()
+            }
+        }
 
         binding.search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -108,14 +130,12 @@ class ChatsActivity : AppCompatActivity() {
         binding.loadMore.setOnClickListener { loadMore() }
         binding.loadAll.setOnClickListener { loadAll() }
         binding.stopLoading.setOnClickListener { stopLoading() }
-        binding.syncNew.setOnClickListener { syncNew() }
-        binding.eraseSaved.setOnClickListener { askErase() }
         DeviceNav.bind(
             binding.bottomNav.root, this, DeviceNav.Tab.CHATS,
             deviceId, binding.title.text.toString(),
         )
 
-        refreshAppChips()
+        refreshAppDropdown()
         restoreSearchWord()
         refreshList()
         refreshSavedLine()
@@ -128,7 +148,31 @@ class ChatsActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun setupDropdown(spinner: Spinner, labels: List<String>, onPick: (Int) -> Unit) {
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinner.adapter = adapter
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, id: Long) {
+                if (!spinnersReady) return
+                onPick(position)
+            }
+            override fun onNothingSelected(parent: AdapterView<*>) = Unit
+        }
+    }
+
     private fun currentApp(): String? = appValues.getOrNull(appIndex)
+
+    /**
+     * Every stored app value that means the picked app — one app can be stored under
+     * more than one value, and picking it must show all of them. Null means All apps.
+     */
+    private fun currentAppFilterValues(): List<String>? {
+        val picked = currentApp() ?: return null
+        val label = AppLabel.label(picked)
+        val values = (savedAppValues.filter { AppLabel.label(it) == label } + picked).distinct()
+        return values
+    }
 
     private fun dayStartIso(): String? {
         val daysBack = dayOptions[dayIndex].second ?: return null
@@ -139,66 +183,25 @@ class ChatsActivity : AppCompatActivity() {
 
     private fun dayStartInstant(): Instant? = dayStartIso()?.let { Instant.parse(it) }
 
-    /** One filter chip: filled brand blue when selected, quiet grey when not. */
-    private fun chip(text: String, selected: Boolean, onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            this.text = text
-            setTextColor(
-                ContextCompat.getColor(
-                    this@ChatsActivity,
-                    if (selected) R.color.on_brand else R.color.ink,
-                ),
-            )
-            setBackgroundResource(
-                if (selected) R.drawable.chip_selected else R.drawable.chip_unselected,
-            )
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTypeface(typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = dp(8) }
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun buildDayChips() {
-        binding.dayChips.removeAllViews()
-        dayOptions.forEachIndexed { index, (label, _) ->
-            binding.dayChips.addView(
-                chip(label, index == dayIndex) {
-                    if (dayIndex != index) {
-                        dayIndex = index
-                        buildDayChips()
-                        refreshList()
-                    }
-                },
-            )
-        }
-    }
-
-    private fun refreshAppChips() {
+    private fun refreshAppDropdown() {
         lifecycleScope.launch(Dispatchers.IO) {
-            val apps = db.savedApps(serverId, deviceId)
+            val saved = db.savedApps(serverId, deviceId)
             withContext(Dispatchers.Main) {
+                savedAppValues = saved
                 val selected = currentApp()
-                appValues = listOf(null) + apps
-                val labels = listOf(getString(R.string.all_apps)) + apps.map { it.substringAfterLast('.') }
+                appValues = listOf(null) + AppLabel.pickerValues(saved)
+                val labels = listOf(getString(R.string.all_apps)) +
+                    appValues.drop(1).map { AppLabel.label(it) }
                 appIndex = appValues.indexOf(selected).takeIf { it >= 0 } ?: 0
-                binding.appChips.removeAllViews()
-                labels.forEachIndexed { index, label ->
-                    binding.appChips.addView(
-                        chip(label, index == appIndex) {
-                            if (appIndex != index) {
-                                appIndex = index
-                                restoreSearchWord()
-                                refreshAppChips()
-                                refreshList()
-                            }
-                        },
-                    )
-                }
+                val adapter = ArrayAdapter(
+                    this@ChatsActivity,
+                    android.R.layout.simple_spinner_item,
+                    labels,
+                )
+                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                binding.appSpinner.adapter = adapter
+                binding.appSpinner.setSelection(appIndex)
+                spinnersReady = true
             }
         }
     }
@@ -225,11 +228,11 @@ class ChatsActivity : AppCompatActivity() {
     }
 
     private fun refreshList() {
-        val app = currentApp()
+        val apps = currentAppFilterValues()
         val dayStart = dayStartIso()
         val query = binding.search.text?.toString() ?: ""
         lifecycleScope.launch(Dispatchers.IO) {
-            val rows = db.conversations(serverId, deviceId, app, dayStart, query)
+            val rows = db.conversations(serverId, deviceId, apps, dayStart, query)
             withContext(Dispatchers.Main) {
                 adapter.update(rows)
                 binding.empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
@@ -259,7 +262,7 @@ class ChatsActivity : AppCompatActivity() {
                         getString(R.string.loaded_total, result.loadedTotal)
                     }
                     refreshList()
-                    refreshAppChips()
+                    refreshAppDropdown()
                     refreshSavedLine()
                 }
             } catch (e: Exception) {
@@ -295,7 +298,7 @@ class ChatsActivity : AppCompatActivity() {
                             getString(R.string.loaded_total, result.loadedTotal)
                     }
                     refreshList()
-                    refreshAppChips()
+                    refreshAppDropdown()
                     refreshSavedLine()
                 }
             } catch (e: CancellationException) {
@@ -318,56 +321,11 @@ class ChatsActivity : AppCompatActivity() {
         loadJob?.cancel()
     }
 
-    private fun syncNew() {
-        setLoading(true)
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                sync.syncNew()
-                withContext(Dispatchers.Main) {
-                    binding.progress.text = getString(R.string.synced_new)
-                    refreshList()
-                    refreshAppChips()
-                    refreshSavedLine()
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    binding.progress.text = getString(R.string.load_failed, e.message ?: "")
-                }
-            } finally {
-                withContext(Dispatchers.Main) { setLoading(false) }
-            }
-        }
-    }
-
-    private fun askErase() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.erase_saved_copy)
-            .setMessage(R.string.erase_saved_confirm)
-            .setPositiveButton(R.string.erase) { _, _ ->
-                lifecycleScope.launch(Dispatchers.IO) {
-                    db.erase(serverId, deviceId)
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            this@ChatsActivity, R.string.erased, Toast.LENGTH_SHORT,
-                        ).show()
-                        refreshList()
-                        refreshAppChips()
-                        refreshSavedLine()
-                    }
-                }
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
-    }
-
     private fun setLoading(loading: Boolean) {
         binding.loadMore.isEnabled = !loading
         binding.loadAll.isEnabled = !loading
-        binding.syncNew.isEnabled = !loading
         binding.stopLoading.visibility = if (loading) View.VISIBLE else View.GONE
         binding.loadProgress.visibility = if (loading) View.VISIBLE else View.GONE
         if (loading) binding.progress.text = getString(R.string.loading)
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

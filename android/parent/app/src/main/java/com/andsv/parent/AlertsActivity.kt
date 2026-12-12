@@ -35,6 +35,9 @@ class AlertsActivity : AppCompatActivity() {
     private var deviceId: String = ""
     private var serverId: String = "cloudflare"
 
+    /** Alerts currently shown, so "Load older alerts" can append the next page. */
+    private var shown: List<LocalDb.StoredEvent> = emptyList()
+
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
     private var loadJob: Job? = null
@@ -75,7 +78,7 @@ class AlertsActivity : AppCompatActivity() {
         binding.loadMore.setOnClickListener { loadMore() }
         binding.loadAll.setOnClickListener { loadAll() }
         binding.stopLoading.setOnClickListener { stopLoading() }
-        binding.syncNew.setOnClickListener { syncNew() }
+        binding.loadOlder.setOnClickListener { loadOlder() }
         DeviceNav.bind(
             binding.bottomNav.root, this, DeviceNav.Tab.ALERTS,
             deviceId, intent.getStringExtra("deviceName") ?: "",
@@ -99,8 +102,25 @@ class AlertsActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val rows = db.alertMessages(serverId, deviceId, query, null)
             withContext(Dispatchers.Main) {
+                shown = rows
                 adapter.update(rows)
                 binding.empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+                binding.loadOlder.visibility = if (rows.size < 500) View.GONE else View.VISIBLE
+            }
+        }
+    }
+
+    /** Append the next 500 saved alerts, so thousands of alerts can be walked. */
+    private fun loadOlder() {
+        val last = shown.lastOrNull() ?: return
+        val before = "${last.capturedAt}|${last.id}"
+        val query = currentQuery()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val rows = db.alertMessages(serverId, deviceId, query, before)
+            withContext(Dispatchers.Main) {
+                shown = shown + rows
+                adapter.update(shown)
+                binding.loadOlder.visibility = if (rows.size < 500) View.GONE else View.VISIBLE
             }
         }
     }
@@ -184,30 +204,9 @@ class AlertsActivity : AppCompatActivity() {
         loadJob?.cancel()
     }
 
-    private fun syncNew() {
-        setLoading(true)
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                sync.syncNew()
-                withContext(Dispatchers.Main) {
-                    binding.progress.text = getString(R.string.synced_new)
-                    refreshList()
-                    refreshSavedLine()
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    binding.progress.text = getString(R.string.load_failed, e.message ?: "")
-                }
-            } finally {
-                withContext(Dispatchers.Main) { setLoading(false) }
-            }
-        }
-    }
-
     private fun setLoading(loading: Boolean) {
         binding.loadMore.isEnabled = !loading
         binding.loadAll.isEnabled = !loading
-        binding.syncNew.isEnabled = !loading
         binding.stopLoading.visibility = if (loading) View.VISIBLE else View.GONE
         if (loading) binding.progress.text = getString(R.string.loading)
     }

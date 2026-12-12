@@ -52,6 +52,26 @@
             android:exported="false" />
 
         <activity
+            android:name=".MenuActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".WatchlistActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".GeofencesActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".MediaActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".UsageActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ThreadActivity"
             android:exported="false" />
 
