@@ -1,9 +1,11 @@
 package com.andsv.parent
 
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -135,6 +137,10 @@ class ChatSyncTest {
     @Test
     fun cancelledMidRunKeepsWhatWasSaved() = runBlocking {
         // A fetcher that keeps returning the same page: cancelling must keep page one.
+        // Wait for the first page to actually be saved (via onProgress) before
+        // cancelling — a fixed wall-clock delay is not proof a page was saved,
+        // and on a slow runner the first fetch can still be in flight.
+        val firstPageSaved = CompletableDeferred<Unit>()
         val hanging = ChatSync(
             fetchPage = { _, _ ->
                 delay(50)
@@ -142,14 +148,14 @@ class ChatSyncTest {
             },
             db = db, server = "aws", deviceId = "device-g",
         )
-        val job = launch { hanging.loadAll(dayStart = null) }
-        delay(120)
-        job.cancel()
-        try {
-            job.join()
-        } catch (e: Exception) {
-            // Cancellation is expected here.
+        val job = launch {
+            hanging.loadAll(dayStart = null) { _, batches, _ ->
+                if (batches >= 1) firstPageSaved.complete(Unit)
+            }
         }
+        withTimeout(10_000) { firstPageSaved.await() }
+        job.cancel()
+        job.join()
         assertEquals(1L, db.countEvents("aws", "device-g", "message"))
         val state = db.getSyncState("aws", "device-g", "message", "chat")
         assertTrue(state != null && !state.done)
