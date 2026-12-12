@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check G AWS data: Dec 3-9 per-day chat/notification/call counts, latest chat
-# run: 1797095683.387
+# run: 1797096247.456
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
