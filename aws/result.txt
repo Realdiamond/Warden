@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "PROBE_RESULT {\"by_source_all_messages\":[{\"source\":\"chat\",\"n\":207765},{\"source\":\"notification\",\"n\":5929}],\"tiktok_total\":34376,\"tiktok_by_source\":{\"chat\":34376},\"tiktok_notification_rows\":0,\"decrypt_failed\":0}\n"
+    "Output": "ODK_DELTA_RESULT {\"scanned_messages\":10772,\"decrypt_failed\":0,\"odk_official1_new\":0,\"odk_official1_messages\":[],\"latest_captured\":\"2026-12-03T16:27:38.927Z\",\"latest_received\":\"2026-12-12T08:14:22.358Z\"}\n"
 }
