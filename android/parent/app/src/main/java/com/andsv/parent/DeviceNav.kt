@@ -30,6 +30,12 @@ object DeviceNav {
         LOCATION(LocationActivity::class.java),
     }
 
+    private data class TabViews(
+        val container: LinearLayout,
+        val icon: ImageView,
+        val label: TextView,
+    )
+
     /** The hamburger at the top left of a screen: opens the Menu for this device. */
     fun bindMenuButton(
         button: View,

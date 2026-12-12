@@ -1,5 +1,6 @@
 package com.andsv.parent
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
