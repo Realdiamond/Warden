@@ -97,7 +97,7 @@ class ThreadActivity : AppCompatActivity() {
                 binding.endLine.visibility = if (endReached) View.VISIBLE else View.GONE
                 binding.loadOlder.visibility = if (endReached) View.GONE else View.VISIBLE
                 binding.matchCount.text = if (searching) {
-                    getString(R.string.match_count, adapter.itemCount)
+                    getString(R.string.match_count, adapter.messageCount())
                 } else {
                     ""
                 }
@@ -117,7 +117,7 @@ class ThreadActivity : AppCompatActivity() {
                 endReached = page.size < PAGE_SIZE
                 binding.endLine.visibility = if (endReached) View.VISIBLE else View.GONE
                 binding.loadOlder.visibility = if (endReached) View.GONE else View.VISIBLE
-                if (searching) binding.matchCount.text = getString(R.string.match_count, adapter.itemCount)
+                if (searching) binding.matchCount.text = getString(R.string.match_count, adapter.messageCount())
             }
         }
     }

@@ -1,17 +1,20 @@
 package com.andsv.parent
 
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.andsv.parent.databinding.ActivityChatsBinding
@@ -30,6 +33,7 @@ import java.time.format.DateTimeFormatter
  * not the browser. Loading, searching, and signing out behave like the fixed web dashboard:
  * "Load all messages" keeps tapping "Load more" by itself until the end; signing out never
  * deletes the saved copy; the search word is kept per app; and switching apps never wipes it.
+ * Day and App are chips, not dropdowns — one tap, always visible, like the web's filters.
  */
 class ChatsActivity : AppCompatActivity() {
 
@@ -84,28 +88,7 @@ class ChatsActivity : AppCompatActivity() {
         binding.list.layoutManager = LinearLayoutManager(this)
         binding.list.adapter = adapter
 
-        binding.daySpinner.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_item, dayOptions.map { it.first },
-        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        binding.daySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>, view: View?, pos: Int, id: Long) {
-                if (dayIndex != pos) {
-                    dayIndex = pos
-                    refreshList()
-                }
-            }
-            override fun onNothingSelected(parent: AdapterView<*>) = Unit
-        }
-        binding.appSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>, view: View?, pos: Int, id: Long) {
-                if (appIndex != pos) {
-                    appIndex = pos
-                    restoreSearchWord()
-                    refreshList()
-                }
-            }
-            override fun onNothingSelected(parent: AdapterView<*>) = Unit
-        }
+        buildDayChips()
 
         binding.search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -132,7 +115,7 @@ class ChatsActivity : AppCompatActivity() {
             deviceId, binding.title.text.toString(),
         )
 
-        refreshAppSpinner()
+        refreshAppChips()
         restoreSearchWord()
         refreshList()
         refreshSavedLine()
@@ -156,21 +139,66 @@ class ChatsActivity : AppCompatActivity() {
 
     private fun dayStartInstant(): Instant? = dayStartIso()?.let { Instant.parse(it) }
 
-    private fun refreshAppSpinner() {
+    /** One filter chip: filled brand blue when selected, quiet grey when not. */
+    private fun chip(text: String, selected: Boolean, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            this.text = text
+            setTextColor(
+                ContextCompat.getColor(
+                    this@ChatsActivity,
+                    if (selected) R.color.on_brand else R.color.ink,
+                ),
+            )
+            setBackgroundResource(
+                if (selected) R.drawable.chip_selected else R.drawable.chip_unselected,
+            )
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTypeface(typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun buildDayChips() {
+        binding.dayChips.removeAllViews()
+        dayOptions.forEachIndexed { index, (label, _) ->
+            binding.dayChips.addView(
+                chip(label, index == dayIndex) {
+                    if (dayIndex != index) {
+                        dayIndex = index
+                        buildDayChips()
+                        refreshList()
+                    }
+                },
+            )
+        }
+    }
+
+    private fun refreshAppChips() {
         lifecycleScope.launch(Dispatchers.IO) {
             val apps = db.savedApps(serverId, deviceId)
             withContext(Dispatchers.Main) {
                 val selected = currentApp()
                 appValues = listOf(null) + apps
                 val labels = listOf(getString(R.string.all_apps)) + apps.map { it.substringAfterLast('.') }
-                binding.appSpinner.adapter = ArrayAdapter(
-                    this@ChatsActivity,
-                    android.R.layout.simple_spinner_item,
-                    labels,
-                ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-                val restored = appValues.indexOf(selected).takeIf { it >= 0 } ?: 0
-                appIndex = restored
-                binding.appSpinner.setSelection(restored)
+                appIndex = appValues.indexOf(selected).takeIf { it >= 0 } ?: 0
+                binding.appChips.removeAllViews()
+                labels.forEachIndexed { index, label ->
+                    binding.appChips.addView(
+                        chip(label, index == appIndex) {
+                            if (appIndex != index) {
+                                appIndex = index
+                                restoreSearchWord()
+                                refreshAppChips()
+                                refreshList()
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -231,7 +259,7 @@ class ChatsActivity : AppCompatActivity() {
                         getString(R.string.loaded_total, result.loadedTotal)
                     }
                     refreshList()
-                    refreshAppSpinner()
+                    refreshAppChips()
                     refreshSavedLine()
                 }
             } catch (e: Exception) {
@@ -267,7 +295,7 @@ class ChatsActivity : AppCompatActivity() {
                             getString(R.string.loaded_total, result.loadedTotal)
                     }
                     refreshList()
-                    refreshAppSpinner()
+                    refreshAppChips()
                     refreshSavedLine()
                 }
             } catch (e: CancellationException) {
@@ -298,7 +326,7 @@ class ChatsActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     binding.progress.text = getString(R.string.synced_new)
                     refreshList()
-                    refreshAppSpinner()
+                    refreshAppChips()
                     refreshSavedLine()
                 }
             } catch (e: Exception) {
@@ -323,7 +351,7 @@ class ChatsActivity : AppCompatActivity() {
                             this@ChatsActivity, R.string.erased, Toast.LENGTH_SHORT,
                         ).show()
                         refreshList()
-                        refreshAppSpinner()
+                        refreshAppChips()
                         refreshSavedLine()
                     }
                 }
@@ -337,6 +365,9 @@ class ChatsActivity : AppCompatActivity() {
         binding.loadAll.isEnabled = !loading
         binding.syncNew.isEnabled = !loading
         binding.stopLoading.visibility = if (loading) View.VISIBLE else View.GONE
+        binding.loadProgress.visibility = if (loading) View.VISIBLE else View.GONE
         if (loading) binding.progress.text = getString(R.string.loading)
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Today tab for one device: what happened today, at a glance. -->
+<!-- Today tab for one device: a navy hero, then stat cards, then latest activity
+     and location — the web dashboard's Today, translated for a phone. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -18,27 +19,44 @@
             android:orientation="vertical"
             android:padding="20dp">
 
-            <TextView
-                android:id="@+id/title"
+            <!-- Hero: device name, server, and what is saved on this phone -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textColor="@color/ink"
-                android:textSize="22sp"
-                android:textStyle="bold" />
+                android:background="@drawable/card_hero"
+                android:orientation="vertical"
+                android:padding="20dp">
 
-            <TextView
-                android:id="@+id/serverLine"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:textColor="@color/muted"
-                android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/hero_ink"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/serverLine"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:textColor="@color/hero_muted"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/hero_subtitle"
+                    android:textColor="@color/hero_ink"
+                    android:textSize="15sp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="10dp"
                 android:textColor="@color/muted"
                 android:textSize="14sp" />
 
@@ -53,16 +71,16 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_panel"
+                    android:background="@drawable/card_bg"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="16dp">
 
                     <TextView
                         android:id="@+id/chatsToday"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/ink"
-                        android:textSize="22sp"
+                        android:textColor="@color/cat_chat"
+                        android:textSize="24sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -77,18 +95,18 @@
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="12dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_panel"
+                    android:background="@drawable/card_bg"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="16dp">
 
                     <TextView
                         android:id="@+id/alertsToday"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/ink"
-                        android:textSize="22sp"
+                        android:textColor="@color/cat_alert"
+                        android:textSize="24sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -104,23 +122,23 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="12dp"
                 android:orientation="horizontal">
 
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_panel"
+                    android:background="@drawable/card_bg"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="16dp">
 
                     <TextView
                         android:id="@+id/callsToday"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/ink"
-                        android:textSize="22sp"
+                        android:textColor="@color/cat_call"
+                        android:textSize="24sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -135,18 +153,18 @@
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="12dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_panel"
+                    android:background="@drawable/card_bg"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="16dp">
 
                     <TextView
                         android:id="@+id/savedValue"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/ink"
-                        android:textSize="22sp"
+                        android:textColor="@color/ok"
+                        android:textSize="24sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -164,9 +182,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:background="@drawable/bg_panel"
+                android:background="@drawable/card_bg"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="18dp">
 
                 <TextView
                     style="@style/Text.Andsv.SectionHeader"
@@ -189,9 +207,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:background="@drawable/bg_panel"
+                android:background="@drawable/card_bg"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="18dp">
 
                 <TextView
                     style="@style/Text.Andsv.SectionHeader"
@@ -212,7 +230,7 @@
                     android:id="@+id/openMap"
                     style="@style/Widget.Andsv.Button.Secondary"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_height="48dp"
                     android:layout_marginTop="12dp"
                     android:text="@string/open_map" />
             </LinearLayout>
@@ -229,7 +247,7 @@
                     android:id="@+id/openChats"
                     style="@style/Widget.Andsv.Button.Primary"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="56dp"
                     android:layout_weight="1"
                     android:text="@string/chats_on_phone" />
 
@@ -237,7 +255,7 @@
                     android:id="@+id/openWeb"
                     style="@style/Widget.Andsv.Button.Secondary"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="56dp"
                     android:layout_marginStart="8dp"
                     android:layout_weight="1"
                     android:text="@string/open_web_dashboard" />

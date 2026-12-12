@@ -76,18 +76,24 @@ class LocationActivity : AppCompatActivity() {
         }
     }
 
-    /** One history row: when, and where. */
+    /** One history row: a dot on the timeline, when, and where. */
     private fun locationRow(event: LocationEvent): View {
-        val pad = dp(14)
+        val pad = dp(16)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(pad, pad, pad, pad)
-            setBackgroundResource(R.drawable.bg_panel)
+            setBackgroundResource(R.drawable.card_bg)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, 0, 0, dp(10)) }
+            ).apply { setMargins(0, 0, 0, dp(12)) }
+        }
+        val dot = View(this).apply {
+            setBackgroundResource(R.drawable.avatar_circle)
+            layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply {
+                marginEnd = dp(12)
+            }
         }
         val whenView = TextView(this).apply {
             text = event.capturedAt
@@ -101,6 +107,7 @@ class LocationActivity : AppCompatActivity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = android.graphics.Typeface.MONOSPACE
         }
+        row.addView(dot)
         row.addView(whenView)
         row.addView(whereView)
         return row

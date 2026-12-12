@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Guardian design system, dark variant: same names as values/colors.xml,
+         mapped to the web dashboard's [data-theme="dark"] tokens. -->
+    <!-- Surfaces -->
+    <color name="bg">#0B1220</color>
+    <color name="bg_elevated">#16233A</color>
+    <color name="surface">#101A2C</color>
+    <color name="surface_raised">#16233A</color>
+    <color name="sunk">#0D1526</color>
+    <color name="border">#1E2C44</color>
+    <color name="border_strong">#2B3D5C</color>
+
+    <!-- Text -->
+    <color name="ink">#E8EEF7</color>
+    <color name="ink_dim">#C2CEDE</color>
+    <color name="muted">#93A3BB</color>
+    <color name="faint">#7C8DAB</color>
+
+    <!-- Brand / accent: the web's blue primary, lightened for dark surfaces -->
+    <color name="brand">#60A5FA</color>
+    <color name="brand_dim">#93C5FD</color>
+    <color name="brand_wash">#1E3A5F</color>
+    <color name="white">#FFFFFF</color>
+    <color name="on_brand">#0B1220</color>
+
+    <!-- Hero card (navy, same in light and dark) -->
+    <color name="hero">#0F1E33</color>
+    <color name="hero_ink">#F2F6FC</color>
+    <color name="hero_muted">#A9BCD6</color>
+
+    <!-- Status -->
+    <color name="ok">#4ADE80</color>
+    <color name="ok_wash">#14532D</color>
+    <color name="warn">#F59E0B</color>
+    <color name="warn_wash">#451A03</color>
+    <color name="danger">#F87171</color>
+    <color name="danger_wash">#450A0A</color>
+    <color name="error">#F87171</color>
+
+    <!-- Categorical colours for the kinds of activity -->
+    <color name="cat_chat">#60A5FA</color>
+    <color name="cat_call">#A78BFA</color>
+    <color name="cat_place">#F59E0B</color>
+    <color name="cat_alert">#F472B6</color>
+
+    <color name="card_border">#1E2C44</color>
+    <color name="ic_launcher_background">#FFFFFFFF</color>
+</resources>

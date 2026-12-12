@@ -5,7 +5,8 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.andsv.parent.databinding.ItemConversationBinding
 
-/** One row in the Chats list: conversation name, last message, count and last time. */
+/** One row in the Chats list: an avatar with the first letter, the conversation
+ * name, the last message, the count and last time, and the app as a pill. */
 class ConversationAdapter(
     private var rows: List<LocalDb.ConversationRow>,
     private val onClick: (LocalDb.ConversationRow) -> Unit,
@@ -22,6 +23,7 @@ class ConversationAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val row = rows[position]
+        holder.binding.avatar.text = row.conversation.firstOrNull()?.uppercase().orEmpty()
         holder.binding.name.text = row.conversation
         val preview = row.lastText?.takeIf { it.isNotBlank() } ?: ""
         holder.binding.preview.text = if (row.lastSender.isNullOrBlank()) {
@@ -29,7 +31,8 @@ class ConversationAdapter(
         } else {
             "${row.lastSender}: $preview"
         }
-        holder.binding.meta.text = "${appLabel(row.app)} · ${row.count} messages · ${row.lastCapturedAt}"
+        holder.binding.meta.text = "${row.count} messages · ${row.lastCapturedAt}"
+        holder.binding.appPill.text = appLabel(row.app)
         holder.itemView.setOnClickListener { onClick(row) }
     }
 

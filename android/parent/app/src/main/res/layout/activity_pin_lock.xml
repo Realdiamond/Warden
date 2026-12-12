@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- PIN lock: four dots that fill as you type, then a round keypad. The dots
+     are brand blue; the keys are 72dp circles. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -13,19 +15,20 @@
         android:padding="20dp">
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="4dp"
+            android:background="@drawable/card_hero"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:padding="20dp">
 
             <FrameLayout
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_brand_mark">
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/avatar_circle">
                 <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
                     android:layout_gravity="center"
                     android:src="@drawable/ic_check" />
             </FrameLayout>
@@ -33,9 +36,9 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="14dp"
                 android:text="@string/app_name"
-                android:textColor="@color/ink"
+                android:textColor="@color/hero_ink"
                 android:textSize="22sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -44,7 +47,7 @@
             android:id="@+id/pinTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginTop="24dp"
             android:text="@string/pin_title_unlock"
             android:textColor="@color/ink"
             android:textSize="20sp"
@@ -72,7 +75,7 @@
                 android:layout_height="wrap_content"
                 android:layout_margin="8dp"
                 android:text="○"
-                android:textColor="@color/ink"
+                android:textColor="@color/brand"
                 android:textSize="30sp" />
 
             <TextView
@@ -81,7 +84,7 @@
                 android:layout_height="wrap_content"
                 android:layout_margin="8dp"
                 android:text="○"
-                android:textColor="@color/ink"
+                android:textColor="@color/brand"
                 android:textSize="30sp" />
 
             <TextView
@@ -90,7 +93,7 @@
                 android:layout_height="wrap_content"
                 android:layout_margin="8dp"
                 android:text="○"
-                android:textColor="@color/ink"
+                android:textColor="@color/brand"
                 android:textSize="30sp" />
 
             <TextView
@@ -99,7 +102,7 @@
                 android:layout_height="wrap_content"
                 android:layout_margin="8dp"
                 android:text="○"
-                android:textColor="@color/ink"
+                android:textColor="@color/brand"
                 android:textSize="30sp" />
         </LinearLayout>
 
@@ -112,81 +115,90 @@
 
             <Button
                 android:id="@+id/key1"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="1"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
 
             <Button
                 android:id="@+id/key2"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="2"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
 
             <Button
                 android:id="@+id/key3"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="3"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
 
             <Button
                 android:id="@+id/key4"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="4"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
 
             <Button
                 android:id="@+id/key5"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="5"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
 
             <Button
                 android:id="@+id/key6"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="6"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
 
             <Button
                 android:id="@+id/key7"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="7"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
 
             <Button
                 android:id="@+id/key8"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="8"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
 
             <Button
                 android:id="@+id/key9"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="9"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
@@ -194,17 +206,19 @@
             <Button
                 android:id="@+id/keyClear"
                 style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
                 android:text="@string/clear"
                 android:textColor="@color/brand_dim"
                 android:textSize="16sp" />
 
             <Button
                 android:id="@+id/key0"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
+                android:background="@drawable/key_circle"
                 android:text="0"
                 android:textColor="@color/ink"
                 android:textSize="24sp" />
@@ -212,8 +226,9 @@
             <Button
                 android:id="@+id/keyDelete"
                 style="?android:attr/borderlessButtonStyle"
-                android:layout_width="88dp"
-                android:layout_height="64dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_margin="6dp"
                 android:text="⌫"
                 android:textColor="@color/brand_dim"
                 android:textSize="20sp" />

@@ -1,37 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Guardian design system, from the web dashboard: light by default, dark in
+         values-night. One blue primary carries the brand; green means live/ok, red
+         means danger or missed, amber means "needs attention". Mint is kept only
+         as the live accent, never as the primary. -->
     <!-- Surfaces -->
-    <color name="bg">#0B1411</color>
-    <color name="bg_elevated">#0E1915</color>
-    <color name="surface">#121E1A</color>
-    <color name="surface_raised">#16251F</color>
-    <color name="border">#14FFFFFF</color>
-    <color name="border_strong">#24FFFFFF</color>
+    <color name="bg">#F4F5F7</color>
+    <color name="bg_elevated">#EEF1F6</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_raised">#EEF1F6</color>
+    <color name="sunk">#E7EBF2</color>
+    <color name="border">#DFE4EC</color>
+    <color name="border_strong">#C3CDDC</color>
 
     <!-- Text -->
-    <color name="ink">#E9F2EE</color>
-    <color name="ink_dim">#C3D3CB</color>
-    <color name="muted">#94A69E</color>
-    <color name="faint">#6B7D75</color>
+    <color name="ink">#101828</color>
+    <color name="ink_dim">#344054</color>
+    <color name="muted">#667085</color>
+    <color name="faint">#7A8799</color>
 
-    <!-- Brand / accent -->
-    <color name="brand">#46D6A6</color>
-    <color name="brand_dim">#6CE3BC</color>
-    <color name="brand_wash">#1F46D6A6</color>
+    <!-- Brand / accent: the web's blue primary -->
+    <color name="brand">#1D4ED8</color>
+    <color name="brand_dim">#1E40AF</color>
+    <color name="brand_wash">#DBEAFE</color>
     <color name="white">#FFFFFF</color>
-    <!-- Dark ink for text/icons that sit on the mint accent (white would be too faint). -->
-    <color name="on_brand">#052319</color>
+    <color name="on_brand">#FFFFFF</color>
+
+    <!-- Hero card (navy, same in light and dark) -->
+    <color name="hero">#0F1E33</color>
+    <color name="hero_ink">#F2F6FC</color>
+    <color name="hero_muted">#A9BCD6</color>
 
     <!-- Status -->
-    <color name="ok">#46D6A6</color>
-    <color name="ok_wash">#2446D6A6</color>
-    <color name="warn">#E8B15A</color>
-    <color name="warn_wash">#24E8B15A</color>
-    <color name="danger">#FF7F5F</color>
-    <color name="danger_wash">#24FF7F5F</color>
+    <color name="ok">#16A34A</color>
+    <color name="ok_wash">#DCFCE7</color>
+    <color name="warn">#B45309</color>
+    <color name="warn_wash">#FEF3C7</color>
+    <color name="danger">#DC2626</color>
+    <color name="danger_wash">#FEE2E2</color>
     <!-- Legacy alias kept because DeviceActivity/strings reference @color/error -->
-    <color name="error">#FF7F5F</color>
+    <color name="error">#DC2626</color>
 
-    <color name="card_border">#14FFFFFF</color>
+    <!-- Categorical colours for the kinds of activity (web: chat blue, call purple,
+         place amber, alert pink) -->
+    <color name="cat_chat">#1D4ED8</color>
+    <color name="cat_call">#7C3AED</color>
+    <color name="cat_place">#B45309</color>
+    <color name="cat_alert">#DB2777</color>
+
+    <color name="card_border">#DFE4EC</color>
     <color name="ic_launcher_background">#FFFFFFFF</color>
 </resources>

@@ -64,18 +64,18 @@ class CallsActivity : AppCompatActivity() {
         }
     }
 
-    /** One call row: direction pill, number, duration and time. */
+    /** One call row: direction pill, number, duration and time, on a card. */
     private fun callRow(call: CallItem): View {
-        val pad = dp(14)
+        val pad = dp(16)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(pad, pad, pad, pad)
-            setBackgroundResource(R.drawable.bg_panel)
+            setBackgroundResource(R.drawable.card_bg)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { setMargins(0, 0, 0, dp(10)) }
+            ).apply { setMargins(0, 0, 0, dp(12)) }
         }
         val direction = when (call.direction) {
             "in" -> getString(R.string.incoming)
@@ -84,10 +84,10 @@ class CallsActivity : AppCompatActivity() {
         }
         val pill = TextView(this).apply {
             text = direction
-            val colorRes = if (call.direction == "in") R.color.ok else R.color.brand_dim
+            val colorRes = if (call.direction == "in") R.color.ok else R.color.brand
             setTextColor(ContextCompat.getColor(this@CallsActivity, colorRes))
             setBackgroundResource(
-                if (call.direction == "in") R.drawable.bg_pill_ok else R.drawable.bg_chip_brand,
+                if (call.direction == "in") R.drawable.bg_pill_ok else R.drawable.chip_unselected,
             )
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)

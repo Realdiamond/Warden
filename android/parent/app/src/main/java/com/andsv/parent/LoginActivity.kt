@@ -1,13 +1,15 @@
 package com.andsv.parent
 
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.Toast
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.andsv.parent.databinding.ActivityLoginBinding
 import kotlinx.coroutines.launch
@@ -52,23 +54,7 @@ class LoginActivity : AppCompatActivity() {
         }
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        val servers = Api.defaultServers()
-        binding.serverSpinner.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_item, servers.map { it.name },
-        ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-        binding.serverSpinner.setSelection(
-            servers.indexOfFirst { it.id == store.currentServerId }.takeIf { it >= 0 } ?: 0,
-        )
-        binding.serverSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>, view: View?, pos: Int, id: Long) {
-                val chosen = servers[pos]
-                if (store.currentServerId != chosen.id) {
-                    store.currentServerId = chosen.id
-                    binding.baseUrl.setText(store.baseUrl)
-                }
-            }
-            override fun onNothingSelected(parent: AdapterView<*>) = Unit
-        }
+        renderServerCards()
         binding.baseUrl.setText(store.baseUrl)
 
         binding.toggle.setOnClickListener {
@@ -79,16 +65,64 @@ class LoginActivity : AppCompatActivity() {
         binding.submit.setOnClickListener { submit() }
     }
 
+    /** The servers as two big cards to tap — the current one has a blue ring. */
+    private fun renderServerCards() {
+        val servers = Api.defaultServers()
+        binding.serverCards.removeAllViews()
+        for (server in servers) {
+            val selected = server.id == store.currentServerId
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(
+                    if (selected) R.drawable.card_selected else R.drawable.card_bg,
+                )
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, 0, 0, dp(10)) }
+                isClickable = true
+                isFocusable = true
+            }
+            val nameView = TextView(this).apply {
+                text = server.name
+                setTextColor(ContextCompat.getColor(this@LoginActivity, R.color.ink))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTypeface(typeface, Typeface.BOLD)
+            }
+            val urlView = TextView(this).apply {
+                text = server.url
+                setTextColor(ContextCompat.getColor(this@LoginActivity, R.color.muted))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            }
+            card.addView(nameView)
+            card.addView(urlView)
+            card.setOnClickListener {
+                if (store.currentServerId != server.id) {
+                    store.currentServerId = server.id
+                    binding.baseUrl.setText(store.baseUrl)
+                    renderServerCards()
+                }
+            }
+            binding.serverCards.addView(card)
+        }
+    }
+
+    private fun showError(message: String) {
+        binding.status.text = message
+        binding.status.visibility = View.VISIBLE
+    }
+
     private fun submit() {
         val email = binding.email.text.toString().trim()
         val password = binding.password.text.toString()
         if (email.isEmpty() || password.length < 8) {
-            Toast.makeText(this, R.string.bad_creds, Toast.LENGTH_SHORT).show()
+            showError(getString(R.string.bad_creds))
             return
         }
         store.baseUrl = binding.baseUrl.text.toString().trim()
         binding.submit.isEnabled = false
-        binding.status.text = ""
+        binding.status.visibility = View.GONE
 
         lifecycleScope.launch {
             when (val result = Api(store.baseUrl).authenticate(email, password, signup)) {
@@ -98,7 +132,7 @@ class LoginActivity : AppCompatActivity() {
                 }
                 is AuthResult.Failure -> {
                     binding.submit.isEnabled = true
-                    binding.status.text = getString(R.string.sign_in_failed, result.error)
+                    showError(getString(R.string.sign_in_failed, result.error))
                 }
             }
         }
@@ -108,4 +142,6 @@ class LoginActivity : AppCompatActivity() {
         startActivity(Intent(this, DevicesActivity::class.java))
         finish()
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

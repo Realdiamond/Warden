@@ -39,7 +39,7 @@
     <string name="load_older_messages">Load older messages</string>
     <string name="stop_loading">Stop loading</string>
     <string name="sync_new">Sync new</string>
-    <string name="no_chats_loaded">Nothing saved on this phone yet. Tap “Load all messages” to load from the server.</string>
+    <string name="no_chats_loaded">No chats saved yet. Tap “Load all messages” to save them on this phone.</string>
     <string name="saved_on_phone">Saved on this phone: %1$d messages · %2$.1f MB</string>
     <string name="erase_saved_copy">Erase saved copy</string>
     <string name="erase_saved_confirm">Delete every message saved on this phone for this server and device? The server still has them — this only erases the phone\'s copy.</string>
@@ -87,8 +87,9 @@
     <string name="search_alerts_hint">Search alerts…</string>
     <string name="load_more_alerts">Load more alerts</string>
     <string name="load_all_alerts">Load all alerts</string>
-    <string name="no_alerts_saved">Nothing saved on this phone yet. Tap “Load all alerts” to load from the server.</string>
+    <string name="no_alerts_saved">No alerts saved yet. Tap “Load all alerts” to save them on this phone.</string>
     <string name="alerts_saved">Saved on this phone: %1$d alerts · %2$.1f MB</string>
+    <string name="alerts_note">Messenger messages arrive as notifications, so they live here, not in Chats.</string>
 
     <!-- Calls tab -->
     <string name="calls_title">Calls</string>
@@ -102,6 +103,16 @@
     <string name="latest_location">Latest location</string>
     <string name="no_locations">No locations yet.</string>
     <string name="locations_count">%1$d locations</string>
+
+    <!-- Devices screen -->
+    <string name="devices_hero">%1$d devices on this server</string>
+    <string name="devices_subtitle">Tap a device to see its activity, saved on this phone.</string>
+    <string name="search_devices_hint">Search devices…</string>
+
+    <!-- Login hero -->
+    <string name="hero_subtitle">Your family\'s activity, saved on this phone.</string>
+    <string name="server_pick_hint">Pick a server. You can switch later.</string>
+    <string name="server_custom_label">Or type a server address</string>
 
     <string name="pin_title_set">Set a 4-digit PIN</string>
     <string name="pin_title_unlock">Enter your PIN</string>
