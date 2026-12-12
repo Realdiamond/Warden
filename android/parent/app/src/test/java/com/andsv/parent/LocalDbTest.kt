@@ -1,0 +1,197 @@
+package com.andsv.parent
+
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class LocalDbTest {
+    private lateinit var db: LocalDb
+
+    private fun event(
+        id: String,
+        app: String = "com.whatsapp",
+        conversation: String = "Preshy",
+        sender: String = "Preshy",
+        text: String = "hello",
+        capturedAt: String = "2026-12-10T16:51:46Z",
+        deviceId: String = "device-g",
+        server: String = "aws",
+    ) = LocalDb.StoredEvent(
+        server = server,
+        deviceId = deviceId,
+        id = id,
+        kind = "message",
+        source = "chat",
+        app = app,
+        conversation = conversation,
+        sender = sender,
+        text = text,
+        direction = "in",
+        capturedAt = capturedAt,
+        receivedAt = "2026-12-10T17:02:30Z",
+    )
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.deleteDatabase("andsv_parent.db")
+        db = LocalDb(context)
+    }
+
+    @Test
+    fun insertAndCountRoundTrip() {
+        db.upsertEvents(listOf(event("1"), event("2")))
+        assertEquals(2L, db.countEvents("aws", "device-g", "message"))
+    }
+
+    @Test
+    fun sameEventStoredOnce() {
+        db.upsertEvents(listOf(event("1"), event("1"), event("1")))
+        assertEquals(1L, db.countEvents("aws", "device-g", "message"))
+    }
+
+    @Test
+    fun conversationsGroupedNewestFirst() {
+        db.upsertEvents(
+            listOf(
+                event("1", conversation = "Preshy", capturedAt = "2026-12-10T16:51:46Z"),
+                event("2", conversation = "Preshy", capturedAt = "2026-12-10T16:51:50Z"),
+                event("3", conversation = "Mum", capturedAt = "2026-12-09T10:00:00Z"),
+            ),
+        )
+        val rows = db.conversations("aws", "device-g", null, null, null)
+        assertEquals(2, rows.size)
+        assertEquals("Preshy", rows[0].conversation)
+        assertEquals(2L, rows[0].count)
+        assertEquals("Mum", rows[1].conversation)
+    }
+
+    @Test
+    fun searchFindsTextSenderAndConversation() {
+        db.upsertEvents(
+            listOf(
+                event("1", conversation = "Preshy", sender = "Preshy", text = "see you soon"),
+                event("2", conversation = "Mum", sender = "Mum", text = "call me"),
+                event("3", conversation = "Group", sender = "Ada", text = "Preshy is coming"),
+            ),
+        )
+        assertEquals(2, db.conversations("aws", "device-g", null, null, "Preshy").size)
+        assertEquals(1, db.conversations("aws", "device-g", null, null, "call me").size)
+        assertEquals(0, db.conversations("aws", "device-g", null, null, "nope-not-there").size)
+    }
+
+    @Test
+    fun searchRespectsAppFilter() {
+        db.upsertEvents(
+            listOf(
+                event("1", app = "com.whatsapp", conversation = "Preshy"),
+                event("2", app = "com.zhiliaoapp.musically", conversation = "Preshy"),
+            ),
+        )
+        assertEquals(
+            1,
+            db.conversations("aws", "device-g", "com.whatsapp", null, "Preshy").size,
+        )
+        assertEquals(
+            2,
+            db.conversations("aws", "device-g", null, null, "Preshy").size,
+        )
+    }
+
+    @Test
+    fun inChatSearchIgnoresDayFilter() {
+        db.upsertEvents(
+            listOf(
+                event("1", text = "birthday cake", capturedAt = "2026-12-02T10:00:00Z"),
+                event("2", text = "hello", capturedAt = "2026-12-10T10:00:00Z"),
+            ),
+        )
+        val found = db.messages(
+            "aws", "device-g", "com.whatsapp", "Preshy",
+            dayStart = "2026-12-10T00:00:00Z", query = "birthday", before = null,
+        )
+        assertEquals(1, found.size)
+        assertEquals("1", found[0].id)
+    }
+
+    @Test
+    fun searchWordKeptPerApp() {
+        db.putSearchWord("aws", "device-g", "com.whatsapp", "Preshy")
+        db.putSearchWord("aws", "device-g", "com.zhiliaoapp.musically", "odk")
+        assertEquals("Preshy", db.searchWordFor("aws", "device-g", "com.whatsapp"))
+        assertEquals("odk", db.searchWordFor("aws", "device-g", "com.zhiliaoapp.musically"))
+        assertEquals("", db.searchWordFor("aws", "device-g", "com.telegram"))
+    }
+
+    @Test
+    fun syncStateRoundTrip() {
+        assertNull(db.getSyncState("aws", "device-g", "message", "chat"))
+        db.putSyncState(
+            "aws", "device-g", "message", "chat",
+            LocalDb.SyncState("2026-12-09T00:00:00Z", "evt-9", false),
+        )
+        val state = db.getSyncState("aws", "device-g", "message", "chat")
+        assertNotNull(state)
+        assertEquals("2026-12-09T00:00:00Z", state!!.nextBefore)
+        assertEquals("evt-9", state.nextBeforeId)
+        assertFalse(state.done)
+    }
+
+    @Test
+    fun eraseRemovesOnlyThatServerAndDevice() {
+        db.upsertEvents(
+            listOf(
+                event("1", deviceId = "device-g", server = "aws"),
+                event("2", deviceId = "device-a", server = "aws"),
+                event("3", deviceId = "device-g", server = "cloudflare"),
+            ),
+        )
+        db.putSearchWord("aws", "device-g", "com.whatsapp", "Preshy")
+        db.erase("aws", "device-g")
+        assertEquals(0L, db.countEvents("aws", "device-g"))
+        assertEquals(1L, db.countEvents("aws", "device-a"))
+        assertEquals(1L, db.countEvents("cloudflare", "device-g"))
+        assertEquals("", db.searchWordFor("aws", "device-g", "com.whatsapp"))
+    }
+
+    @Test
+    fun signOutDoesNotDeleteSavedCopy() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = Store(context)
+        db.upsertEvents(listOf(event("1"), event("2")))
+        store.token = "jwt-123"
+        store.signOut()
+        assertNull(store.token)
+        assertFalse(store.isLoggedIn)
+        assertEquals(2L, db.countEvents("aws", "device-g", "message"))
+    }
+
+    @Test
+    fun messagesPageNewestFirstAndOlder() {
+        db.upsertEvents(
+            listOf(
+                event("1", capturedAt = "2026-12-10T10:00:00Z"),
+                event("2", capturedAt = "2026-12-10T11:00:00Z"),
+                event("3", capturedAt = "2026-12-10T12:00:00Z"),
+            ),
+        )
+        val page1 = db.messages(
+            "aws", "device-g", "com.whatsapp", "Preshy", null, null, null, limit = 2,
+        )
+        assertEquals(listOf("3", "2"), page1.map { it.id })
+        val oldest = page1.last()
+        val page2 = db.messages(
+            "aws", "device-g", "com.whatsapp", "Preshy", null, null,
+            before = "${oldest.capturedAt}|${oldest.id}", limit = 2,
+        )
+        assertEquals(listOf("1"), page2.map { it.id })
+    }
+}

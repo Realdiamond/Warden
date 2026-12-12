@@ -13,6 +13,8 @@ class DeviceActivity : AppCompatActivity() {
     private lateinit var binding: ActivityDeviceBinding
     private lateinit var store: Store
     private var latest: LocationEvent? = null
+    private var deviceId: String = ""
+    private var deviceName: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,7 +27,18 @@ class DeviceActivity : AppCompatActivity() {
             finish()
             return
         }
-        binding.title.text = intent.getStringExtra("deviceName") ?: getString(R.string.app_name)
+        this.deviceId = deviceId
+        deviceName = intent.getStringExtra("deviceName") ?: getString(R.string.app_name)
+        binding.title.text = deviceName
+        binding.openChats.setOnClickListener {
+            val intent = Intent(this, ChatsActivity::class.java)
+            intent.putExtra("deviceId", this.deviceId)
+            intent.putExtra("deviceName", deviceName)
+            startActivity(intent)
+        }
+        binding.openWeb.setOnClickListener {
+            startActivity(Intent(this, MainWebActivity::class.java))
+        }
         binding.openMap.isEnabled = false
         binding.openMap.setOnClickListener {
             latest?.let {

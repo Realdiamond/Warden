@@ -25,6 +25,37 @@
     <string name="last_seen">Last seen %1$s</string>
     <string name="never_seen">Never seen</string>
 
+    <string name="chats_on_phone">Chats on this phone</string>
+    <string name="open_web_dashboard">Open web dashboard</string>
+    <string name="switch_server">Switch server</string>
+
+    <string name="day_label">Day</string>
+    <string name="app_label">App</string>
+    <string name="all_apps">All apps</string>
+    <string name="search_chats_hint">Search names and messages…</string>
+    <string name="search_in_chat_hint">Search in this conversation…</string>
+    <string name="load_more_messages">Load more messages</string>
+    <string name="load_all_messages">Load all messages</string>
+    <string name="load_older_messages">Load older messages</string>
+    <string name="stop_loading">Stop loading</string>
+    <string name="sync_new">Sync new</string>
+    <string name="no_chats_loaded">Nothing saved on this phone yet. Tap “Load all messages” to load from the server.</string>
+    <string name="saved_on_phone">Saved on this phone: %1$d messages · %2$.1f MB</string>
+    <string name="erase_saved_copy">Erase saved copy</string>
+    <string name="erase_saved_confirm">Delete every message saved on this phone for this server and device? The server still has them — this only erases the phone's copy.</string>
+    <string name="erase">Erase</string>
+    <string name="cancel">Cancel</string>
+    <string name="erased">Saved copy erased.</string>
+    <string name="end_of_list">This is the end of the list — no more messages to load.</string>
+    <string name="end_of_thread">This is the start of the saved conversation.</string>
+    <string name="loaded_total">Loaded %1$d messages so far.</string>
+    <string name="loading_progress">Loaded %1$d more messages so far — %2$d batches.</string>
+    <string name="stopped_early">Stopped — %1$d messages saved so far. Tap “Load all messages” again to carry on.</string>
+    <string name="load_failed">Could not load: %1$s</string>
+    <string name="synced_new">New messages synced.</string>
+    <string name="match_count">%1$d matching messages</string>
+    <string name="clear">Clear</string>
+
     <string name="no_location">No location reported yet.</string>
     <string name="latest_fmt">Latest: %1$.5f, %2$.5f · %3$s</string>
     <string name="open_map">Open in map</string>

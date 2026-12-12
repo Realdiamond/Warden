@@ -27,6 +27,31 @@
             android:textColor="@color/muted"
             android:textSize="14sp" />
 
+        <!-- Chats saved on this phone, and the web dashboard -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/openChats"
+                style="@style/Widget.Andsv.Button.Primary"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="@string/chats_on_phone" />
+
+            <Button
+                android:id="@+id/openWeb"
+                style="@style/Widget.Andsv.Button.Secondary"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:text="@string/open_web_dashboard" />
+        </LinearLayout>
+
         <!-- Messages -->
         <LinearLayout
             android:layout_width="match_parent"

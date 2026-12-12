@@ -31,6 +31,19 @@ class DevicesActivity : AppCompatActivity() {
             startActivity(Intent(this, LoginActivity::class.java))
             finish()
         }
+        binding.switchServer.text = store.currentServer.name
+        binding.switchServer.setOnClickListener {
+            val servers = Api.defaultServers()
+            val other = servers.firstOrNull { it.id != store.currentServerId } ?: return@setOnClickListener
+            store.currentServerId = other.id
+            binding.switchServer.text = other.name
+            if (store.tokenFor(other.id).isNullOrEmpty()) {
+                startActivity(Intent(this, LoginActivity::class.java))
+                finish()
+            } else {
+                load()
+            }
+        }
     }
 
     override fun onResume() {

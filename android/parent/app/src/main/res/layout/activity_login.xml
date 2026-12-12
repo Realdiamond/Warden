@@ -62,6 +62,12 @@
                 android:layout_height="wrap_content"
                 android:text="@string/server_label" />
 
+            <Spinner
+                android:id="@+id/serverSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" />
+
             <EditText
                 android:id="@+id/baseUrl"
                 style="@style/Widget.Andsv.EditText"

@@ -34,6 +34,14 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/switchServer"
+            style="@style/Widget.Andsv.Button.Secondary"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:text="@string/switch_server" />
+
+        <Button
             android:id="@+id/signOut"
             style="@style/Widget.Andsv.Button.Secondary"
             android:layout_width="wrap_content"

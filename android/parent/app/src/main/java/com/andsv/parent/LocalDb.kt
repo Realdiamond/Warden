@@ -1,0 +1,477 @@
+package com.andsv.parent
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+/**
+ * Phone-local storage for the parent app: every message the parent loads from a server is
+ * saved in this SQLite database on the phone, keyed by server + device, so it survives
+ * signing out, switching apps, reloading, and leaving the app — and it is not limited by
+ * the web browser's storage the way the dashboard's IndexedDB copy is. The limit is the
+ * phone's own free storage, not a per-site browser quota.
+ *
+ * Signing out deliberately does NOT touch this database (see Store.signOut): the saved copy
+ * is only read after a fresh sign-in, so the password still protects it. The copy is erased
+ * only when the parent explicitly asks, via [erase].
+ *
+ * Search uses an FTS5 index when the phone's SQLite has it; on phones (or test runners)
+ * without FTS5 it falls back to LIKE, so search always works, just slower on very large
+ * histories.
+ */
+class LocalDb(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, "andsv_parent.db", null, 1) {
+
+    /** True once the FTS5 table was created; false when this SQLite has no FTS5. */
+    var ftsAvailable: Boolean = false
+        private set
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE events (" +
+                "server TEXT NOT NULL, " +
+                "device_id TEXT NOT NULL, " +
+                "id TEXT NOT NULL, " +
+                "kind TEXT NOT NULL, " +
+                "source TEXT, " +
+                "app TEXT, " +
+                "conversation TEXT, " +
+                "sender TEXT, " +
+                "text TEXT, " +
+                "direction TEXT, " +
+                "captured_at TEXT NOT NULL, " +
+                "received_at TEXT, " +
+                "key TEXT NOT NULL, " +
+                "PRIMARY KEY (server, device_id, id))",
+        )
+        db.execSQL(
+            "CREATE INDEX idx_events_list ON events " +
+                "(server, device_id, kind, app, captured_at DESC, id DESC)",
+        )
+        db.execSQL(
+            "CREATE INDEX idx_events_conv ON events " +
+                "(server, device_id, app, conversation, captured_at DESC, id DESC)",
+        )
+        db.execSQL(
+            "CREATE TABLE sync_state (" +
+                "server TEXT NOT NULL, " +
+                "device_id TEXT NOT NULL, " +
+                "kind TEXT NOT NULL, " +
+                "source TEXT NOT NULL, " +
+                "next_before TEXT, " +
+                "next_before_id TEXT, " +
+                "done INTEGER NOT NULL DEFAULT 0, " +
+                "updated_at INTEGER NOT NULL, " +
+                "PRIMARY KEY (server, device_id, kind, source))",
+        )
+        // One search word per app, so switching from WhatsApp to TikTok and back brings the
+        // WhatsApp word back instead of wiping it.
+        db.execSQL(
+            "CREATE TABLE search_words (" +
+                "server TEXT NOT NULL, " +
+                "device_id TEXT NOT NULL, " +
+                "app TEXT NOT NULL, " +
+                "query TEXT NOT NULL, " +
+                "PRIMARY KEY (server, device_id, app))",
+        )
+        ftsAvailable = try {
+            db.execSQL(
+                "CREATE VIRTUAL TABLE events_fts USING fts5(" +
+                    "key UNINDEXED, conversation, sender, text)",
+            )
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Version 1 is the first release; nothing to migrate yet.
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        // onCreate only runs for a fresh database; re-detect the FTS table on every open
+        // so an existing copy keeps using it instead of silently falling back to LIKE.
+        ftsAvailable = try {
+            db.rawQuery(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'events_fts'",
+                null,
+            ).use { c -> c.moveToFirst() && c.getLong(0) > 0 }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** One stored event row. `key` is server|device|id, the join key for the FTS index. */
+    data class StoredEvent(
+        val server: String,
+        val deviceId: String,
+        val id: String,
+        val kind: String,
+        val source: String?,
+        val app: String?,
+        val conversation: String?,
+        val sender: String?,
+        val text: String?,
+        val direction: String?,
+        val capturedAt: String,
+        val receivedAt: String?,
+    ) {
+        val key: String get() = "$server|$deviceId|$id"
+    }
+
+    data class ConversationRow(
+        val app: String,
+        val conversation: String,
+        val count: Long,
+        val lastCapturedAt: String,
+        val lastText: String?,
+        val lastSender: String?,
+    )
+
+    data class SyncState(
+        val nextBefore: String?,
+        val nextBeforeId: String?,
+        val done: Boolean,
+    )
+
+    /** Insert a page of events. Re-sending the same event stores it once (INSERT OR IGNORE). */
+    fun upsertEvents(events: List<StoredEvent>) {
+        if (events.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (e in events) {
+                val values = ContentValues().apply {
+                    put("server", e.server)
+                    put("device_id", e.deviceId)
+                    put("id", e.id)
+                    put("kind", e.kind)
+                    put("source", e.source)
+                    put("app", e.app)
+                    put("conversation", e.conversation)
+                    put("sender", e.sender)
+                    put("text", e.text)
+                    put("direction", e.direction)
+                    put("captured_at", e.capturedAt)
+                    put("received_at", e.receivedAt)
+                    put("key", e.key)
+                }
+                val rowId = db.insertWithOnConflict(
+                    "events", null, values, SQLiteDatabase.CONFLICT_IGNORE,
+                )
+                if (rowId != -1L && ftsAvailable) {
+                    val fts = ContentValues().apply {
+                        put("key", e.key)
+                        put("conversation", e.conversation)
+                        put("sender", e.sender)
+                        put("text", e.text)
+                    }
+                    db.insertWithOnConflict(
+                        "events_fts", null, fts, SQLiteDatabase.CONFLICT_IGNORE,
+                    )
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun countEvents(server: String, deviceId: String, kind: String? = null): Long {
+        val db = readableDatabase
+        val where = StringBuilder("server = ? AND device_id = ?")
+        val args = mutableListOf(server, deviceId)
+        if (kind != null) {
+            where.append(" AND kind = ?")
+            args.add(kind)
+        }
+        db.rawQuery("SELECT COUNT(*) FROM events WHERE $where", args.toTypedArray()).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else 0L
+        }
+    }
+
+    /**
+     * Conversations for one app (or all apps when [app] is null), newest first.
+     * [dayStart] is an ISO instant; only messages captured at or after it count.
+     * [query] searches conversation names, senders, and message text — and, unlike the web
+     * dashboard, it searches the whole saved history, not only what is on screen.
+     */
+    fun conversations(
+        server: String,
+        deviceId: String,
+        app: String?,
+        dayStart: String?,
+        query: String?,
+        limit: Int = 500,
+    ): List<ConversationRow> {
+        val db = readableDatabase
+        val args = mutableListOf<String>()
+        val where = StringBuilder(
+            "server = ? AND device_id = ? AND kind = 'message' AND source = 'chat'",
+        )
+        args.add(server)
+        args.add(deviceId)
+        if (app != null) {
+            where.append(" AND app = ?")
+            args.add(app)
+        }
+        if (dayStart != null) {
+            where.append(" AND captured_at >= ?")
+            args.add(dayStart)
+        }
+        val trimmed = query?.trim().orEmpty()
+        val match = matchClause(trimmed, args, "events")
+        if (match != null) where.append(" AND ($match)")
+        val sql =
+            "SELECT app, conversation, COUNT(*) AS c, MAX(captured_at) AS last " +
+                "FROM events WHERE $where GROUP BY app, conversation " +
+                "ORDER BY last DESC, conversation ASC LIMIT ?"
+        args.add(limit.toString())
+        val rows = mutableListOf<ConversationRow>()
+        db.rawQuery(sql, args.toTypedArray()).use { c ->
+            while (c.moveToNext()) {
+                val convApp = c.getString(0) ?: ""
+                val conv = c.getString(1) ?: "Unknown"
+                val count = c.getLong(2)
+                val last = c.getString(3) ?: ""
+                val (lastText, lastSender) = lastMessage(db, server, deviceId, convApp, conv)
+                rows.add(ConversationRow(convApp, conv, count, last, lastText, lastSender))
+            }
+        }
+        return rows
+    }
+
+    private fun lastMessage(
+        db: SQLiteDatabase,
+        server: String,
+        deviceId: String,
+        app: String,
+        conversation: String,
+    ): Pair<String?, String?> {
+        db.rawQuery(
+            "SELECT text, sender FROM events WHERE server = ? AND device_id = ? " +
+                "AND kind = 'message' AND source = 'chat' AND app = ? AND conversation = ? " +
+                "ORDER BY captured_at DESC, id DESC LIMIT 1",
+            arrayOf(server, deviceId, app, conversation),
+        ).use { c ->
+            return if (c.moveToFirst()) {
+                Pair(if (c.isNull(0)) null else c.getString(0), if (c.isNull(1)) null else c.getString(1))
+            } else {
+                Pair(null, null)
+            }
+        }
+    }
+
+    /**
+     * Messages of one conversation, newest first, paged by captured time — the same keyset
+     * paging the server uses, so "Load older messages" walks the whole saved history without
+     * ever skipping or repeating a row. The caller reverses a page for display (oldest on
+     * top) and passes the oldest shown row as "captured_at|id" in [before] to page further
+     * back. Returns at most [limit] rows; fewer means the end of the saved history.
+     * [query] is the in-chat search: it matches text/sender anywhere in the saved history
+     * and deliberately ignores [dayStart], so a search finds older matches too.
+     */
+    fun messages(
+        server: String,
+        deviceId: String,
+        app: String,
+        conversation: String,
+        dayStart: String?,
+        query: String?,
+        before: String?,
+        limit: Int = 500,
+    ): List<StoredEvent> {
+        val db = readableDatabase
+        val args = mutableListOf<String>()
+        val where = StringBuilder(
+            "server = ? AND device_id = ? AND kind = 'message' AND source = 'chat' " +
+                "AND app = ? AND conversation = ?",
+        )
+        args.addAll(listOf(server, deviceId, app, conversation))
+        val trimmed = query?.trim().orEmpty()
+        if (trimmed.isEmpty() && dayStart != null) {
+            where.append(" AND captured_at >= ?")
+            args.add(dayStart)
+        }
+        if (trimmed.isNotEmpty()) {
+            val match = matchClause(trimmed, args, "events")
+            if (match != null) where.append(" AND ($match)")
+        }
+        if (before != null) {
+            val parts = before.split("|", limit = 2)
+            if (parts.size == 2) {
+                where.append(" AND (captured_at < ? OR (captured_at = ? AND id < ?))")
+                args.add(parts[0])
+                args.add(parts[0])
+                args.add(parts[1])
+            }
+        }
+        val sql = "SELECT * FROM events WHERE $where " +
+            "ORDER BY captured_at DESC, id DESC LIMIT ?"
+        args.add(limit.toString())
+        val out = mutableListOf<StoredEvent>()
+        db.rawQuery(sql, args.toTypedArray()).use { c ->
+            while (c.moveToNext()) out.add(rowToEvent(c))
+        }
+        return out
+    }
+
+    /** Apps that have saved chat messages for this device, for the app picker. */
+    fun savedApps(server: String, deviceId: String): List<String> {
+        val db = readableDatabase
+        val out = mutableListOf<String>()
+        db.rawQuery(
+            "SELECT DISTINCT app FROM events WHERE server = ? AND device_id = ? " +
+                "AND kind = 'message' AND source = 'chat' AND app IS NOT NULL ORDER BY app ASC",
+            arrayOf(server, deviceId),
+        ).use { c ->
+            while (c.moveToNext()) c.getString(0)?.let { out.add(it) }
+        }
+        return out
+    }
+
+    fun getSyncState(server: String, deviceId: String, kind: String, source: String): SyncState? {
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT next_before, next_before_id, done FROM sync_state " +
+                "WHERE server = ? AND device_id = ? AND kind = ? AND source = ?",
+            arrayOf(server, deviceId, kind, source),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return SyncState(
+                nextBefore = if (c.isNull(0)) null else c.getString(0),
+                nextBeforeId = if (c.isNull(1)) null else c.getString(1),
+                done = c.getInt(2) != 0,
+            )
+        }
+    }
+
+    fun putSyncState(
+        server: String,
+        deviceId: String,
+        kind: String,
+        source: String,
+        state: SyncState,
+    ) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("server", server)
+            put("device_id", deviceId)
+            put("kind", kind)
+            put("source", source)
+            put("next_before", state.nextBefore)
+            put("next_before_id", state.nextBeforeId)
+            put("done", if (state.done) 1 else 0)
+            put("updated_at", System.currentTimeMillis())
+        }
+        db.insertWithOnConflict("sync_state", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun searchWordFor(server: String, deviceId: String, app: String): String {
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT query FROM search_words WHERE server = ? AND device_id = ? AND app = ?",
+            arrayOf(server, deviceId, app),
+        ).use { c ->
+            return if (c.moveToFirst()) c.getString(0) ?: "" else ""
+        }
+    }
+
+    fun putSearchWord(server: String, deviceId: String, app: String, query: String) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("server", server)
+            put("device_id", deviceId)
+            put("app", app)
+            put("query", query)
+        }
+        db.insertWithOnConflict("search_words", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /**
+     * Erase the saved copy for one server + device. This is the ONLY way the saved copy is
+     * deleted, and only the parent's explicit "erase saved copy" button calls it — never
+     * sign-out, never a server switch, never a reload.
+     */
+    fun erase(server: String, deviceId: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (ftsAvailable) {
+                db.execSQL(
+                    "DELETE FROM events_fts WHERE key IN " +
+                        "(SELECT key FROM events WHERE server = ? AND device_id = ?)",
+                    arrayOf(server, deviceId),
+                )
+            }
+            db.delete("events", "server = ? AND device_id = ?", arrayOf(server, deviceId))
+            db.delete("sync_state", "server = ? AND device_id = ?", arrayOf(server, deviceId))
+            db.delete("search_words", "server = ? AND device_id = ?", arrayOf(server, deviceId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Size of the saved copy on disk, for the "saved on this phone" line. */
+    fun storedBytes(context: Context): Long {
+        val file = context.getDatabasePath("andsv_parent.db")
+        var total = if (file.exists()) file.length() else 0L
+        val wal = context.getDatabasePath("andsv_parent.db-wal")
+        if (wal.exists()) total += wal.length()
+        return total
+    }
+
+    /**
+     * A match clause for [query] against conversation/sender/text. Uses FTS5 when available,
+     * LIKE otherwise. Appends any bound arguments to [args] and returns the SQL fragment,
+     * or null when the query is blank.
+     */
+    private fun matchClause(query: String, args: MutableList<String>, tableAlias: String): String? {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return null
+        return if (ftsAvailable) {
+            args.add(ftsQuery(trimmed))
+            "EXISTS (SELECT 1 FROM events_fts WHERE events_fts.key = $tableAlias.key " +
+                "AND events_fts MATCH ?)"
+        } else {
+            val like = "%" + trimmed.replace("\\", "\\\\").replace("%", "\\%")
+                .replace("_", "\\_") + "%"
+            args.add(like)
+            args.add(like)
+            args.add(like)
+            "($tableAlias.conversation LIKE ? ESCAPE '\\' " +
+                "OR $tableAlias.sender LIKE ? ESCAPE '\\' " +
+                "OR $tableAlias.text LIKE ? ESCAPE '\\')"
+        }
+    }
+
+    /** Turn free text into a safe FTS5 query: each word double-quoted, quotes doubled. */
+    internal fun ftsQuery(query: String): String =
+        query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            .joinToString(" ") { "\"" + it.replace("\"", "\"\"") + "\"" }
+
+    private fun rowToEvent(c: android.database.Cursor): StoredEvent {
+        fun s(name: String): String? {
+            val i = c.getColumnIndex(name)
+            return if (i < 0 || c.isNull(i)) null else c.getString(i)
+        }
+        return StoredEvent(
+            server = s("server") ?: "",
+            deviceId = s("device_id") ?: "",
+            id = s("id") ?: "",
+            kind = s("kind") ?: "",
+            source = s("source"),
+            app = s("app"),
+            conversation = s("conversation"),
+            sender = s("sender"),
+            text = s("text"),
+            direction = s("direction"),
+            capturedAt = s("captured_at") ?: "",
+            receivedAt = s("received_at"),
+        )
+    }
+}

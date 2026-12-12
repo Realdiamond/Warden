@@ -11,13 +11,36 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AndsvParent">
 
+        <!-- Native parent app: sign in, pick a server, open a device, and read its chats
+             from the copy saved on this phone. The web dashboard is still available from
+             a device page for everything the native screens do not cover yet. -->
         <activity
-            android:name=".MainWebActivity"
+            android:name=".LoginActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".DevicesActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".DeviceActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ChatsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ThreadActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".MainWebActivity"
+            android:exported="false" />
     </application>
 </manifest>
