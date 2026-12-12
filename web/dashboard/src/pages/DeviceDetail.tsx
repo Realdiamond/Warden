@@ -587,11 +587,15 @@ const PAGE = 40;
 /* ---------------------------------------------------------------- page */
 
 /** "Load more" control for the Chats tab: one button that keeps pulling older messages for
- * every conversation at once (both the chat and the alert sources), plus a plain-words note
- * after each tap. Once the server has nothing more, it says "This is the end of the list"
- * instead of the button silently going back to "Load". Beside it sits "Load all messages":
- * one tap there keeps tapping "Load more" by itself — wait for each batch, then tap again —
- * until the end of the list, so the parent never has to tap dozens of times by hand. */
+ * every conversation at once, plus a plain-words note after each tap. It fetches both
+ * sources in the background (on-screen chats for this tab, notifications for the Alerts
+ * tab, which has no loader of its own) — but the count it reports is ON-SCREEN CHAT
+ * messages only, so an app like Messenger that only ever sends notifications never
+ * claims chat messages were loaded. Once the server has nothing more, it says "This is
+ * the end of the list" instead of the button silently going back to "Load". Beside it
+ * sits "Load all messages": one tap there keeps tapping "Load more" by itself — wait for
+ * each batch, then tap again — until the end of the list, so the parent never has to tap
+ * dozens of times by hand. */
 function LoadMoreBlock({
   more,
   loading,
@@ -620,7 +624,7 @@ function LoadMoreBlock({
   if (!more) {
     return (
       <p className="muted load-more-end" role="status">
-        {lastAdded ? `Loaded ${lastAdded.toLocaleString()} more messages. ` : ""}
+        {lastAdded ? `Loaded ${lastAdded.toLocaleString()} more chat messages. ` : ""}
         This is the end of the list — no more messages to load.
       </p>
     );
@@ -1606,20 +1610,25 @@ export function DeviceDetail() {
     (filterSinceMs !== null && oldestLoadedMs[source] !== null && (oldestLoadedMs[source] as number) < filterSinceMs);
   const moreHistory = !sourceRangeDone("chat") || !sourceRangeDone("notification");
 
-  // One tap loads the next batch for BOTH sources at once and appends it to the local cache, so
-  // the parent never has to open each conversation to load its older messages. It continues
-  // from the saved cursors, so after "Load everything" stops at its cap this button picks up
-  // exactly where that left off — and it stops at the day filter's first day instead of
-  // loading the whole history when the parent only asked for one day. The count it reports
-  // is for the chosen app only ("Loaded 120 more WhatsApp messages"), so the button is
-  // honest about the app in the picker. A note from the last tap belongs to the old filter,
-  // so changing the day or the app clears it.
+  // One tap loads the next batch and appends it to the local cache, so the parent never has
+  // to open each conversation to load its older messages. It continues from the saved
+  // cursors, so after "Load everything" stops at its cap this button picks up exactly where
+  // that left off — and it stops at the day filter's first day instead of loading the whole
+  // history when the parent only asked for one day. This button lives on the Chats tab, so
+  // the count it reports is ON-SCREEN CHAT messages for the chosen app only ("Loaded 120
+  // more WhatsApp chat messages"). Notification messages are fetched alongside in the
+  // background because the Alerts tab has no loader of its own — but they are never
+  // counted as chat messages here. When a tap loads notifications and no chats (an app
+  // like Messenger, which only ever sends notifications), the note says so plainly
+  // instead of claiming chat messages were loaded. A note from the last tap belongs to
+  // the old filter, so changing the day or the app clears it.
   const loadOlderHistory = useCallback(async () => {
     if (loadingOlder) return;
     setLoadingOlder(true);
     setLoadMoreNote(null);
     try {
-      let added = 0;
+      let chatAdded = 0;
+      let notifAdded = 0;
       let errored = false;
       let stillMore = false;
       for (const source of ["chat", "notification"] as const) {
@@ -1631,25 +1640,34 @@ export function DeviceDetail() {
           filterSinceMs,
           loadAppArg(activeApp),
         );
-        added += n;
+        if (source === "chat") chatAdded += n;
+        else notifAdded += n;
         if (error) errored = true;
         if (!done && !rangeDone) stillMore = true;
         setHistCursor((prev) => ({ ...prev, [source]: cursor }));
         setHistDone((prev) => ({ ...prev, [source]: done }));
       }
-      setLastLoadAdded(added);
+      setLastLoadAdded(chatAdded);
       const appLabel = activeApp && activeApp !== ALL_APPS ? appName(activeApp) : null;
+      const notifBit =
+        notifAdded > 0
+          ? ` (${notifAdded.toLocaleString()} more ${appLabel ? `${appLabel} ` : ""}notification messages loaded for Alerts.)`
+          : "";
       if (errored) {
         setLoadMoreNote("Could not load more — check your connection and try again.");
-      } else if (added > 0) {
+      } else if (chatAdded > 0) {
         setLoadMoreNote(
-          `Loaded ${added.toLocaleString()} more ${appLabel ? `${appLabel} ` : ""}messages — tap again to load more.`,
+          `Loaded ${chatAdded.toLocaleString()} more ${appLabel ? `${appLabel} ` : ""}chat messages — tap again to load more.${notifBit}`,
+        );
+      } else if (notifAdded > 0) {
+        setLoadMoreNote(
+          `No new ${appLabel ? `${appLabel} ` : ""}chat messages in this batch — loaded ${notifAdded.toLocaleString()} more notification messages instead, see Alerts. Tap again to keep loading.`,
         );
       } else if (stillMore) {
         setLoadMoreNote(
           appLabel
-            ? `No new ${appLabel} messages in this batch — tap again to keep loading.`
-            : "No new messages in this batch — tap again to keep loading.",
+            ? `No new ${appLabel} chat messages in this batch — tap again to keep loading.`
+            : "No new chat messages in this batch — tap again to keep loading.",
         );
       }
     } finally {
@@ -1695,6 +1713,7 @@ export function DeviceDetail() {
     setLoadMoreNote(null);
     setAutoProgress("Loading all messages…");
     let totalAdded = 0;
+    let totalNotifAdded = 0;
     let taps = 0;
     let errored = false;
     let filterChanged = false;
@@ -1718,6 +1737,7 @@ export function DeviceDetail() {
         const left = (["chat", "notification"] as const).filter((s) => !dones[s] && !rangeFinished[s]);
         if (left.length === 0) break;
         let addedThisTap = 0;
+        let notifAddedThisTap = 0;
         let finishedThisTap = 0;
         for (const source of left) {
           const { cursor, done, rangeDone, added: n, error } = await loadHistoryPages(
@@ -1728,7 +1748,8 @@ export function DeviceDetail() {
             loadAppArg(startApp),
           );
           if (autoCancelRef.current) break;
-          addedThisTap += n;
+          if (source === "chat") addedThisTap += n;
+          else notifAddedThisTap += n;
           if (error) errored = true;
           if (done) dones[source] = true;
           if (rangeDone) rangeFinished[source] = true;
@@ -1739,10 +1760,11 @@ export function DeviceDetail() {
         }
         if (autoCancelRef.current) break;
         totalAdded += addedThisTap;
+        totalNotifAdded += notifAddedThisTap;
         taps += 1;
         setLastLoadAdded(totalAdded);
         setAutoProgress(
-          `Loaded ${totalAdded.toLocaleString()} more ${appLabel ? `${appLabel} ` : ""}messages so far — ${taps} ${taps === 1 ? "batch" : "batches"}.`,
+          `Loaded ${totalAdded.toLocaleString()} more ${appLabel ? `${appLabel} ` : ""}chat messages so far — ${taps} ${taps === 1 ? "batch" : "batches"}.`,
         );
         if (errored) break;
         if (finishedThisTap === left.length) break;
@@ -1763,9 +1785,13 @@ export function DeviceDetail() {
       } else if (errored) {
         setLoadMoreNote("Could not finish loading — check your connection and tap “Load all messages” to carry on.");
       } else if (autoCancelRef.current) {
-        setLoadMoreNote(`Stopped — loaded ${totalAdded.toLocaleString()} more messages so far. Tap “Load all messages” to carry on.`);
+        setLoadMoreNote(
+          `Stopped — loaded ${totalAdded.toLocaleString()} more chat messages so far.${totalNotifAdded > 0 ? ` (${totalNotifAdded.toLocaleString()} more notification messages loaded for Alerts.)` : ""} Tap “Load all messages” to carry on.`,
+        );
       } else if (hitCap) {
-        setLoadMoreNote(`Stopped at the safety limit after ${totalAdded.toLocaleString()} more messages — tap “Load all messages” to carry on.`);
+        setLoadMoreNote(
+          `Stopped at the safety limit after ${totalAdded.toLocaleString()} more chat messages — tap “Load all messages” to carry on.`,
+        );
       }
       // On a clean finish there is nothing to say here: both sources are done, so the
       // block above shows "This is the end of the list" with the total just loaded.
