@@ -172,17 +172,35 @@
             android:layout_marginTop="6dp"
             android:text="@string/stop_loading"
             android:visibility="gone" />
+
+        <!-- Refresh newest: fetch the newest messages from the server and show
+             them here. Pulling the list down does the same thing. This used to
+             live only in Menu → Storage &amp; sync, so from this tab there was
+             no way at all to get the newest messages without leaving the tab. -->
+        <Button
+            android:id="@+id/refreshNewest"
+            style="@style/Widget.Andsv.Button.Secondary"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/refresh_newest" />
     </LinearLayout>
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/list"
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeRefresh"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="12dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp" />
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp" />
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
     <TextView
         android:id="@+id/empty"
@@ -204,6 +222,18 @@
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
         android:paddingBottom="4dp">
+
+        <!-- The conversation list is paged 500 at a time: there used to be a
+             hard cap of 500 with no way past it, so older conversations were
+             silently hidden even when their messages were saved on the phone. -->
+        <Button
+            android:id="@+id/loadMoreConversations"
+            style="@style/Widget.Andsv.Button.Secondary"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:text="@string/load_more_conversations"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/savedLine"

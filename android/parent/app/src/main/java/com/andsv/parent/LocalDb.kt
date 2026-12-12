@@ -258,10 +258,11 @@ class LocalDb(context: Context) :
         dayStart: String?,
         query: String?,
         limit: Int = 500,
+        offset: Int = 0,
     ): List<ConversationRow> = conversationsForApps(
         server, deviceId,
         apps = if (app == null) null else listOf(app),
-        dayStart, query, limit,
+        dayStart, query, limit, offset,
     )
 
     /**
@@ -271,6 +272,12 @@ class LocalDb(context: Context) :
      * must show both, not only the one the picker value happens to match.
      * Named differently from conversations() on purpose: a null third argument
      * would be ambiguous between one app (String?) and many (List<String>?).
+     *
+     * The list is paged with [limit]/[offset]: there used to be a hard cap of 500
+     * conversations with no way past it, so a conversation whose last message was
+     * older than the 500th row — Sister Ada — was cut off even though its messages
+     * were already saved on the phone. The Chats tab now loads the next page with
+     * "Load more conversations" instead of silently hiding the rest.
      */
     fun conversationsForApps(
         server: String,
@@ -279,16 +286,71 @@ class LocalDb(context: Context) :
         dayStart: String?,
         query: String?,
         limit: Int = 500,
+        offset: Int = 0,
     ): List<ConversationRow> {
         val db = readableDatabase
         val args = mutableListOf<String>()
+        val where = conversationWhere(server, deviceId, apps, dayStart, query, args)
+        val sql =
+            "SELECT app, conversation, COUNT(*) AS c, MAX(captured_at) AS last " +
+                "FROM events WHERE $where GROUP BY app, conversation " +
+                "ORDER BY last DESC, conversation ASC LIMIT ? OFFSET ?"
+        args.add(limit.toString())
+        args.add(offset.toString())
+        val rows = mutableListOf<ConversationRow>()
+        db.rawQuery(sql, args.toTypedArray()).use { c ->
+            while (c.moveToNext()) {
+                val convApp = c.getString(0) ?: ""
+                val conv = c.getString(1) ?: "Unknown"
+                val count = c.getLong(2)
+                val last = c.getString(3) ?: ""
+                val (lastText, lastSender) =
+                    lastMessage(db, server, deviceId, convApp, conv, dayStart, query)
+                rows.add(ConversationRow(convApp, conv, count, last, lastText, lastSender))
+            }
+        }
+        return rows
+    }
+
+    /** How many conversations match the same filters as [conversationsForApps]. */
+    fun countConversationsForApps(
+        server: String,
+        deviceId: String,
+        apps: List<String>?,
+        dayStart: String?,
+        query: String?,
+    ): Long {
+        val db = readableDatabase
+        val args = mutableListOf<String>()
+        val where = conversationWhere(server, deviceId, apps, dayStart, query, args)
+        db.rawQuery(
+            "SELECT COUNT(*) FROM " +
+                "(SELECT 1 FROM events WHERE $where GROUP BY app, conversation)",
+            args.toTypedArray(),
+        ).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else 0L
+        }
+    }
+
+    /** The WHERE clause shared by [conversationsForApps] and [countConversationsForApps]. */
+    private fun conversationWhere(
+        server: String,
+        deviceId: String,
+        apps: List<String>?,
+        dayStart: String?,
+        query: String?,
+        args: MutableList<String>,
+    ): String {
+        // No app values at all means nothing can match — return a where clause
+        // with no placeholders, and add no arguments, so the bound-argument
+        // count always matches the SQL.
+        if (apps != null && apps.isEmpty()) return "1 = 0"
         val where = StringBuilder(
             "server = ? AND device_id = ? AND kind = 'message' AND source = 'chat'",
         )
         args.add(server)
         args.add(deviceId)
         if (apps != null) {
-            if (apps.isEmpty()) return emptyList()
             where.append(" AND app IN (${apps.joinToString(",") { "?" }})")
             args.addAll(apps)
         }
@@ -299,42 +361,72 @@ class LocalDb(context: Context) :
         val trimmed = query?.trim().orEmpty()
         val match = matchClause(trimmed, args, "events")
         if (match != null) where.append(" AND ($match)")
-        val sql =
-            "SELECT app, conversation, COUNT(*) AS c, MAX(captured_at) AS last " +
-                "FROM events WHERE $where GROUP BY app, conversation " +
-                "ORDER BY last DESC, conversation ASC LIMIT ?"
-        args.add(limit.toString())
-        val rows = mutableListOf<ConversationRow>()
-        db.rawQuery(sql, args.toTypedArray()).use { c ->
-            while (c.moveToNext()) {
-                val convApp = c.getString(0) ?: ""
-                val conv = c.getString(1) ?: "Unknown"
-                val count = c.getLong(2)
-                val last = c.getString(3) ?: ""
-                val (lastText, lastSender) = lastMessage(db, server, deviceId, convApp, conv)
-                rows.add(ConversationRow(convApp, conv, count, last, lastText, lastSender))
-            }
-        }
-        return rows
+        return where.toString()
     }
 
+    /**
+     * The newest message of one conversation — and it must be the newest message
+     * *under the same filters the list row was built from*. It used to ignore
+     * [dayStart] and [query] entirely, so with a day filter or a search word the
+     * row's time and preview could come from a different message than the row's
+     * count and time, and the list could show a time that did not match its own
+     * preview. Now the time and the preview always come from the same message.
+     */
     private fun lastMessage(
         db: SQLiteDatabase,
         server: String,
         deviceId: String,
         app: String,
         conversation: String,
+        dayStart: String?,
+        query: String?,
     ): Pair<String?, String?> {
+        val args = mutableListOf(server, deviceId, app, conversation)
+        val where = StringBuilder(
+            "server = ? AND device_id = ? AND kind = 'message' AND source = 'chat' " +
+                "AND app = ? AND conversation = ?",
+        )
+        if (dayStart != null) {
+            where.append(" AND captured_at >= ?")
+            args.add(dayStart)
+        }
+        val trimmed = query?.trim().orEmpty()
+        val match = matchClause(trimmed, args, "events")
+        if (match != null) where.append(" AND ($match)")
         db.rawQuery(
-            "SELECT text, sender FROM events WHERE server = ? AND device_id = ? " +
-                "AND kind = 'message' AND source = 'chat' AND app = ? AND conversation = ? " +
+            "SELECT text, sender FROM events WHERE $where " +
                 "ORDER BY captured_at DESC, id DESC LIMIT 1",
-            arrayOf(server, deviceId, app, conversation),
+            args.toTypedArray(),
         ).use { c ->
             return if (c.moveToFirst()) {
                 Pair(if (c.isNull(0)) null else c.getString(0), if (c.isNull(1)) null else c.getString(1))
             } else {
                 Pair(null, null)
+            }
+        }
+    }
+
+    /**
+     * The oldest saved event of one kind + source — its captured time and id, or
+     * null when nothing is saved yet. The sync uses it for its tail probe: if the
+     * server still has events older than this one, a saved "done" cannot be true.
+     */
+    fun oldestSavedEvent(
+        server: String,
+        deviceId: String,
+        kind: String,
+        source: String,
+    ): Pair<String, String>? {
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT captured_at, id FROM events WHERE server = ? AND device_id = ? " +
+                "AND kind = ? AND source = ? ORDER BY captured_at ASC, id ASC LIMIT 1",
+            arrayOf(server, deviceId, kind, source),
+        ).use { c ->
+            return if (c.moveToFirst()) {
+                Pair(c.getString(0) ?: "", c.getString(1) ?: "")
+            } else {
+                null
             }
         }
     }

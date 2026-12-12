@@ -240,16 +240,117 @@ class ChatSyncTest {
         )
         var calls = 0
         val sync = ChatSync(
-            fetchPage = { _, _ ->
+            fetchPage = { before, _ ->
                 calls++
-                page(listOf(item("1")), null, null)
+                if (before == null) {
+                    // Head probe: the newest page holds only what we have.
+                    page(listOf(item("1")), null, null)
+                } else {
+                    // Tail probe: nothing older than the oldest saved event.
+                    page(emptyList(), null, null)
+                }
             },
             db = db, server = "aws", deviceId = "device-g",
         )
         val result = sync.loadAll(dayStart = null)
-        assertEquals(1, calls)
+        // Verification is two fetches now: head probe plus tail probe.
+        assertEquals(2, calls)
         assertTrue(result.endReached)
         assertEquals(1L, db.countEvents("aws", "device-g", "message"))
+    }
+
+    @Test
+    fun poisonedDoneWithHoleAtOldEndIsRecoveredByTailProbe() = runBlocking {
+        // The case the head-only probe missed: the newest pages are all saved,
+        // so the newest page holds nothing new — but older pages were never
+        // walked, and the server still has them. The tail probe asks the
+        // server for anything older than the oldest saved event, finds one,
+        // and the load walks from the start instead of believing "done".
+        db.upsertEvents(
+            listOf(
+                item("1", "2026-12-10T10:00:00Z"),
+                item("2", "2026-12-10T09:00:00Z"),
+            ).map {
+                LocalDb.StoredEvent(
+                    server = "aws", deviceId = "device-g", id = it.id, kind = "message",
+                    source = "chat", app = it.app, conversation = "Preshy", sender = "Preshy",
+                    text = it.text, direction = "in",
+                    capturedAt = it.capturedAt, receivedAt = it.receivedAt,
+                )
+            },
+        )
+        db.putSyncState(
+            "aws", "device-g", "message", "chat",
+            LocalDb.SyncState(null, null, true),
+        )
+        var calls = 0
+        val sync = ChatSync(
+            fetchPage = { before, _ ->
+                calls++
+                when (calls) {
+                    1 -> page(
+                        // Head probe: newest page, everything already saved.
+                        listOf(item("1", "2026-12-10T10:00:00Z"), item("2", "2026-12-10T09:00:00Z")),
+                        "2026-12-10T09:00:00Z", "2",
+                    )
+                    2 -> {
+                        // Tail probe: older than the oldest saved event.
+                        check(before == "2026-12-10T09:00:00Z") {
+                            "tail probe asked before $before, not the oldest saved event"
+                        }
+                        page(listOf(item("3", "2026-12-10T08:00:00Z")), null, null)
+                    }
+                    else -> page(
+                        // The walk from the start: everything, then the end.
+                        listOf(
+                            item("1", "2026-12-10T10:00:00Z"),
+                            item("2", "2026-12-10T09:00:00Z"),
+                            item("3", "2026-12-10T08:00:00Z"),
+                        ),
+                        null, null,
+                    )
+                }
+            },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        val result = sync.loadAll(dayStart = null)
+        assertTrue(result.endReached)
+        assertEquals(3L, db.countEvents("aws", "device-g", "message"))
+        assertTrue(db.getSyncState("aws", "device-g", "message", "chat")!!.done)
+    }
+
+    @Test
+    fun loadMoreRecoversPoisonedDoneViaTailProbe() = runBlocking {
+        db.upsertEvents(listOf(item("1")).map {
+            LocalDb.StoredEvent(
+                server = "aws", deviceId = "device-g", id = it.id, kind = "message",
+                source = "chat", app = it.app, conversation = "Preshy", sender = "Preshy",
+                text = it.text, direction = "in",
+                capturedAt = it.capturedAt, receivedAt = it.receivedAt,
+            )
+        })
+        db.putSyncState(
+            "aws", "device-g", "message", "chat",
+            LocalDb.SyncState(null, null, true),
+        )
+        var calls = 0
+        val sync = ChatSync(
+            fetchPage = { before, _ ->
+                calls++
+                when (calls) {
+                    1 -> page(listOf(item("1")), null, null)
+                    2 -> page(listOf(item("2", "2026-12-10T09:00:00Z")), null, null)
+                    else -> {
+                        check(before == null) { "loadMore resumed from $before, not the start" }
+                        page(listOf(item("1"), item("2", "2026-12-10T09:00:00Z")), null, null)
+                    }
+                }
+            },
+            db = db, server = "aws", deviceId = "device-g",
+        )
+        val result = sync.loadMore()
+        assertTrue(result.endReached)
+        assertEquals(2L, db.countEvents("aws", "device-g", "message"))
     }
 
     @Test

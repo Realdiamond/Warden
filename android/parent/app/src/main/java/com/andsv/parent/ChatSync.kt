@@ -26,9 +26,11 @@ import kotlin.coroutines.coroutineContext
  * One failed page — a network drop, a timeout, a server 503 — poisoned the saved
  * state forever, and every later Load all trusted it at once. That is fixed three
  * ways: Api.eventsPage now throws on a failed request instead of faking an empty
- * page; a saved "done" is never trusted without first probing the newest page to
- * see whether anything new has arrived; and an empty page that still carries a
- * cursor is treated as suspicious, never as the end.
+ * page; a saved "done" is never trusted without first verifying it with a head
+ * probe (newest page) and a tail probe (anything older than the oldest saved
+ * event) — the head probe alone cannot see a hole in the older pages; and an
+ * empty page that still carries a cursor is treated as suspicious, never as
+ * the end.
  */
 class ChatSync(
     /** Fetches one page of chat messages, newest first. Defaults to the live API. */
@@ -101,13 +103,12 @@ class ChatSync(
     ): Result {
         val saved = db.getSyncState(server, deviceId, "message", source)
         if (saved?.done == true) {
-            // Never trust a saved "done" on its own: probe the newest page first.
-            // If it holds anything not already saved, the old "done" was poisoned
-            // (a failed page once faked the end of the list) — clear the state and
-            // walk from the start. Only when the probe holds nothing new is the
-            // list really at its end.
-            val probe = try {
-                fetchPage(null, null)
+            // Never trust a saved "done" on its own: verify it first. If the
+            // probe says it was poisoned, clear the state and walk from the
+            // start. Only when the probe holds nothing new is the list really
+            // at its end.
+            val trustworthy = try {
+                verifyDone()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -117,13 +118,13 @@ class ChatSync(
                     error = e.message ?: "load_failed",
                 )
             }
-            val hasNew = probe.events.any { !db.hasEvent(server, deviceId, it.id) }
-            if (!hasNew) {
+            if (!trustworthy) {
+                db.clearSyncState(server, deviceId, "message", source)
+            } else {
                 val total = db.countEvents(server, deviceId, "message", source)
                 onProgress(total, 0, true)
                 return Result(total, 0, endReached = true, stoppedEarly = false)
             }
-            db.clearSyncState(server, deviceId, "message", source)
         }
         var before = db.getSyncState(server, deviceId, "message", source)?.nextBefore
         var beforeId = db.getSyncState(server, deviceId, "message", source)?.nextBeforeId
@@ -159,8 +160,8 @@ class ChatSync(
                 // The server sets nextBefore only when more rows exist, so a null
                 // cursor is the end of the list. A failed request cannot fake this
                 // any more — Api.eventsPage throws on a non-2xx response — and if a
-                // "done" ever does get saved wrongly, the probe at the top of the
-                // next Load all catches it by checking the newest page first.
+                // "done" ever does get saved wrongly, verifyDone() at the top of
+                // the next Load all catches it with its head and tail probes.
                 val exhausted = page.nextBefore == null
                 if (exhausted) endReached = true
                 db.putSyncState(
@@ -198,10 +199,10 @@ class ChatSync(
     suspend fun loadMore(): Result {
         val saved = db.getSyncState(server, deviceId, "message", source)
         if (saved?.done == true) {
-            // Same probe as loadAll: a saved "done" is only believed after the
-            // newest page proves nothing new has arrived.
-            val probe = try {
-                fetchPage(null, null)
+            // Same verification as loadAll: a saved "done" is only believed
+            // after the head and tail probes both prove nothing is missing.
+            val trustworthy = try {
+                verifyDone()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -211,7 +212,7 @@ class ChatSync(
                     error = e.message ?: "load_failed",
                 )
             }
-            if (probe.events.any { !db.hasEvent(server, deviceId, it.id) }) {
+            if (!trustworthy) {
                 db.clearSyncState(server, deviceId, "message", source)
             } else {
                 return Result(db.countEvents(server, deviceId, "message", source), 0, true, false)
@@ -227,6 +228,34 @@ class ChatSync(
             LocalDb.SyncState(page.nextBefore, page.nextBeforeId, exhausted),
         )
         return Result(db.countEvents(server, deviceId, "message", source), 1, exhausted, false)
+    }
+
+    /**
+     * Is a saved "done" really true? The newest page alone cannot prove it:
+     * a load that stopped part-way (the 0.7.0 failure faked the end of the
+     * list) leaves the newest pages fully saved and the older pages missing,
+     * so a head-only probe says "nothing new" and the missing older range is
+     * never walked again. Two probes, both cheap:
+     *
+     * 1. Head probe — the newest page must hold nothing not already saved.
+     *    A new message since the last load means "done" is out of date.
+     * 2. Tail probe — ask the server for anything older than the oldest
+     *    event saved on this phone. The server's `before` cursor is strictly
+     *    older, so any event at all coming back means older history exists
+     *    that was never saved, and "done" is a lie. An empty page with no
+     *    cursor means the server really is exhausted; an empty page that
+     *    still carries a cursor is a hiccup, not proof, so it is not believed.
+     *
+     * Throws on a failed request, so the caller can report the error instead
+     * of guessing. True only when both probes prove nothing is missing.
+     */
+    private suspend fun verifyDone(): Boolean {
+        val head = fetchPage(null, null)
+        if (head.events.any { !db.hasEvent(server, deviceId, it.id) }) return false
+        val oldest = db.oldestSavedEvent(server, deviceId, "message", source) ?: return true
+        val tail = fetchPage(oldest.first, oldest.second)
+        if (tail.events.isNotEmpty()) return false
+        return tail.nextBefore == null
     }
 
     /**

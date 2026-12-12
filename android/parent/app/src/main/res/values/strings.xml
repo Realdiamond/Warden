@@ -39,6 +39,9 @@
     <string name="load_older_messages">Load older messages</string>
     <string name="stop_loading">Stop loading</string>
     <string name="sync_new">Sync new</string>
+    <string name="refresh_newest">Refresh newest</string>
+    <string name="load_more_conversations">Load more conversations</string>
+    <string name="all_conversations_loaded">All conversations shown.</string>
     <string name="no_chats_loaded">No chats saved yet. Tap “Load all messages” to save them on this phone.</string>
     <string name="saved_on_phone">Saved on this phone: %1$d messages · %2$.1f MB</string>
     <string name="erase_saved_copy">Erase saved copy</string>

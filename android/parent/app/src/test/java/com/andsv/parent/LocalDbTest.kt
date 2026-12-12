@@ -10,6 +10,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
 class LocalDbTest {
@@ -73,6 +74,65 @@ class LocalDbTest {
         assertEquals("Preshy", rows[0].conversation)
         assertEquals(2L, rows[0].count)
         assertEquals("Mum", rows[1].conversation)
+    }
+
+    @Test
+    fun conversationsPagedPast500() {
+        // The old hard cap of 500 hid every older conversation with no way
+        // past it. The list is paged now: 501 conversations come back as
+        // 500 + 1, and the count says 501.
+        val base = Instant.parse("2026-12-10T00:00:00Z")
+        val events = (0..500).map { i ->
+            event(
+                id = "c$i",
+                conversation = "Conv-%03d".format(i),
+                capturedAt = base.plusSeconds(i.toLong()).toString(),
+            )
+        }
+        db.upsertEvents(events)
+        assertEquals(501L, db.countConversationsForApps("aws", "device-g", null, null, null))
+        val page1 = db.conversations("aws", "device-g", null, null, null, limit = 500, offset = 0)
+        assertEquals(500, page1.size)
+        assertEquals("Conv-500", page1[0].conversation)
+        val page2 = db.conversations("aws", "device-g", null, null, null, limit = 500, offset = 500)
+        assertEquals(1, page2.size)
+        assertEquals("Conv-000", page2[0].conversation)
+    }
+
+    @Test
+    fun lastMessageRespectsDayFilterAndSearch() {
+        // The row's time and preview must come from the same message: with a
+        // day filter they come from the newest message inside the filter, and
+        // with a search word from the newest message matching the word — not
+        // from the newest message overall.
+        db.upsertEvents(
+            listOf(
+                event("1", text = "old text", capturedAt = "2026-12-02T10:00:00Z"),
+                event("2", text = "new text", capturedAt = "2026-12-10T10:00:00Z"),
+            ),
+        )
+        val today = db.conversations("aws", "device-g", null, "2026-12-10T00:00:00Z", null)
+        assertEquals(1, today.size)
+        assertEquals("2026-12-10T10:00:00Z", today[0].lastCapturedAt)
+        assertEquals("new text", today[0].lastText)
+        val searched = db.conversations("aws", "device-g", null, null, "old text")
+        assertEquals(1, searched.size)
+        assertEquals("2026-12-02T10:00:00Z", searched[0].lastCapturedAt)
+        assertEquals("old text", searched[0].lastText)
+    }
+
+    @Test
+    fun oldestSavedEventReturnsOldest() {
+        assertNull(db.oldestSavedEvent("aws", "device-g", "message", "chat"))
+        db.upsertEvents(
+            listOf(
+                event("1", capturedAt = "2026-12-10T12:00:00Z"),
+                event("2", capturedAt = "2026-12-09T10:00:00Z"),
+                event("3", capturedAt = "2026-12-10T09:00:00Z"),
+            ),
+        )
+        val oldest = db.oldestSavedEvent("aws", "device-g", "message", "chat")
+        assertEquals(Pair("2026-12-09T10:00:00Z", "2"), oldest)
     }
 
     @Test

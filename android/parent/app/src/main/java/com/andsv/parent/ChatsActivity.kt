@@ -38,7 +38,14 @@ import java.time.format.DateTimeFormatter
  * "musically". Picking an app shows every stored spelling of it.
  *
  * "Sync new" and "Erase saved copy" live in the Menu tab now, not at the bottom of
- * this screen.
+ * this screen — but this tab still has its own way to get the newest messages:
+ * a "Refresh newest" button and pull-down-to-refresh on the list, and opening
+ * the tab fetches the newest messages by itself, like the web dashboard does.
+ *
+ * The conversation list is paged 500 at a time with "Load more conversations":
+ * there used to be a hard cap of 500 with no way past it, so a conversation
+ * whose last message was older than the 500th row was silently hidden even
+ * when its messages were already saved on the phone.
  */
 class ChatsActivity : AppCompatActivity() {
 
@@ -68,6 +75,15 @@ class ChatsActivity : AppCompatActivity() {
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
     private var loadJob: Job? = null
+    private var refreshJob: Job? = null
+    /** Conversations shown so far, and how many match the current filters. */
+    private var conversationRows: List<LocalDb.ConversationRow> = emptyList()
+    private var conversationTotal: Long = 0
+
+    companion object {
+        /** Conversations loaded per page of the list. */
+        const val CONVERSATION_PAGE = 500
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,6 +146,9 @@ class ChatsActivity : AppCompatActivity() {
         binding.loadMore.setOnClickListener { loadMore() }
         binding.loadAll.setOnClickListener { loadAll() }
         binding.stopLoading.setOnClickListener { stopLoading() }
+        binding.refreshNewest.setOnClickListener { refreshNewest() }
+        binding.swipeRefresh.setOnRefreshListener { refreshNewest() }
+        binding.loadMoreConversations.setOnClickListener { loadMoreConversations() }
         DeviceNav.bindMenuButton(
             binding.menuButton, this, deviceId, binding.title.text.toString(),
         )
@@ -144,8 +163,22 @@ class ChatsActivity : AppCompatActivity() {
         refreshSavedLine()
     }
 
+    /**
+     * Entering this tab fetches the newest messages from the server by itself,
+     * like the web dashboard does — the parent used to show only what was
+     * already saved, and the newest messages only arrived after leaving the
+     * tab for Menu → Sync new. Skipped while a load or a refresh is already
+     * running, so coming back from a thread never stacks two fetches.
+     */
+    override fun onResume() {
+        super.onResume()
+        if (loadJob?.isActive == true || refreshJob?.isActive == true) return
+        refreshNewest()
+    }
+
     override fun onDestroy() {
         loadJob?.cancel()
+        refreshJob?.cancel()
         searchRunnable?.let { searchHandler.removeCallbacks(it) }
         db.close()
         super.onDestroy()
@@ -230,15 +263,67 @@ class ChatsActivity : AppCompatActivity() {
         }
     }
 
+    /** Reload the conversation list from the first page (filters changed). */
     private fun refreshList() {
+        conversationRows = emptyList()
+        loadConversationPage(offset = 0)
+    }
+
+    /** Load one more page of conversations and append it to the list. */
+    private fun loadMoreConversations() {
+        loadConversationPage(offset = conversationRows.size)
+    }
+
+    private fun loadConversationPage(offset: Int) {
         val apps = currentAppFilterValues()
         val dayStart = dayStartIso()
         val query = binding.search.text?.toString() ?: ""
         lifecycleScope.launch(Dispatchers.IO) {
-            val rows = db.conversationsForApps(serverId, deviceId, apps, dayStart, query)
+            val total = db.countConversationsForApps(serverId, deviceId, apps, dayStart, query)
+            val rows = db.conversationsForApps(
+                serverId, deviceId, apps, dayStart, query, CONVERSATION_PAGE, offset,
+            )
             withContext(Dispatchers.Main) {
-                adapter.update(rows)
-                binding.empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+                conversationRows = if (offset == 0) rows else conversationRows + rows
+                conversationTotal = total
+                adapter.update(conversationRows)
+                binding.empty.visibility =
+                    if (conversationRows.isEmpty()) View.VISIBLE else View.GONE
+                binding.loadMoreConversations.visibility =
+                    if (conversationRows.size < conversationTotal) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    /**
+     * Fetch the newest page from the server and show it here — the "Refresh
+     * newest" button and pull-down-to-refresh both run this, and so does
+     * entering the tab. This is the one fetch the Chats tab used to lack:
+     * refreshList() only re-reads what is already saved on the phone, so
+     * without this the newest messages never appeared until Menu → Sync new.
+     */
+    private fun refreshNewest() {
+        if (refreshJob?.isActive == true) return
+        binding.swipeRefresh.isRefreshing = true
+        binding.refreshNewest.isEnabled = false
+        refreshJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                sync.syncNew()
+                withContext(Dispatchers.Main) {
+                    binding.progress.text = getString(R.string.synced_new)
+                    refreshList()
+                    refreshAppDropdown()
+                    refreshSavedLine()
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    binding.progress.text = getString(R.string.load_failed, e.message ?: "")
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    binding.swipeRefresh.isRefreshing = false
+                    binding.refreshNewest.isEnabled = true
+                }
             }
         }
     }
