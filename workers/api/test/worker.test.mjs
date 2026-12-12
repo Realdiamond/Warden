@@ -1169,3 +1169,231 @@ test("batch dedup: one batched lookup costs far fewer rows than per-event lookup
     assert.ok(deltaB * 10 < deltaA, `batched path (${deltaB}) should cost under a tenth of per-event (${deltaA})`);
   } finally { await mf2.dispose(); }
 });
+
+test("R2 hold: batch is saved to R2 with no D1 write, import stores it once; read-stop refuses and queue is kept", async () => {
+  // 2026-12-12: while D1 writes are exhausted, phone uploads are held as
+  // files in R2 (no new APK — the phone sends exactly as before) and
+  // imported into D1 after the reset. At 4,500,000 reads the hold stops
+  // accepting, so the phone keeps its queue for tomorrow.
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-hold-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const bindings = {
+    ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+    ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+    MESSAGES_PLAINTEXT: "0", D1_DAILY_READ_BUDGET: "3500000",
+  };
+  const holdOn = { ...bindings, D1_HOLD_TO_R2: "1", D1_HOLD_READ_STOP: "4500000" };
+  const mf2 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings: holdOn,
+  });
+  const setOpts = (b) => mf2.setOptions({
+    script: readFileSync(out, "utf8"), modules: true, d1Databases: ["DB"],
+    r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" }, bindings: b,
+  });
+  try {
+    let db = await mf2.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const bucket = await mf2.getR2Bucket("MEDIA");
+    const r2 = async (path, { method = "GET", token, body } = {}) => mf2.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const signup = await r2("/v1/accounts", { method: "POST", body: { email: "hold@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const created = await r2("/v1/devices", { method: "POST", token: accountToken, body: { name: "Hold phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r2("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Hold phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    const countEvents = async () =>
+      (await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c;
+
+    // Hold on: a 3-event batch is accepted, saved to R2, and NOT in D1.
+    const batchBody = { events: [
+      { clientId: "h1", kind: "message", capturedAt: "2026-12-03T10:00:00.000Z", payload: { app: "WhatsApp", sender: "Sis", text: "held one", conversation: "Sis" } },
+      { clientId: "h2", kind: "message", capturedAt: "2026-12-03T10:01:00.000Z", payload: { app: "WhatsApp", sender: "Sis", text: "held two", conversation: "Sis" } },
+      { clientId: "h3", kind: "call", capturedAt: "2026-12-03T10:02:00.000Z", payload: { number: "123", direction: "in", durationSec: 5 } },
+    ] };
+    const held = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: batchBody });
+    assert.equal(held.status, 201);
+    const heldBody = await json(held);
+    assert.equal(heldBody.held, true);
+    assert.equal(heldBody.stored, 0);
+    assert.equal(heldBody.accepted, 3);
+    assert.deepEqual(heldBody.acceptedClientIds, ["h1", "h2", "h3"]);
+    assert.ok(String(heldBody.holdKey).startsWith(`hold/${deviceId}/`));
+    assert.equal(await countEvents(), 0);
+    const storedFile = await bucket.get(heldBody.holdKey);
+    assert.ok(storedFile, "hold file should exist in R2");
+    const storedText = await storedFile.text();
+    // The file must be byte-for-byte what the phone sent: that is what
+    // the Worker verifies before answering 201, and what the phone relies
+    // on when it deletes its copy.
+    assert.equal(storedText, JSON.stringify(batchBody));
+    const storedJson = JSON.parse(storedText);
+    assert.equal(storedJson.events.length, 3);
+    assert.deepEqual(storedJson.events.map((e) => e.clientId), ["h1", "h2", "h3"]);
+    // A single live event is held the same way (the phone only checks 2xx).
+    const single = await r2("/v1/events", { method: "POST", token: deviceToken, body: { kind: "status", capturedAt: new Date().toISOString(), payload: { appVersion: "0.8.0" } } });
+    assert.equal(single.status, 201);
+    assert.equal((await json(single)).held, true);
+    // The list endpoint sees both files and the total event count.
+    const list = await json(await r2(`/v1/devices/${deviceId}/hold`, { token: accountToken }));
+    assert.equal(list.fileCount, 2);
+    assert.equal(list.totalEvents, 4);
+
+    // Import with hold off: everything lands in D1 once, re-import stores nothing twice.
+    await setOpts({ ...bindings, D1_HOLD_TO_R2: "0", D1_HOLD_READ_STOP: "4500000" });
+    db = await mf2.getD1Database("DB"); // setOptions poisons the old D1 stub; re-fetch it.
+    const imp = await r2(`/v1/devices/${deviceId}/hold/import`, { method: "POST", token: accountToken });
+    assert.equal(imp.status, 200);
+    const impBody = await json(imp);
+    assert.equal(impBody.files, 2);
+    assert.equal(impBody.imported, 4);
+    assert.equal(impBody.deduped, 0);
+    assert.deepEqual(impBody.failed, []);
+    assert.equal(await countEvents(), 4);
+    const again = await json(await r2(`/v1/devices/${deviceId}/hold/import`, { method: "POST", token: accountToken }));
+    // The 3 batched events dedup on clientId; the single status event has
+    // no clientId and no content fingerprint, so it has no identity to
+    // dedup against and is stored again. In production the phone's batched
+    // events all carry clientIds, and each file is imported once.
+    assert.equal(again.imported, 1);
+    assert.equal(again.deduped, 3);
+    assert.equal(await countEvents(), 5);
+
+    // Read stop: with the shared counter already past 4.5M, a hold batch
+    // is refused with 503 and no new file appears — the phone keeps its queue.
+    const today = new Date().toISOString().slice(0, 10);
+    await db.prepare("INSERT INTO d1_read_budget (day, rows_read) VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET rows_read = excluded.rows_read")
+      .bind(today, 4_600_000).run();
+    await setOpts({ ...holdOn });
+    db = await mf2.getD1Database("DB"); // setOptions poisons the old D1 stub; re-fetch it.
+    const stopped = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: [{ clientId: "h9", kind: "message", capturedAt: new Date().toISOString(), payload: { text: "too late" } }] } });
+    assert.equal(stopped.status, 503);
+    assert.equal((await json(stopped)).error, "hold_read_limit_reached");
+    const listAfter = await json(await r2(`/v1/devices/${deviceId}/hold`, { token: accountToken }));
+    assert.equal(listAfter.fileCount, 2);
+    assert.equal(await countEvents(), 5);
+    // Below the stop the same batch is held again.
+    await db.prepare("INSERT INTO d1_read_budget (day, rows_read) VALUES (?, ?) ON CONFLICT(day) DO UPDATE SET rows_read = excluded.rows_read")
+      .bind(today, 4_000_000).run();
+    const resumed = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: [{ clientId: "h9", kind: "message", capturedAt: new Date().toISOString(), payload: { text: "too late" } }] } });
+    assert.equal(resumed.status, 201);
+    assert.equal((await json(resumed)).held, true);
+  } finally { await mf2.dispose(); }
+});
+
+test("R2 hold: empty batch rejected, 100-event batch held, duplicate batch dedups on import, no R2 binding refuses", async () => {
+  // 2026-12-12: the phone deletes its outbox rows on a 2xx, so every
+  // hold path must fail closed — an error, never a success, when the save
+  // did not happen. Empty batches are rejected, a full 100-event batch is
+  // held like any other, a re-sent batch becomes a second file but
+  // imports once, and a Worker with no R2 binding refuses with 503.
+  const out = join(mkdtempSync(join(tmpdir(), "andsv-worker-hold2-")), "worker.mjs");
+  await build({
+    entryPoints: [join(here, "../src/index.ts")], bundle: true, format: "esm",
+    platform: "neutral", conditions: ["worker", "browser"], external: ["node:*"],
+    outfile: out, logLevel: "silent",
+  });
+  const bindings = {
+    ANDSV_JWT_SECRET: "test-secret-for-worker-tests",
+    ANDSV_ENCRYPTION_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+    MESSAGES_PLAINTEXT: "0", D1_DAILY_READ_BUDGET: "3500000",
+    D1_HOLD_TO_R2: "1", D1_HOLD_READ_STOP: "4500000",
+  };
+  const mf2 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+    bindings,
+  });
+  try {
+    let db = await mf2.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const r2 = async (path, { method = "GET", token, body } = {}) => mf2.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const signup = await r2("/v1/accounts", { method: "POST", body: { email: "hold2@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const created = await r2("/v1/devices", { method: "POST", token: accountToken, body: { name: "Hold2 phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r2("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Hold2 phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    const countEvents = async () =>
+      (await db.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c;
+
+    // Empty batch: rejected, nothing held.
+    assert.equal((await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: [] } })).status, 400);
+    // Full 100-event batch: held, then the identical re-send is held as a second file.
+    const big = { events: Array.from({ length: 100 }, (_, i) => ({
+      clientId: `d${i}`, kind: "message", capturedAt: "2026-12-03T11:00:00.000Z",
+      payload: { app: "WhatsApp", sender: "Sis", text: `big ${i}`, conversation: "Sis" },
+    })) };
+    const first = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: big });
+    assert.equal(first.status, 201);
+    const firstBody = await json(first);
+    assert.equal(firstBody.held, true);
+    const second = await r2("/v1/events/batch", { method: "POST", token: deviceToken, body: big });
+    assert.equal(second.status, 201);
+    const secondBody = await json(second);
+    assert.equal(secondBody.held, true);
+    assert.notEqual(secondBody.holdKey, firstBody.holdKey);
+    const list = await json(await r2(`/v1/devices/${deviceId}/hold`, { token: accountToken }));
+    assert.equal(list.fileCount, 2);
+    assert.equal(list.totalEvents, 200);
+    assert.equal(await countEvents(), 0);
+    // Import: the duplicate stores nothing twice.
+    await mf2.setOptions({
+      script: readFileSync(out, "utf8"), modules: true, d1Databases: ["DB"],
+      r2Buckets: ["MEDIA"], durableObjects: { RELAY: "StreamRelay" },
+      bindings: { ...bindings, D1_HOLD_TO_R2: "0" },
+    });
+    db = await mf2.getD1Database("DB"); // setOptions poisons the old D1 stub; re-fetch it.
+    const imp = await json(await r2(`/v1/devices/${deviceId}/hold/import`, { method: "POST", token: accountToken }));
+    assert.equal(imp.files, 2);
+    assert.equal(imp.imported, 100);
+    assert.equal(imp.deduped, 100);
+    assert.deepEqual(imp.failed, []);
+    assert.equal(await countEvents(), 100);
+  } finally { await mf2.dispose(); }
+
+  // No R2 binding at all: the hold path refuses with 503 and the phone keeps its queue.
+  const mf3 = new Miniflare({
+    script: readFileSync(out, "utf8"), modules: true, compatibilityDate: "2024-11-01",
+    d1Databases: ["DB"], durableObjects: { RELAY: "StreamRelay" },
+    bindings,
+  });
+  try {
+    const db3 = await mf3.getD1Database("DB");
+    const schema = readFileSync(join(here, "../schema.sql"), "utf8");
+    await db3.exec(schema.replace(/--.*$/gm, "").replace(/\s+/g, " "));
+    const r3 = async (path, { method = "GET", token, body } = {}) => mf3.dispatchFetch(`http://localhost${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const signup = await r3("/v1/accounts", { method: "POST", body: { email: "hold3@example.com", password: "supersecret" } });
+    assert.equal(signup.status, 201);
+    const accountToken = (await json(signup)).token;
+    const created = await r3("/v1/devices", { method: "POST", token: accountToken, body: { name: "Hold3 phone" } });
+    const { deviceId, pairCode } = await json(created);
+    const paired = await r3("/v1/pairing", { method: "POST", body: { pairCode, deviceName: "Hold3 phone", platform: "android", appVersion: "0.8.0", consentAcceptedAt: new Date().toISOString() } });
+    const deviceToken = (await json(paired)).deviceToken;
+    const refused = await r3("/v1/events/batch", { method: "POST", token: deviceToken, body: { events: [{ clientId: "x1", kind: "message", capturedAt: new Date().toISOString(), payload: { text: "hi" } }] } });
+    assert.equal(refused.status, 503);
+    assert.equal((await json(refused)).error, "media_unavailable");
+    assert.equal((await db3.prepare("SELECT COUNT(*) c FROM events WHERE device_id = ?").bind(deviceId).first()).c, 0);
+  } finally { await mf3.dispose(); }
+});

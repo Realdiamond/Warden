@@ -67,6 +67,28 @@ interface Env {
   // signed server list and /health are unaffected (they never touch D1).
   // Re-enable by setting it to "0" (or removing it) and redeploying.
   D1_TRAFFIC_BLOCKED?: string;
+  // R2 hold pipeline (2026-12-12): when D1 writes are exhausted for the
+  // day, phone uploads are saved as files in R2 instead of D1, so the
+  // phone queue keeps draining and nothing is lost. "1" turns hold on.
+  // The phone sends exactly as before (100 events per batch, no new APK);
+  // the Worker saves the raw batch JSON under hold/<device>/<time>.json
+  // and returns the same acceptedClientIds, so the phone clears its
+  // outbox. Held files are imported into D1 after the 01:00 UTC reset
+  // via POST /v1/devices/:id/hold/import. The dashboard only reads D1,
+  // so held events do not appear there until imported.
+  D1_HOLD_TO_R2?: string;
+  // Read stop for the hold pipeline (2026-12-12, RealDiamond's limit):
+  // when the shared D1 read counter reaches this many rows in a day,
+  // hold batches are refused with 503 (hold_read_limit_reached) so the
+  // phone KEEPS the data and retries tomorrow — nothing is accepted or
+  // deleted from the queue. Default 4,500,000, leaving 500,000 of the
+  // 5,000,000 account-wide daily allowance for his other project.
+  // NOTE: the counter only sees Andsv's own guard-counted reads (it
+  // cannot see the other project's usage), and it is persisted in
+  // batches, so it lags real usage slightly — the stop is a safety
+  // brake, not a precise account-wide meter. The hold path itself costs
+  // ~2 D1 rows per batch, so it barely moves the counter.
+  D1_HOLD_READ_STOP?: string;
   // Owner-signed server list override (JSON from tools/owner-server-list.mjs).
   // Unset/invalid = bundled v1. Clients verify the signature, so a bad value
   // here cannot redirect phones to an unsigned server.
@@ -504,6 +526,16 @@ app.use("*", async (c, next) => {
   if (c.env.D1_TRAFFIC_BLOCKED === "1" &&
       GUARDED.some((re) => re.test(`${c.req.method} ${path}`))) {
     return c.json({ error: "d1_traffic_blocked", retryAfter: nextUtcMidnight() }, 503);
+  }
+  // R2 hold mode (2026-12-12): phone uploads bypass the D1 budget guard
+  // entirely — no budget load, no lazy migrations, no guard check — so a
+  // hold batch costs zero D1 rows except the 1-row device-token lookup in
+  // the handler. The freeze above still wins: while frozen, nothing is
+  // accepted at all. The hold handler itself enforces the 4.5M read stop
+  // (D1_HOLD_READ_STOP) before saving anything.
+  if (c.env.D1_HOLD_TO_R2 === "1" && c.req.method === "POST" &&
+      (path === "/v1/events" || path === "/v1/events/batch")) {
+    return next();
   }
   const rawDb = c.env.DB;
   await loadBudget(rawDb);
@@ -1472,12 +1504,75 @@ function locationLatLon(payload: unknown): { lat: number; lon: number } | null {
   return null;
 }
 
+// --- R2 hold pipeline (2026-12-12) ------------------------------------------
+// When D1 writes are exhausted for the day, phone uploads are saved as
+// files in R2 instead of D1, so the phone queue keeps draining and nothing
+// is lost. The phone sends exactly as before (100 events per batch, no new
+// APK); the Worker saves the raw request body verbatim — the encrypted
+// payloads are never decrypted or re-encrypted here — and answers with
+// the same acceptedClientIds, so the phone clears its outbox. Held files
+// are imported into D1 after the 01:00 UTC reset via
+// POST /v1/devices/:id/hold/import. The dashboard only reads D1, so held
+// events do not appear there until imported.
+const HOLD_PREFIX = "hold/";
+const holdReadStop = (env: Env): number => {
+  const n = parseInt(env.D1_HOLD_READ_STOP ?? "", 10);
+  return Number.isFinite(n) && n > 0 ? n : 4_500_000;
+};
+// The read stop: refuse the batch BEFORE saving anything, with a 503 the
+// phone treats as "not accepted", so it keeps the data in its outbox and
+// retries tomorrow. Costs 1 D1 row (the shared-counter lookup); returns
+// false (proceed) when the counter cannot be read, so a D1 outage never
+// blocks the hold path by itself.
+async function holdReadLimitReached(env: Env): Promise<boolean> {
+  const shared = await sharedBudgetRows(env.DB);
+  return shared >= 0 && shared >= holdReadStop(env);
+}
+function holdKey(deviceId: string, now: string, count: number): string {
+  // The event count rides in the key itself (…-123e-<rand>.json) so the
+  // list endpoint can total held events without opening every file —
+  // R2 list results do not reliably carry customMetadata.
+  const stamp = now.replace(/[:.]/g, "-");
+  return `${HOLD_PREFIX}${deviceId}/${stamp}-${count}e-${crypto.randomUUID().slice(0, 8)}.json`;
+}
+// Event count for one held file: from the key first, then the upload-time
+// metadata, else null (a file predating both cannot be counted blind).
+function holdFileCount(key: string, customMetadata?: Record<string, string>): number | null {
+  const fromKey = /-(\d+)e-[0-9a-f]{8}\.json$/.exec(key);
+  if (fromKey) return parseInt(fromKey[1], 10);
+  const n = customMetadata?.count ? parseInt(customMetadata.count, 10) : NaN;
+  return Number.isFinite(n) ? n : null;
+}
+// The phone deletes its copy on a 2xx, so a 201 must mean the exact bytes
+// are in R2. Read the file back and compare byte-for-byte before
+// accepting; any failure returns false and the caller answers 503, so the
+// phone keeps the batch and retries. A retry may leave a duplicate hold
+// file (new random key) — the import dedups on clientId, so D1 never
+// stores it twice.
+async function verifyHoldFile(bucket: R2Bucket, key: string, rawText: string): Promise<boolean> {
+  try {
+    const saved = await bucket.get(key);
+    if (!saved) return false;
+    if (saved.size !== new TextEncoder().encode(rawText).length) return false;
+    return (await saved.text()) === rawText;
+  } catch {
+    return false;
+  }
+}
+
 app.post("/v1/events", async (c) => {
   const device = await authDevice(c);
   if (!device) return c.json({ error: "invalid_device_token" }, 401);
   if (!device.consent) return c.json({ error: "consent_not_recorded" }, 403);
 
-  const body = await c.req.json().catch(() => null);
+  const rawText = await c.req.text().catch(() => "");
+  const body = (() => {
+    try {
+      return JSON.parse(rawText);
+    } catch {
+      return null;
+    }
+  })();
   const e: InEvent = {
     kind: String(body?.kind ?? ""),
     capturedAt: String(body?.capturedAt ?? ""),
@@ -1485,6 +1580,25 @@ app.post("/v1/events", async (c) => {
     clientId: typeof body?.clientId === "string" ? body.clientId : undefined,
   };
   const now = new Date().toISOString();
+  // Hold mode: save the raw event to R2 instead of D1. The phone only
+  // checks for 2xx, so 201 means "delivered" to it; the event is imported
+  // into D1 after the reset. Refusals below are 503s, so the phone retries.
+  if (c.env.D1_HOLD_TO_R2 === "1") {
+    if (await holdReadLimitReached(c.env)) {
+      return c.json({ error: "hold_read_limit_reached", retryAfter: nextUtcMidnight() }, 503);
+    }
+    if (!c.env.MEDIA) return c.json({ error: "media_unavailable" }, 503);
+    const key = holdKey(device.id, now, 1);
+    await c.env.MEDIA.put(key, rawText, {
+      httpMetadata: { contentType: "application/json" },
+      customMetadata: { deviceId: device.id, receivedAt: now, count: "1" },
+    });
+    // Never accept before the save is verified (see verifyHoldFile).
+    if (!(await verifyHoldFile(c.env.MEDIA, key, rawText))) {
+      return c.json({ error: "hold_verify_failed", retryAfter: nextUtcMidnight() }, 503);
+    }
+    return c.json({ id: crypto.randomUUID(), deduped: false, held: true, holdKey: key }, 201);
+  }
   const r = await insertEvent(c.env, device.id, e, now);
   if (e.kind === "location" && !r.deduped) {
     const ll = locationLatLon(e.payload);
@@ -1501,12 +1615,47 @@ app.post("/v1/events/batch", async (c) => {
   if (!device) return c.json({ error: "invalid_device_token" }, 401);
   if (!device.consent) return c.json({ error: "consent_not_recorded" }, 403);
 
-  const body = await c.req.json().catch(() => null);
+  const rawText = await c.req.text().catch(() => "");
+  const body = (() => {
+    try {
+      return JSON.parse(rawText);
+    } catch {
+      return null;
+    }
+  })();
   const list: unknown = body?.events;
   if (!Array.isArray(list) || list.length === 0 || list.length > 200) {
     return c.json({ error: "invalid_body" }, 400);
   }
   const now = new Date().toISOString();
+  // Hold mode: save the raw batch to R2 instead of D1 and answer exactly
+  // like the normal path, so the phone deletes exactly these clientIds
+  // from its outbox. stored is 0 (nothing went into D1 yet). Refusals
+  // below are 503s with no acceptedClientIds, so the phone keeps the
+  // whole batch queued and retries tomorrow.
+  if (c.env.D1_HOLD_TO_R2 === "1") {
+    if (await holdReadLimitReached(c.env)) {
+      return c.json({ error: "hold_read_limit_reached", retryAfter: nextUtcMidnight() }, 503);
+    }
+    if (!c.env.MEDIA) return c.json({ error: "media_unavailable" }, 503);
+    const key = holdKey(device.id, now, list.length);
+    await c.env.MEDIA.put(key, rawText, {
+      httpMetadata: { contentType: "application/json" },
+      customMetadata: { deviceId: device.id, receivedAt: now, count: String(list.length) },
+    });
+    // Never accept before the save is verified (see verifyHoldFile).
+    if (!(await verifyHoldFile(c.env.MEDIA, key, rawText))) {
+      return c.json({ error: "hold_verify_failed", retryAfter: nextUtcMidnight() }, 503);
+    }
+    const heldIds = (list as Record<string, unknown>[]).map(() => crypto.randomUUID());
+    const acceptedClientIds = (list as Record<string, unknown>[])
+      .map((raw) => (typeof raw?.clientId === "string" ? raw.clientId : undefined))
+      .filter((x): x is string => !!x);
+    return c.json(
+      { accepted: list.length, stored: 0, held: true, holdKey: key, ids: heldIds, acceptedClientIds },
+      201,
+    );
+  }
   const ids: string[] = [];
   const acceptedClientIds: string[] = [];
   let stored = 0;
@@ -1575,6 +1724,116 @@ app.post("/v1/events/batch", async (c) => {
   for (const f of fixes) await evaluateGeofences(c.env, device.id, f.lat, f.lon, f.capturedAt, now);
   await c.env.DB.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").bind(now, device.id).run();
   return c.json({ accepted: ids.length, stored, ids, acceptedClientIds }, 201);
+});
+
+// --- R2 hold: list + import -------------------------------------------------
+// GET /v1/devices/:id/hold — account-scoped list of held batch files for
+// one device, newest first. totalEvents sums the per-file counts recorded
+// at upload time; it is null if any file predates that metadata.
+app.get("/v1/devices/:id/hold", async (c) => {
+  const deviceId = await ownDeviceId(c);
+  if (!deviceId) return c.json({ error: "not_found" }, 404);
+  if (!c.env.MEDIA) return c.json({ error: "media_unavailable" }, 503);
+  const files: { key: string; size: number; uploadedAt: string; events: number | null }[] = [];
+  let cursor: string | undefined;
+  let totalEvents = 0;
+  let totalKnown = true;
+  do {
+    const listed = await c.env.MEDIA.list({ prefix: `${HOLD_PREFIX}${deviceId}/`, cursor });
+    for (const o of listed.objects) {
+      const n = holdFileCount(o.key, o.customMetadata);
+      if (n !== null) totalEvents += n;
+      else totalKnown = false;
+      files.push({
+        key: o.key,
+        size: o.size,
+        uploadedAt: o.uploaded.toISOString(),
+        events: n,
+      });
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+  files.sort((a, b) => (a.key < b.key ? 1 : -1));
+  return c.json({ deviceId, fileCount: files.length, totalEvents: totalKnown ? totalEvents : null, files });
+});
+
+// POST /v1/devices/:id/hold/import — account-scoped: read held batch files
+// in received order (the key starts with the received timestamp) and
+// insert them through the normal dedup path, so re-imports store nothing
+// twice. Runs after the 01:00 UTC reset, when D1 writes are available
+// again. Held files are KEPT by default (they are the backup until
+// RealDiamond says otherwise); pass ?delete=1 to remove files that
+// imported cleanly. ?limit caps the number of files per call so a huge
+// backlog can be imported in chunks.
+app.post("/v1/devices/:id/hold/import", async (c) => {
+  const deviceId = await ownDeviceId(c);
+  if (!deviceId) return c.json({ error: "not_found" }, 404);
+  if (!c.env.MEDIA) return c.json({ error: "media_unavailable" }, 503);
+  const del = c.req.query("delete") === "1";
+  const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "100", 10) || 100, 1), 500);
+  const listed = await c.env.MEDIA.list({ prefix: `${HOLD_PREFIX}${deviceId}/`, limit });
+  const keys = listed.objects.map((o) => o.key).sort();
+  const now = new Date().toISOString();
+  const testing = c.env.MESSAGES_PLAINTEXT === "1";
+  let files = 0;
+  let imported = 0;
+  let deduped = 0;
+  let deleted = 0;
+  const failed: string[] = [];
+  for (const key of keys) {
+    const obj = await c.env.MEDIA.get(key);
+    if (!obj) {
+      failed.push(key);
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await obj.text());
+    } catch {
+      failed.push(key);
+      continue;
+    }
+    const raw = (parsed as Record<string, unknown>)?.events;
+    const rawEvents: Record<string, unknown>[] = Array.isArray(raw)
+      ? (raw as Record<string, unknown>[])
+      : (parsed as Record<string, unknown>)?.kind
+        ? [parsed as Record<string, unknown>]
+        : [];
+    if (!rawEvents.length) {
+      failed.push(key);
+      continue;
+    }
+    const events = rawEvents.map((o) =>
+      normalizeEvent(
+        {
+          kind: String(o?.kind ?? ""),
+          capturedAt: String(o?.capturedAt ?? ""),
+          payload: o?.payload,
+          clientId: typeof o?.clientId === "string" ? o.clientId : undefined,
+        },
+        now,
+      ),
+    );
+    const metas = await Promise.all(events.map((e) => messageMeta(deviceId, e)));
+    const dedup = await preloadBatchDedup(
+      c.env,
+      deviceId,
+      events.map((e, i) => ({ event: e, meta: metas[i] })),
+      testing,
+    );
+    for (let i = 0; i < events.length; i++) {
+      const r = await insertEvent(c.env, deviceId, events[i], now, { dedup, meta: metas[i] });
+      if (r.deduped) deduped += 1;
+      else imported += 1;
+    }
+    files += 1;
+    if (del) {
+      await c.env.MEDIA.delete(key);
+      deleted += 1;
+    }
+  }
+  await c.env.DB.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").bind(now, deviceId).run();
+  return c.json({ deviceId, files, imported, deduped, deleted, failed });
 });
 
 interface EventRow {

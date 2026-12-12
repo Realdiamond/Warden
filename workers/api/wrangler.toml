@@ -37,6 +37,17 @@ DASHBOARD_READS_BLOCKED = "0"
 # D1 while we debug. Lifted for the 200k cap test (2026-12-11): set to "0"
 # so phone uploads flow again under the shared-counter guard.
 D1_TRAFFIC_BLOCKED = "0"
+# R2 hold pipeline (2026-12-12, RealDiamond's approval): when D1 writes are
+# exhausted for the day, phone uploads are saved as files in R2 instead of
+# D1, so the phone queue keeps draining. "1" turns hold on. The phone sends
+# exactly as before (100 events per batch, no new APK); held files are
+# imported into D1 after the 01:00 UTC reset.
+D1_HOLD_TO_R2 = "1"
+# Read stop for the hold pipeline (2026-12-12, RealDiamond's limit): stop
+# accepting hold batches when D1 reads reach this many rows in a day,
+# leaving 500,000 of the 5,000,000 account-wide allowance for his other
+# project tonight. The phone keeps the data and retries tomorrow.
+D1_HOLD_READ_STOP = "4500000"
 
 # Always re-bundle the latest built dashboard before any deploy, so `wrangler deploy` on its own
 # can never ship a stale UI (build the dashboard first: pnpm --filter @andsv/dashboard build).
