@@ -10,7 +10,10 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class ThreadDayTest {
 
-    private val today = LocalDate.of(2026, 12, 12)
+    // Date-relative, not hard-coded to Dec 12: group() labels days against
+    // today, so hard-coded Dec 12 dates stopped being "Today" on Dec 13
+    // and this test failed for the calendar, not for the code.
+    private val today = LocalDate.now()
 
     private fun event(id: String, at: String) = LocalDb.StoredEvent(
         server = "aws",
@@ -34,24 +37,28 @@ class ThreadDayTest {
 
     @Test
     fun oneDayGetsOneSeparator() {
+        val day = "${today}T10:00:00Z"
+        val later = "${today}T11:00:00Z"
         val items = MessageAdapter.group(
             listOf(
-                event("1", "2026-12-12T10:00:00Z"),
-                event("2", "2026-12-12T11:00:00Z"),
+                event("1", day),
+                event("2", later),
             ),
         )
         assertEquals(3, items.size)
         assertEquals(ChatItem.Day("Today"), items[0])
-        assertEquals(ChatItem.Msg(event("1", "2026-12-12T10:00:00Z")), items[1])
-        assertEquals(ChatItem.Msg(event("2", "2026-12-12T11:00:00Z")), items[2])
+        assertEquals(ChatItem.Msg(event("1", day)), items[1])
+        assertEquals(ChatItem.Msg(event("2", later)), items[2])
     }
 
     @Test
     fun twoDaysGetTwoSeparators() {
+        val yesterday = "${today.minusDays(1)}T10:00:00Z"
+        val day = "${today}T10:00:00Z"
         val items = MessageAdapter.group(
             listOf(
-                event("1", "2026-12-11T10:00:00Z"),
-                event("2", "2026-12-12T10:00:00Z"),
+                event("1", yesterday),
+                event("2", day),
             ),
         )
         assertEquals(4, items.size)
