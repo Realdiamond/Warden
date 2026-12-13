@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "ERROR: no such column: app\n"
+    "Output": "{\"chat\":{\"total\":2758,\"captured_today_utc\":158,\"last\":{\"captured_at\":\"2026-12-13T08:10:39.928Z\",\"received_at\":\"2026-12-13T08:47:33.725Z\",\"conversation\":\"Buy data\"},\"decrypt_failed\":0},\"notification\":{\"total\":353,\"captured_today_utc\":56,\"last\":{\"captured_at\":\"2026-12-13T18:02:58.770Z\",\"received_at\":\"2026-12-13T18:03:58.466Z\",\"conversation\":\"\"},\"decrypt_failed\":0}}\n"
 }
