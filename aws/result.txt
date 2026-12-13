@@ -1,4 +1,4 @@
 {
-    "Status": "Failed",
-    "Output": ""
+    "Status": "Success",
+    "Output": "ERROR: Cannot find module '/opt/andsv/node_modules/better-sqlite3'\nRequire stack:\n- /tmp/aws_copy.js\n"
 }
