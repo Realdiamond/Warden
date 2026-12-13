@@ -31,12 +31,12 @@ D1_BUDGET_EXEMPT_READ_CAP = "500000"
 # since 2026-12-07). Reads count toward the day's usage and stop at the
 # 500,000 read-exemption cap above once the main budget is reached.
 DASHBOARD_READS_BLOCKED = "0"
-# Temporary freeze for debugging (D1 budget emergency, 2026-12-10): "1"
+# Temporary freeze (2026-12-13, RealDiamond's approval): "1"
 # refuses every guarded D1 route (phone uploads, device reads, commands/rules)
 # with 503 before touching D1, so no upload, download, send or receive reaches
-# D1 while we debug. Lifted for the 200k cap test (2026-12-11): set to "0"
-# so phone uploads flow again under the shared-counter guard.
-D1_TRAFFIC_BLOCKED = "0"
+# D1. Live Worker already frozen via deploy helper (deployment b1f9b083);
+# this keeps wrangler.toml in sync so a future deploy cannot unfreeze by mistake.
+D1_TRAFFIC_BLOCKED = "1"
 # R2 hold pipeline (2026-12-12, RealDiamond's approval): when D1 writes are
 # exhausted for the day, phone uploads are saved as files in R2 instead of
 # D1, so the phone queue keeps draining. "1" turns hold on. The phone sends
