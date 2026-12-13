@@ -23,6 +23,20 @@ import android.database.sqlite.SQLiteOpenHelper
 class LocalDb(context: Context) :
     SQLiteOpenHelper(context.applicationContext, "andsv_parent.db", null, 2) {
 
+    companion object {
+        /**
+         * Messenger chats are captured on screen, but the reader never learns
+         * the contact's name, so they land under screen labels like
+         * "Close conversation" and "Thread details" instead of the person's
+         * name. The "All Messenger messages" row groups every Messenger chat
+         * together in one thread, exactly like the web dashboard does — the
+         * messages themselves are left exactly as saved, in their own
+         * conversations underneath; this row is only an extra listing.
+         */
+        val MESSENGER_APPS = listOf("com.facebook.orca", "messenger", "orca")
+        const val ALL_MESSENGER_CONVERSATION = "All Messenger messages"
+    }
+
     /** True once the FTS5 table was created; false when this SQLite has no FTS5. */
     var ftsAvailable: Boolean = false
         private set
@@ -289,14 +303,25 @@ class LocalDb(context: Context) :
         offset: Int = 0,
     ): List<ConversationRow> {
         val db = readableDatabase
+        // The combined Messenger row is an extra first row, not a real
+        // conversation, so it must not push a real conversation off the page
+        // or shift the paging: the SQL page is one row shorter on the first
+        // page, and later pages start one real row earlier.
+        val allMessenger = if (messengerIncluded(apps)) {
+            messengerAllRow(db, server, deviceId, dayStart, query)
+        } else {
+            null
+        }
+        val sqlLimit = if (allMessenger != null && offset == 0) maxOf(limit - 1, 0) else limit
+        val sqlOffset = if (allMessenger != null && offset > 0) offset - 1 else offset
         val args = mutableListOf<String>()
         val where = conversationWhere(server, deviceId, apps, dayStart, query, args)
         val sql =
             "SELECT app, conversation, COUNT(*) AS c, MAX(captured_at) AS last " +
                 "FROM events WHERE $where GROUP BY app, conversation " +
                 "ORDER BY last DESC, conversation ASC LIMIT ? OFFSET ?"
-        args.add(limit.toString())
-        args.add(offset.toString())
+        args.add(sqlLimit.toString())
+        args.add(sqlOffset.toString())
         val rows = mutableListOf<ConversationRow>()
         db.rawQuery(sql, args.toTypedArray()).use { c ->
             while (c.moveToNext()) {
@@ -309,7 +334,81 @@ class LocalDb(context: Context) :
                 rows.add(ConversationRow(convApp, conv, count, last, lastText, lastSender))
             }
         }
+        if (allMessenger != null && offset == 0) rows.add(0, allMessenger)
         return rows
+    }
+
+    /** True when the app filter can include Messenger chats at all. */
+    private fun messengerIncluded(apps: List<String>?): Boolean {
+        if (apps == null) return true
+        return apps.any { it in MESSENGER_APPS || AppLabel.label(it) == "Messenger" }
+    }
+
+    /**
+     * The combined "All Messenger messages" row: every Messenger on-screen
+     * chat message together, under the same day/search filters as the list.
+     * Null when no Messenger chat message matches those filters. The messages
+     * themselves are not merged — they stay in their own conversations, and
+     * this row is only an extra way to open them all at once.
+     */
+    private fun messengerAllRow(
+        db: SQLiteDatabase,
+        server: String,
+        deviceId: String,
+        dayStart: String?,
+        query: String?,
+    ): ConversationRow? {
+        val trimmed = query?.trim().orEmpty()
+        // Searching for the row's own name finds it, even though no saved
+        // message carries that name.
+        val nameMatches = trimmed.isNotEmpty() &&
+            ALL_MESSENGER_CONVERSATION.lowercase().contains(trimmed.lowercase())
+        val args = mutableListOf<String>()
+        val where = StringBuilder(
+            "server = ? AND device_id = ? AND kind = 'message' AND source = 'chat' " +
+                "AND app IN (${MESSENGER_APPS.joinToString(",") { "?" }})",
+        )
+        args.add(server)
+        args.add(deviceId)
+        args.addAll(MESSENGER_APPS)
+        if (dayStart != null) {
+            where.append(" AND captured_at >= ?")
+            args.add(dayStart)
+        }
+        if (!nameMatches) {
+            val match = matchClause(trimmed, args, "events")
+            if (match != null) where.append(" AND ($match)")
+        }
+        var count = 0L
+        var last = ""
+        db.rawQuery(
+            "SELECT COUNT(*), MAX(captured_at) FROM events WHERE $where",
+            args.toTypedArray(),
+        ).use { c ->
+            if (c.moveToFirst()) {
+                count = c.getLong(0)
+                last = c.getString(1) ?: ""
+            }
+        }
+        if (count == 0L) return null
+        // Newest Messenger message under the same filters, for the row's
+        // time and preview — same message the list would show for it.
+        val previewArgs = args.toMutableList()
+        var lastText: String? = null
+        var lastSender: String? = null
+        db.rawQuery(
+            "SELECT text, sender FROM events WHERE $where " +
+                "ORDER BY captured_at DESC, id DESC LIMIT 1",
+            previewArgs.toTypedArray(),
+        ).use { c ->
+            if (c.moveToFirst()) {
+                lastText = if (c.isNull(0)) null else c.getString(0)
+                lastSender = if (c.isNull(1)) null else c.getString(1)
+            }
+        }
+        return ConversationRow(
+            MESSENGER_APPS[0], ALL_MESSENGER_CONVERSATION, count, last, lastText, lastSender,
+        )
     }
 
     /** How many conversations match the same filters as [conversationsForApps]. */
@@ -323,13 +422,22 @@ class LocalDb(context: Context) :
         val db = readableDatabase
         val args = mutableListOf<String>()
         val where = conversationWhere(server, deviceId, apps, dayStart, query, args)
-        db.rawQuery(
+        val base = db.rawQuery(
             "SELECT COUNT(*) FROM " +
                 "(SELECT 1 FROM events WHERE $where GROUP BY app, conversation)",
             args.toTypedArray(),
         ).use { c ->
-            return if (c.moveToFirst()) c.getLong(0) else 0L
+            if (c.moveToFirst()) c.getLong(0) else 0L
         }
+        // The combined Messenger row is one extra conversation in the list.
+        val extra = if (messengerIncluded(apps) &&
+            messengerAllRow(db, server, deviceId, dayStart, query) != null
+        ) {
+            1L
+        } else {
+            0L
+        }
+        return base + extra
     }
 
     /** The WHERE clause shared by [conversationsForApps] and [countConversationsForApps]. */
@@ -453,10 +561,18 @@ class LocalDb(context: Context) :
         val db = readableDatabase
         val args = mutableListOf<String>()
         val where = StringBuilder(
-            "server = ? AND device_id = ? AND kind = 'message' AND source = 'chat' " +
-                "AND app = ? AND conversation = ?",
+            "server = ? AND device_id = ? AND kind = 'message' AND source = 'chat' ",
         )
-        args.addAll(listOf(server, deviceId, app, conversation))
+        args.addAll(listOf(server, deviceId))
+        if (conversation == ALL_MESSENGER_CONVERSATION) {
+            // The combined Messenger thread: every Messenger chat message,
+            // whatever screen label it was saved under — not one conversation.
+            where.append("AND app IN (${MESSENGER_APPS.joinToString(",") { "?" }})")
+            args.addAll(MESSENGER_APPS)
+        } else {
+            where.append("AND app = ? AND conversation = ?")
+            args.addAll(listOf(app, conversation))
+        }
         val trimmed = query?.trim().orEmpty()
         if (trimmed.isEmpty() && dayStart != null) {
             where.append(" AND captured_at >= ?")

@@ -100,6 +100,48 @@ class LocalDbTest {
     }
 
     @Test
+    fun allMessengerMessagesRowFirstAndThreadShowsAll() {
+        // Messenger chats saved under junk screen labels are still listed
+        // separately underneath, and the combined row on top gathers them
+        // all together — without merging the saved data.
+        db.upsertEvents(
+            listOf(
+                event("m1", app = "com.facebook.orca", conversation = "Close conversation", sender = "Close conversation", text = "first", capturedAt = "2026-12-10T10:00:00Z"),
+                event("m2", app = "com.facebook.orca", conversation = "Thread details", sender = "Thread details", text = "second", capturedAt = "2026-12-10T11:00:00Z"),
+                event("m3", app = "com.facebook.orca", conversation = "Close conversation", sender = "Close conversation", text = "third", capturedAt = "2026-12-10T12:00:00Z"),
+                event("w1", app = "com.whatsapp", conversation = "Preshy", sender = "Preshy", text = "hi", capturedAt = "2026-12-10T13:00:00Z"),
+            ),
+        )
+        val rows = db.conversations("aws", "device-g", null, null, null)
+        assertEquals(4, rows.size)
+        assertEquals(LocalDb.ALL_MESSENGER_CONVERSATION, rows[0].conversation)
+        assertEquals(3L, rows[0].count)
+        assertEquals("2026-12-10T12:00:00Z", rows[0].lastCapturedAt)
+        assertEquals("third", rows[0].lastText)
+        // The junk-named conversations are still there, separate.
+        assertEquals("Preshy", rows[1].conversation)
+        assertEquals("Close conversation", rows[2].conversation)
+        assertEquals(2L, rows[2].count)
+        assertEquals("Thread details", rows[3].conversation)
+        assertEquals(4L, db.countConversationsForApps("aws", "device-g", null, null, null))
+        // Opening the combined row shows every Messenger message, oldest first.
+        val thread = db.messages("aws", "device-g", "com.facebook.orca", LocalDb.ALL_MESSENGER_CONVERSATION, null, null, null)
+        assertEquals(3, thread.size)
+        assertEquals("first", thread[2].text)
+        assertEquals("second", thread[1].text)
+        assertEquals("third", thread[0].text)
+    }
+
+    @Test
+    fun allMessengerMessagesRowAbsentWithoutMessenger() {
+        db.upsertEvents(listOf(event("1", conversation = "Preshy")))
+        val rows = db.conversations("aws", "device-g", null, null, null)
+        assertEquals(1, rows.size)
+        assertEquals("Preshy", rows[0].conversation)
+        assertEquals(1L, db.countConversationsForApps("aws", "device-g", null, null, null))
+    }
+
+    @Test
     fun lastMessageRespectsDayFilterAndSearch() {
         // The row's time and preview must come from the same message: with a
         // day filter they come from the newest message inside the filter, and
