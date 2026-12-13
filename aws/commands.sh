@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Messenger last-arrival check v4
-# run: 1797185965.680
+# Messenger chat diagnosis
+# run: 1797186131.147
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
@@ -41,30 +41,36 @@ function decryptJson(blob) {
   }
 }
 const G = '7f98f21c-a5bc-428d-b83a-99849549d4b3';
-const ORCA = 'com.facebook.orca';
 try {
   const db = new DatabaseSync('/opt/andsv/andsv.db', { readOnly: true });
   db.exec('PRAGMA busy_timeout = 60000;');
-  const out = {};
-  for (const source of ['chat', 'notification']) {
-    const rows = db.prepare(
-      "SELECT captured_at, received_at, payload, encrypted FROM events " +
-      "WHERE device_id = ? AND kind = 'message' AND source = ? ORDER BY received_at DESC"
-    ).all(G, source);
-    let n = 0, today = 0, last = null, failed = 0;
-    for (const r of rows) {
-      let p;
-      try { p = r.encrypted ? decryptJson(r.payload) : JSON.parse(r.payload); }
-      catch (e) { failed++; continue; }
-      if (!p || p.app !== ORCA) continue;
-      n++;
-      if (r.captured_at && r.captured_at >= '2026-12-13T00:00:00') today++;
-      if (!last) last = { captured_at: r.captured_at, received_at: r.received_at,
-        conversation: typeof p.conversation === 'string' ? p.conversation : '' };
-    }
-    out[source] = { total: n, captured_today_utc: today, last, decrypt_failed: failed };
+  // 1. Everything received today, by kind/source (no decrypt needed)
+  const kinds = db.prepare(
+    "SELECT kind, source, COUNT(*) AS n, MAX(received_at) AS last_received FROM events " +
+    "WHERE device_id = ? AND received_at >= '2026-12-13T00:00:00' GROUP BY kind, source ORDER BY n DESC"
+  ).all(G);
+  // 2. Chat-source messages received today, grouped by app in payload
+  const rows = db.prepare(
+    "SELECT captured_at, received_at, payload, encrypted FROM events " +
+    "WHERE device_id = ? AND kind = 'message' AND source = 'chat' AND received_at >= '2026-12-13T00:00:00' " +
+    "ORDER BY received_at DESC"
+  ).all(G);
+  const byApp = {};
+  let failed = 0;
+  for (const r of rows) {
+    let p;
+    try { p = r.encrypted ? decryptJson(r.payload) : JSON.parse(r.payload); }
+    catch (e) { failed++; continue; }
+    const app = (p && typeof p.app === 'string') ? p.app : '(none)';
+    if (!byApp[app]) byApp[app] = { n: 0, last_received: r.received_at, last_captured: r.captured_at, convs: {} };
+    byApp[app].n++;
+    const conv = (p && typeof p.conversation === 'string') ? p.conversation : '';
+    byApp[app].convs[conv] = (byApp[app].convs[conv] || 0) + 1;
   }
-  console.log(JSON.stringify(out));
+  for (const app of Object.keys(byApp)) {
+    byApp[app].convs = Object.entries(byApp[app].convs).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  }
+  console.log(JSON.stringify({ kinds_today: kinds, chat_by_app_today: byApp, decrypt_failed: failed }));
 } catch (e) {
   console.log('ERROR: ' + e.message);
 }
