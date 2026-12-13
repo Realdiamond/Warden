@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# Messenger PDF: check export file exists
-# run: 1797156170.196
+# Messenger PDF: fetch export slice 1/3
+# run: 1797156218.568
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
 const fs = require("node:fs");
+const FILE = "/tmp/messenger-full.b64";
+const INDEX = 0;
+const CHARS = 18000;
 try {
-  const s = fs.statSync("/tmp/messenger-full.b64");
-  console.log("CHECK_RESULT " + JSON.stringify({ exists: true, bytes: s.size, mtime: s.mtime.toISOString() }));
+  const b64 = fs.readFileSync(FILE, "utf8");
+  const total = Math.ceil(b64.length / CHARS);
+  const data = b64.slice(INDEX * CHARS, (INDEX + 1) * CHARS);
+  console.log("SLICE_RESULT " + JSON.stringify({ index: INDEX, total: total, chars: data.length, data: data }));
 } catch (e) {
-  console.log("CHECK_RESULT " + JSON.stringify({ exists: false, error: String(e.message || e) }));
+  console.log("SLICE_RESULT " + JSON.stringify({ error: String((e && e.message) || e) }));
+  process.exit(1);
 }
 
 EOF_NODE_7F3A
