@@ -36,6 +36,7 @@ DASHBOARD_READS_BLOCKED = "0"
 # with 503 before touching D1, so no upload, download, send or receive reaches
 # D1. Live Worker already frozen via deploy helper (deployment b1f9b083);
 # this keeps wrangler.toml in sync so a future deploy cannot unfreeze by mistake.
+# Messenger dashboard deploy done 2026-12-13 ~08:36 WAT, frozen back immediately after.
 D1_TRAFFIC_BLOCKED = "1"
 # R2 hold pipeline (2026-12-12, RealDiamond's approval): when D1 writes are
 # exhausted for the day, phone uploads are saved as files in R2 instead of
