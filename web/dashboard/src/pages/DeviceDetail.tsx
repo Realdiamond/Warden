@@ -95,6 +95,12 @@ import {
 // fetched. "all" is not a real app package, so it must never be passed to
 // loadHistoryPages as an app filter (that takes null for "no filter").
 const ALL_APPS = "all";
+// Messenger (com.facebook.orca) chats are captured on screen, but the reader
+// never learns the contact's name, so they land under screen labels like
+// "Close conversation" and "Thread details" instead of the person's name.
+// Grouping them by conversation therefore scatters them; the "All Messenger
+// messages" view below lists every Messenger chat together instead.
+const MESSENGER_APP = "com.facebook.orca";
 const loadAppArg = (app: string | null): string | null => (app === ALL_APPS ? null : app);
 // Friendly names for the picker value: "All apps" for the pseudo-app, the
 // app's friendly name otherwise, "" when no app is chosen — so load notes
@@ -277,6 +283,37 @@ function buildConversations(chat: EventEnvelope<MessagePayload>[]): Conversation
       return { key, name: asc[0].conversation, app: asc[0].app, messages: asc, last: asc[asc.length - 1] };
     })
     .sort((a, b) => b.last.at.localeCompare(a.last.at));
+}
+
+/**
+ * One combined view for every Messenger on-screen chat message, whatever
+ * screen label it was saved under ("Close conversation", "Thread details",
+ * "Messenger", ...). The messages themselves are left exactly as saved —
+ * only the listing groups them together, so a parent who opens Messenger
+ * sees all of them in one thread, in time order, instead of hunting
+ * through dozens of junk-named conversations. Returns null when no
+ * Messenger chat message has been loaded yet.
+ */
+function buildMessengerAllConversation(chat: EventEnvelope<MessagePayload>[]): Conversation | null {
+  const msgs: ChatMsg[] = chat
+    .filter((m) => m.payload.app === MESSENGER_APP)
+    .map((m) => ({
+      id: m.id,
+      text: m.payload.text,
+      direction: m.payload.direction === "out" ? "out" : "in",
+      conversation: m.payload.conversation ?? m.payload.sender ?? "Unknown",
+      app: m.payload.app,
+      at: m.capturedAt,
+    }))
+    .sort((a, b) => a.at.localeCompare(b.at));
+  if (msgs.length === 0) return null;
+  return {
+    key: convKeyOf(MESSENGER_APP, "All Messenger messages"),
+    name: "All Messenger messages",
+    app: MESSENGER_APP,
+    messages: msgs,
+    last: msgs[msgs.length - 1],
+  };
 }
 
 /* ---------------------------------------------------------------- today timeline */
@@ -590,8 +627,10 @@ const PAGE = 40;
  * every conversation at once, plus a plain-words note after each tap. It fetches both
  * sources in the background (on-screen chats for this tab, notifications for the Alerts
  * tab, which has no loader of its own) — but the count it reports is ON-SCREEN CHAT
- * messages only, so an app like Messenger that only ever sends notifications never
- * claims chat messages were loaded. Once the server has nothing more, it says "This is
+ * messages only, so an app that only sends notifications never claims chat
+ * messages were loaded. (Messenger does capture on-screen chats — they are
+ * listed together under "All Messenger messages" — but its notifications
+ * still live in Alerts.) Once the server has nothing more, it says "This is
  * the end of the list" instead of the button silently going back to "Load". Beside it
  * sits "Load all messages": one tap there keeps tapping "Load more" by itself — wait for
  * each batch, then tap again — until the end of the list, so the parent never has to tap
@@ -1512,7 +1551,14 @@ export function DeviceDetail() {
   );
   const latest = events[0];
 
-  const conversations = useMemo(() => buildConversations(chatMsgs), [chatMsgs]);
+  const conversations = useMemo(() => {
+    const base = buildConversations(chatMsgs);
+    const allMessenger = buildMessengerAllConversation(chatMsgs);
+    // The combined Messenger view goes first, so it is the first row in the
+    // Messenger list (and in "All apps") instead of being buried under the
+    // junk-named conversations it gathers together.
+    return allMessenger ? [allMessenger, ...base] : base;
+  }, [chatMsgs]);
   // Chats are browsed per app: choose an app, then a conversation. The app picker lists every app
   // we have ANY captured data for — on-screen chats AND alert-only apps (ones the child got a
   // notification from but whose chat was never opened on screen, so no conversation exists). This
@@ -1619,8 +1665,10 @@ export function DeviceDetail() {
   // more WhatsApp chat messages"). Notification messages are fetched alongside in the
   // background because the Alerts tab has no loader of its own — but they are never
   // counted as chat messages here. When a tap loads notifications and no chats (an app
-  // like Messenger, which only ever sends notifications), the note says so plainly
-  // instead of claiming chat messages were loaded. A note from the last tap belongs to
+  // that only sends notifications), the note says so plainly instead of claiming
+  // chat messages were loaded. (Messenger chats are captured too — see "All
+  // Messenger messages" — so a Messenger tap with no new chats in that batch
+  // still means no new chats, not that Messenger never chats.) A note from the last tap belongs to
   // the old filter, so changing the day or the app clears it.
   const loadOlderHistory = useCallback(async () => {
     if (loadingOlder) return;
