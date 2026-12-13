@@ -1,4 +1,4 @@
 {
-    "Status": "InProgress",
-    "Output": ""
+    "Status": "Success",
+    "Output": "CHECK_RESULT {\"exists\":true,\"bytes\":44848,\"mtime\":\"2026-12-13T10:03:19.226Z\"}\n"
 }
