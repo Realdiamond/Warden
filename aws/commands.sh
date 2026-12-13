@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Messenger chat diagnosis
-# run: 1797186131.147
+# Messenger usage diagnosis
+# run: 1797186184.843
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
@@ -44,33 +44,39 @@ const G = '7f98f21c-a5bc-428d-b83a-99849549d4b3';
 try {
   const db = new DatabaseSync('/opt/andsv/andsv.db', { readOnly: true });
   db.exec('PRAGMA busy_timeout = 60000;');
-  // 1. Everything received today, by kind/source (no decrypt needed)
-  const kinds = db.prepare(
-    "SELECT kind, source, COUNT(*) AS n, MAX(received_at) AS last_received FROM events " +
-    "WHERE device_id = ? AND received_at >= '2026-12-13T00:00:00' GROUP BY kind, source ORDER BY n DESC"
-  ).all(G);
-  // 2. Chat-source messages received today, grouped by app in payload
-  const rows = db.prepare(
+  // app_usage today: find Messenger foreground sessions
+  const usage = db.prepare(
     "SELECT captured_at, received_at, payload, encrypted FROM events " +
-    "WHERE device_id = ? AND kind = 'message' AND source = 'chat' AND received_at >= '2026-12-13T00:00:00' " +
-    "ORDER BY received_at DESC"
+    "WHERE device_id = ? AND kind = 'app_usage' AND received_at >= '2026-12-13T00:00:00' ORDER BY captured_at ASC"
   ).all(G);
-  const byApp = {};
-  let failed = 0;
-  for (const r of rows) {
+  const orcaUsage = [];
+  const usageApps = {};
+  for (const r of usage) {
     let p;
-    try { p = r.encrypted ? decryptJson(r.payload) : JSON.parse(r.payload); }
-    catch (e) { failed++; continue; }
-    const app = (p && typeof p.app === 'string') ? p.app : '(none)';
-    if (!byApp[app]) byApp[app] = { n: 0, last_received: r.received_at, last_captured: r.captured_at, convs: {} };
-    byApp[app].n++;
-    const conv = (p && typeof p.conversation === 'string') ? p.conversation : '';
-    byApp[app].convs[conv] = (byApp[app].convs[conv] || 0) + 1;
+    try { p = r.encrypted ? decryptJson(r.payload) : JSON.parse(r.payload); } catch (e) { continue; }
+    const app = (p && (p.app || p.package || p.packageName)) || '(none)';
+    usageApps[app] = (usageApps[app] || 0) + 1;
+    if (typeof app === 'string' && app.includes('orca')) {
+      orcaUsage.push({ captured_at: r.captured_at, p });
+    }
   }
-  for (const app of Object.keys(byApp)) {
-    byApp[app].convs = Object.entries(byApp[app].convs).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  // latest status event, full payload keys
+  const status = db.prepare(
+    "SELECT captured_at, received_at, payload, encrypted FROM events " +
+    "WHERE device_id = ? AND kind = 'status' ORDER BY received_at DESC LIMIT 1"
+  ).get(G);
+  let statusPayload = null;
+  if (status) {
+    try { statusPayload = status.encrypted ? decryptJson(status.payload) : JSON.parse(status.payload); } catch (e) { statusPayload = 'decrypt failed'; }
   }
-  console.log(JSON.stringify({ kinds_today: kinds, chat_by_app_today: byApp, decrypt_failed: failed }));
+  console.log(JSON.stringify({
+    usage_apps_today: usageApps,
+    orca_usage_count: orcaUsage.length,
+    orca_usage_first: orcaUsage[0] || null,
+    orca_usage_last: orcaUsage[orcaUsage.length - 1] || null,
+    orca_usage_sample: orcaUsage.slice(-3),
+    latest_status: status ? { captured_at: status.captured_at, received_at: status.received_at, payload: statusPayload } : null
+  }));
 } catch (e) {
   console.log('ERROR: ' + e.message);
 }
