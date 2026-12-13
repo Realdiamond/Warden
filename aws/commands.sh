@@ -1,28 +1,22 @@
 #!/usr/bin/env bash
-# Messenger last-arrival check v2
-# run: 1797185864.221
+# Messenger last-arrival check v3
+# run: 1797185913.477
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
 try {
-  const Database = require('/opt/andsv/node_modules/better-sqlite3');
-  const db = new Database('/opt/andsv/andsv.db', { readonly: true });
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name);
-  const cols = db.prepare("PRAGMA table_info(events)").all().map(c => c.name);
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync('/opt/andsv/andsv.db', { readOnly: true });
   const dev = '7f98f21c-a5bc-428d-b83a-99849549d4b3';
   const rows = db.prepare(
     "SELECT kind, COUNT(*) AS n, MAX(captured_at) AS last_captured, MAX(received_at) AS last_received " +
     "FROM events WHERE device_id = ? AND app = 'com.facebook.orca' GROUP BY kind"
   ).all(dev);
-  const total = db.prepare(
-    "SELECT COUNT(*) AS n, MAX(captured_at) AS last_captured, MAX(received_at) AS last_received " +
-    "FROM events WHERE device_id = ? AND app = 'com.facebook.orca'"
-  ).get(dev);
   const today = db.prepare(
     "SELECT kind, COUNT(*) AS n FROM events WHERE device_id = ? AND app = 'com.facebook.orca' " +
     "AND captured_at >= '2026-12-13T00:00:00' GROUP BY kind"
   ).all(dev);
-  console.log(JSON.stringify({ tables, cols, total, by_kind: rows, today }));
+  console.log(JSON.stringify({ by_kind: rows, today }));
 } catch (e) {
   console.log('ERROR: ' + e.message);
 }
