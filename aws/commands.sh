@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Messenger usage diagnosis
-# run: 1797186184.843
+# Messenger usage trend
+# run: 1797186239.148
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
@@ -44,38 +44,41 @@ const G = '7f98f21c-a5bc-428d-b83a-99849549d4b3';
 try {
   const db = new DatabaseSync('/opt/andsv/andsv.db', { readOnly: true });
   db.exec('PRAGMA busy_timeout = 60000;');
-  // app_usage today: find Messenger foreground sessions
   const usage = db.prepare(
-    "SELECT captured_at, received_at, payload, encrypted FROM events " +
+    "SELECT captured_at, payload, encrypted FROM events " +
     "WHERE device_id = ? AND kind = 'app_usage' AND received_at >= '2026-12-13T00:00:00' ORDER BY captured_at ASC"
   ).all(G);
-  const orcaUsage = [];
-  const usageApps = {};
+  const series = {};
   for (const r of usage) {
     let p;
     try { p = r.encrypted ? decryptJson(r.payload) : JSON.parse(r.payload); } catch (e) { continue; }
-    const app = (p && (p.app || p.package || p.packageName)) || '(none)';
-    usageApps[app] = (usageApps[app] || 0) + 1;
-    if (typeof app === 'string' && app.includes('orca')) {
-      orcaUsage.push({ captured_at: r.captured_at, p });
-    }
+    const app = p && p.packageName;
+    if (!app) continue;
+    if (!series[app]) series[app] = [];
+    series[app].push({ t: r.captured_at, ms: p.foregroundMs });
   }
-  // latest status event, full payload keys
-  const status = db.prepare(
-    "SELECT captured_at, received_at, payload, encrypted FROM events " +
-    "WHERE device_id = ? AND kind = 'status' ORDER BY received_at DESC LIMIT 1"
-  ).get(G);
-  let statusPayload = null;
-  if (status) {
-    try { statusPayload = status.encrypted ? decryptJson(status.payload) : JSON.parse(status.payload); } catch (e) { statusPayload = 'decrypt failed'; }
+  const summary = {};
+  for (const app of Object.keys(series)) {
+    const s = series[app];
+    const first = s[0], last = s[s.length - 1];
+    summary[app] = { snapshots: s.length, first_ms: first.ms, last_ms: last.ms,
+      gained_ms_today: last.ms - first.ms, last_snapshot: last.t };
+  }
+  // when did orca foreground time change?
+  const orcaChanges = [];
+  const orca = series['com.facebook.orca'] || [];
+  for (let i = 1; i < orca.length; i++) {
+    if (orca[i].ms !== orca[i-1].ms) orcaChanges.push({ t: orca[i].t, from: orca[i-1].ms, to: orca[i].ms });
+  }
+  const liteChanges = [];
+  const lite = series['com.facebook.lite'] || [];
+  for (let i = 1; i < lite.length; i++) {
+    if (lite[i].ms !== lite[i-1].ms) liteChanges.push({ t: lite[i].t, from: lite[i-1].ms, to: lite[i].ms });
   }
   console.log(JSON.stringify({
-    usage_apps_today: usageApps,
-    orca_usage_count: orcaUsage.length,
-    orca_usage_first: orcaUsage[0] || null,
-    orca_usage_last: orcaUsage[orcaUsage.length - 1] || null,
-    orca_usage_sample: orcaUsage.slice(-3),
-    latest_status: status ? { captured_at: status.captured_at, received_at: status.received_at, payload: statusPayload } : null
+    orca: summary['com.facebook.orca'], orca_changes: orcaChanges,
+    lite: summary['com.facebook.lite'], lite_changes: liteChanges.slice(-10),
+    whatsapp: summary['com.whatsapp'], tiktok: summary['com.zhiliaoapp.musically']
   }));
 } catch (e) {
   console.log('ERROR: ' + e.message);
