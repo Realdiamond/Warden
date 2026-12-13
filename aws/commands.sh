@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Messenger PDF: fetch export slice 2/3
-# run: 1797156262.369
+# Messenger PDF: fetch export slice 3/3
+# run: 1797156305.956
 set -euo pipefail
 cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
 
 const fs = require("node:fs");
 const FILE = "/tmp/messenger-full.b64";
-const INDEX = 1;
+const INDEX = 2;
 const CHARS = 18000;
 try {
   const b64 = fs.readFileSync(FILE, "utf8");
