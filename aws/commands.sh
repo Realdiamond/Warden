@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Probe EC2 layout for dashboard deploy
+# Probe EC2 git checkout state
 set -uo pipefail
 CMD_ID=$(aws ssm send-command --instance-ids i-08b3690e102705963 --document-name AWS-RunShellScript \
-  --parameters '{"commands":["systemctl cat andsv-api 2>/dev/null | head -20","ls /opt/andsv | head -20","find /opt -maxdepth 4 -name dist -type d 2>/dev/null | head","ls -la /opt/andsv/web/dashboard 2>/dev/null | head","df -h / | tail -1"]}' \
+  --parameters '{"commands":["cd /opt/andsv && git remote -v | head -2","cd /opt/andsv && git branch --show-current && git log --oneline -1","ls /opt/andsv/web/dashboard/dist 2>/dev/null || echo NO_DIST","curl -s -o /dev/null -w \"local api %{http_code}\" http://127.0.0.1:4000/login || curl -s -o /dev/null -w \"local api %{http_code}\" http://127.0.0.1:8080/login","ss -ltnp 2>/dev/null | grep node | head -3"]}' \
   --query 'Command.CommandId' --output text --region eu-north-1)
 echo "command: $CMD_ID"
 sleep 25
