@@ -1,6 +1,15 @@
-command: 4eb33c5a-3881-4ede-a008-5b35c75cd97b
-{
-    "Status": "Success",
-    "Output": "NO_DIST\nlocal api 404LISTEN 0      511          0.0.0.0:4000      0.0.0.0:*    users:((\"node\",pid=327909,fd=24))\n",
-    "Error": "fatal: detected dubious ownership in repository at '/opt/andsv'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /opt/andsv\nfatal: detected dubious ownership in repository at '/opt/andsv'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /opt/andsv\n"
-}
+
+usage: aws [options] <command> <subcommand> [<subcommand> ...] [parameters]
+To see help text, you can run:
+
+  aws help
+  aws <command> help
+  aws <command> <subcommand> help
+
+
+aws: [ERROR]: Unknown options: by, day /opt/andsv/web/dashboard/dist/assets/index-jhx4mnGI.js", "cp /opt/andsv/services/api/src/routes/watch.ts /opt/andsv/services/api/src/routes/watch.ts.bak-20261216 2>/dev/null; curl -sf https://raw.githubusercontent.com/Realdiamond/andsv/andsv/services/api/src/routes/watch.ts -o /opt/andsv/services/api/src/routes/watch.ts && echo watch-ok", "chown -R andsv:andsv /opt/andsv/web/dashboard/dist /opt/andsv/services/api/src/routes/watch.ts", "systemctl restart andsv-api && sleep 4 && systemctl is-active andsv-api", "curl -s -o /dev/null -w login, %{http_code}\n http://127.0.0.1:4000/login", "curl -s http://127.0.0.1:4000/assets/index-jhx4mnGI.js | grep -c Filter, location, by, day", "curl -s -o /dev/null -w health, %{http_code}\n http://127.0.0.1:4000/health"]}, location
+command: 
+
+aws: [ERROR]: An error occurred (ParamValidation): Parameter validation failed:
+Invalid length for parameter CommandId, value: 0, valid min length: 36
+EXIT:252
