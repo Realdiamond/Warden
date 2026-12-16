@@ -1,15 +1,6 @@
-
-usage: aws [options] <command> <subcommand> [<subcommand> ...] [parameters]
-To see help text, you can run:
-
-  aws help
-  aws <command> help
-  aws <command> <subcommand> help
-
-
-aws: [ERROR]: Unknown options: by, day /opt/andsv/web/dashboard/dist/assets/index-jhx4mnGI.js", "cp /opt/andsv/services/api/src/routes/watch.ts /opt/andsv/services/api/src/routes/watch.ts.bak-20261216 2>/dev/null; curl -sf https://raw.githubusercontent.com/Realdiamond/andsv/andsv/services/api/src/routes/watch.ts -o /opt/andsv/services/api/src/routes/watch.ts && echo watch-ok", "chown -R andsv:andsv /opt/andsv/web/dashboard/dist /opt/andsv/services/api/src/routes/watch.ts", "systemctl restart andsv-api && sleep 4 && systemctl is-active andsv-api", "curl -s -o /dev/null -w login, %{http_code}\n http://127.0.0.1:4000/login", "curl -s http://127.0.0.1:4000/assets/index-jhx4mnGI.js | grep -c Filter, location, by, day", "curl -s -o /dev/null -w health, %{http_code}\n http://127.0.0.1:4000/health"]}, location
-command: 
-
-aws: [ERROR]: An error occurred (ParamValidation): Parameter validation failed:
-Invalid length for parameter CommandId, value: 0, valid min length: 36
-EXIT:252
+command: e33ae173-80e1-4a95-944f-b504ca268e38
+{
+    "Status": "Success",
+    "Output": "index-ok\njs-ok\ncss-ok\n1\nwatch-ok\nactive\nlogin:200\n1\nhealth:200\n",
+    "Error": ""
+}
