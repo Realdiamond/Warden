@@ -1,5 +1,5 @@
 {
     "Status": "Success",
-    "Output": "index-CKni3Kg6.js\nindex-DiZg0afS.css\nindex-I1PXE4Wf.css\nindex-jhx4mnGI.js\nindex-CKni3Kg6.js\nindex-DiZg0afS.css\nindex-I1PXE4Wf.css\nindex-jhx4mnGI.js\nbackup-ok\n-rw-r--r--. 1 root root 163208 Dec 24 15:39 /tmp/dashboard-dist.tgz\n/tmp/dist-new:\nassets\nindex.html\n\n/tmp/dist-new/assets:\nindex-ClgXiTb2.js\nindex-I1PXE4Wf.css\n1\nswapped\nlogin 200\nassets/index-ClgXiTb2.js\n1\nhealth 200\nactive\n",
-    "Error": ""
+    "Output": "{\"source\":\"chat\",\"app\":\"com.whatsapp\",\"n\":504118,\"last_captured\":\"2026-12-24T15:45:08.085Z\",\"last_received\":\"2026-12-24T15:45:45.116Z\"}\n{\"source\":\"chat\",\"app\":\"com.whatsapp.w4b\",\"n\":18998,\"last_captured\":\"2026-12-24T14:46:51.022Z\",\"last_received\":\"2026-12-24T14:47:35.119Z\"}\n{\"source\":\"notification\",\"app\":\"com.whatsapp\",\"n\":4273,\"last_captured\":\"2026-12-24T15:28:09Z\",\"last_received\":\"2026-12-24T15:33:53.697Z\"}\n{\"source\":\"notification\",\"app\":\"com.whatsapp.w4b\",\"n\":165,\"last_captured\":\"2026-12-24T15:17:49Z\",\"last_received\":\"2026-12-24T15:33:47.673Z\"}\n{\"last_seen_at\":\"2026-12-24T15:56:49.249Z\"}\n",
+    "Error": "(node:831987) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
 }
