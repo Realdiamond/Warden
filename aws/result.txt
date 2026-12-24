@@ -1,5 +1,5 @@
 {
     "Status": "Success",
-    "Output": "{\"n\":21266,\"last_captured\":\"2026-12-24T19:12:34.002Z\",\"last_received\":\"2026-12-24T19:13:15.949Z\"}\n{\"last_seen_at\":\"2026-12-24T19:13:15.949Z\"}\n{\"kind\":\"app_usage\",\"last_received\":\"2026-12-24T19:13:15.949Z\"}\n{\"kind\":\"location\",\"last_received\":\"2026-12-24T19:13:15.949Z\"}\n{\"kind\":\"message\",\"last_received\":\"2026-12-24T19:12:10.691Z\"}\n{\"kind\":\"status\",\"last_received\":\"2026-12-24T19:11:03.404Z\"}\n{\"kind\":\"call\",\"last_received\":\"2026-12-24T19:09:30.256Z\"}\n",
-    "Error": "(node:843202) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    "Output": "{\"n_new\":0,\"first_new_received\":null,\"last_received\":null,\"last_captured\":null}\n{\"last_seen_at\":\"2026-12-24T19:13:15.949Z\"}\n{\"location\":{\"n\":21266,\"last_captured\":\"2026-12-24T19:12:34.002Z\",\"last_received\":\"2026-12-24T19:13:15.949Z\"}}\n",
+    "Error": "(node:843403) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
 }
