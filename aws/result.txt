@@ -1,5 +1,5 @@
 {
-    "Status": "Failed",
-    "Output": "index-CKni3Kg6.js\nindex-DiZg0afS.css\nindex-I1PXE4Wf.css\nindex-jhx4mnGI.js\nbackup-ok\n-rw-r--r--. 1 root root 163208 Dec 24 15:38 /tmp/dashboard-dist.tgz\n/tmp/dist-new:\nassets\nindex.html\n\n/tmp/dist-new/assets:\nindex-ClgXiTb2.js\nindex-I1PXE4Wf.css\n0\n",
-    "Error": "failed to run commands: exit status 1"
+    "Status": "Success",
+    "Output": "index-CKni3Kg6.js\nindex-DiZg0afS.css\nindex-I1PXE4Wf.css\nindex-jhx4mnGI.js\nindex-CKni3Kg6.js\nindex-DiZg0afS.css\nindex-I1PXE4Wf.css\nindex-jhx4mnGI.js\nbackup-ok\n-rw-r--r--. 1 root root 163208 Dec 24 15:39 /tmp/dashboard-dist.tgz\n/tmp/dist-new:\nassets\nindex.html\n\n/tmp/dist-new/assets:\nindex-ClgXiTb2.js\nindex-I1PXE4Wf.css\n1\nswapped\nlogin 200\nassets/index-ClgXiTb2.js\n1\nhealth 200\nactive\n",
+    "Error": ""
 }
