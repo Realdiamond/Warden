@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# g-offline-check 1798148692.5407386
+# g-offline-check 1798148995.188938
 set -uo pipefail
 cat > /tmp/ssm-params.json << 'JSONEOF'
 {"commands": ["cat > /tmp/q.cjs << 'EOF'\n\nconst { DatabaseSync } = require('node:sqlite');\nconst db = new DatabaseSync('/opt/andsv/andsv.db', { readOnly: true });\nconst dev='7f98f21c-a5bc-428d-b83a-99849549d4b3';\nconst since='2026-12-24T19:13:15.949Z';\nconst r = db.prepare(`SELECT COUNT(*) AS n_new, MIN(received_at) AS first_new_received, MAX(received_at) AS last_received, MAX(captured_at) AS last_captured FROM events WHERE device_id=? AND received_at > ?`).get(dev, since);\nconsole.log(JSON.stringify(r));\nconst d = db.prepare(\"SELECT last_seen_at FROM devices WHERE id=?\").get(dev);\nconsole.log(JSON.stringify(d));\nconst any = db.prepare(`SELECT kind, COUNT(*) AS n, MAX(received_at) AS last_received FROM events WHERE device_id=? AND received_at > ? GROUP BY kind ORDER BY last_received DESC LIMIT 10`).all(dev, since);\nfor (const x of any) console.log(JSON.stringify(x));\nconst loc = db.prepare(`SELECT COUNT(*) AS n, MAX(captured_at) AS last_captured, MAX(received_at) AS last_received FROM events WHERE device_id=? AND kind='location'`).get(dev);\nconsole.log(JSON.stringify({location:loc}));\nEOF", "/usr/local/bin/node --experimental-sqlite /tmp/q.cjs"]}
