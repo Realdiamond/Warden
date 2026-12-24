@@ -1,5 +1,5 @@
 {
-    "Status": "Success",
-    "Output": "index created ms 35771\nalerts sync 3000 rows 3000 query ms 6\n plan: SEARCH events USING COVERING INDEX idx_events_device_kind_source_received (device_id=? AND kind=? AND source=?)\nchats sync 3000 rows 3000 query ms 5\n plan: SEARCH events USING COVERING INDEX idx_events_device_kind_source_received (device_id=? AND kind=? AND source=?)\nwhatsapp sync 3000 rows 3000 query ms 11\n plan: SEARCH events USING COVERING INDEX idx_events_device_kind_source_app_received (device_id=? AND kind=? AND source=? AND app=?)\nalerts events 3000 rows 3000 query ms 14\n plan: SEARCH events USING COVERING INDEX idx_events_device_kind_source_app_time (device_id=? AND kind=? AND source=?)\n plan: USE TEMP B-TREE FOR ORDER BY\ntotal events 962728\nG last_seen 2026-12-24T15:10:22.705Z now 2026-12-24T15:19:48.169Z\n1\n{\"ok\":true}",
-    "Error": "(node:830734) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    "Status": "Failed",
+    "Output": "index-CKni3Kg6.js\nindex-DiZg0afS.css\nindex-I1PXE4Wf.css\nindex-jhx4mnGI.js\nbackup-ok\n-rw-r--r--. 1 root root 163208 Dec 24 15:38 /tmp/dashboard-dist.tgz\n/tmp/dist-new:\nassets\nindex.html\n\n/tmp/dist-new/assets:\nindex-ClgXiTb2.js\nindex-I1PXE4Wf.css\n0\n",
+    "Error": "failed to run commands: exit status 1"
 }
