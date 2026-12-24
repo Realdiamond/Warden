@@ -1,5 +1,5 @@
 {
     "Status": "Success",
-    "Output": "{\"kind\":\"message\",\"source\":\"chat\",\"n\":834010}\n{\"kind\":\"app_usage\",\"source\":null,\"n\":51088}\n{\"kind\":\"location\",\"source\":null,\"n\":21030}\n{\"kind\":\"message\",\"source\":\"notification\",\"n\":5571}\n{\"kind\":\"status\",\"source\":null,\"n\":3912}\n{\"kind\":\"call\",\"source\":null,\"n\":780}\n{\"kind\":\"geofence\",\"source\":null,\"n\":310}\n{\"kind\":\"media\",\"source\":null,\"n\":91}\n{\"last_seen_at\":\"2026-12-24T14:47:43.563Z\"}\n",
-    "Error": "(node:829878) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    "Output": "index: sqlite_autoindex_events_1\nindex: idx_events_device_kind_time\nindex: idx_events_client\nindex: idx_events_device_kind_source_time\nindex: idx_events_device_received\nindex: idx_events_dedup\nindex: idx_events_content_key\nplan: SEARCH events USING COVERING INDEX idx_events_device_received (device_id=?)\n",
+    "Error": "(node:829956) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
 }
