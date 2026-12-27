@@ -1,5 +1,5 @@
 {
-    "Status": "Success",
-    "Output": "BACKUP_TS 20261227-134830\n1\nassets/index-BKC4jzkJ.js\nactive\nHEALTH 200\nassets/index-BKC4jzkJ.js\nLOGIN 200\n",
-    "Error": ""
+    "Status": "Failed",
+    "Output": "BACKUP_TS 20261227-135044\n",
+    "Error": "curl: (22) The requested URL returned error: 404\nfailed to run commands: exit status 22"
 }
