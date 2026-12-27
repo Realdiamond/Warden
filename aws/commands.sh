@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# aws error 090 1798374633.8833373
+# aws restart 090 1798374721.23367
 set -uo pipefail
 cat > /tmp/ssm-params.json << 'JSONEOF'
-{"commands": ["journalctl -u andsv-api --since '-10 min' --no-pager | grep -B2 -A2 'Cannot find\\|Error' | head -30; ls /opt/andsv/services/api/src/ /opt/andsv/services/api/src/routes/; ls /opt/andsv/node_modules | head; ls /opt/andsv/services/api/node_modules 2>/dev/null | head -3"]}
+{"commands": ["ls -la /opt/andsv/services/api/src/index.ts; head -5 /opt/andsv/services/api/src/index.ts; systemctl restart andsv-api; sleep 6; systemctl is-active andsv-api; curl -s -o /dev/null -w 'health %{http_code}\\n' http://127.0.0.1:4000/health"]}
 JSONEOF
 CMD_ID=$(aws ssm send-command --instance-ids i-08b3690e102705963 --document-name AWS-RunShellScript \
   --parameters file:///tmp/ssm-params.json \
