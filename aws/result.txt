@@ -1,5 +1,5 @@
 {
     "Status": "Success",
-    "Output": "index-ClgXiTb2.js\nindex-I1PXE4Wf.css\nindex-ClgXiTb2.js\nindex-I1PXE4Wf.css\nbackup-ok\n-rw-r--r--. 1 root root 164142 Dec 27 08:36 /tmp/dashboard-dist-20261227.tgz\n/tmp/dist-new-20261227:\nassets\nindex.html\n\n/tmp/dist-new-20261227/assets:\nindex-Bb9EEO2h.css\nindex-Bi6GxBal.js\n1\nswapped\nlogin 200\nassets/index-Bi6GxBal.js\n1\nhealth 200\nactive\n",
-    "Error": ""
+    "Output": "README.md\nandroid\nandsv-backup-appfilter-20261224.db\nandsv-backup-relink-20261223.db\nandsv.db\nandsv.db-shm\nandsv.db-wal\naws\ndocs\nnode_modules\npackage.json\npackages\npnpm-lock.yaml\npnpm-workspace.yaml\nservices\nverify.sh\nweb\nworkers\n---\napi\ndist\ndist.bak-20261224-webpaging\ndist.bak-20261227-callsloadall\ne2e\nindex.html\npackage.json\nsrc\ntsconfig.json\nvite.config.ts\nWorkingDirectory=/opt/andsv/services/api\nEnvironmentFile=/etc/andsv.env\nExecStart=/usr/local/bin/node --experimental-strip-types --experimental-sqlite src/index.ts\nEVENTS_TOTAL 1080132\nG_EVENTS 1028215\nhealth 200\nassets/index-Bi6GxBal.js\nactive\n",
+    "Error": "(node:960146) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
 }
