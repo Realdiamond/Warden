@@ -1,5 +1,5 @@
 {
-    "Status": "Failed",
-    "Output": "-rw-rw----. 1 root nobody 331 Dec  6 09:07 /opt/andsv/services/api/src/index.ts\nimport { buildServer } from \"./server.ts\";\nimport { config } from \"./config.ts\";\n\nconst app = await buildServer({ logger: true });\n\nactivating\nhealth 000\n",
-    "Error": "failed to run commands: exit status 7"
+    "Status": "Success",
+    "Output": "User=andsv\n-rw-rw----. 1 root nobody 2208 Dec 27 11:00 /opt/andsv/services/api/src/server.ts\n-rw-rw----. 1 root nobody 1476 Dec 27 12:24 /opt/andsv/web/dashboard/dist/index.html\nactive\nhealth 200\nassets/index-B1xVhOsm.js\n",
+    "Error": ""
 }
