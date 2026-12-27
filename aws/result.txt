@@ -1,5 +1,5 @@
 {
     "Status": "Success",
-    "Output": "User=andsv\n-rw-rw----. 1 root nobody 2208 Dec 27 11:00 /opt/andsv/services/api/src/server.ts\n-rw-rw----. 1 root nobody 1476 Dec 27 12:24 /opt/andsv/web/dashboard/dist/index.html\nactive\nhealth 200\nassets/index-B1xVhOsm.js\n",
-    "Error": ""
+    "Output": "health 200\nlogin 200\n{\"error\":\"invalid_device_token\"}\napp-update unauth 401\nconfig unauth 401\nrules unauth 401\nactive\nEVENTS_TOTAL 1080902\nG_EVENTS 1028985\n",
+    "Error": "(node:961373) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
 }
