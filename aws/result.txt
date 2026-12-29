@@ -1,5 +1,5 @@
 {
-    "Status": "Failed",
-    "Output": "",
-    "Error": "/var/lib/amazon/ssm/i-08b3690e102705963/document/orchestration/04bb15dc-3360-417d-8e36-907106cdf558/awsrunShellScript/0.awsrunShellScript/_script.sh: line 3: syntax error near unexpected token `('\n/var/lib/amazon/ssm/i-08b3690e102705963/document/orchestration/04bb15dc-3360-417d-8e36-907106cdf558/awsrunShellScript/0.awsrunShellScript/_script.sh: line 3: `echo \"ANDSV_SERVER_LIST_JSON='{\"version\":2,\"servers\":[{\"id\":\"aws\",\"name\":\"AWS (main)\",\"url\":\"https://d1yiq28wlvp26a.cloudfront.net\",\"role\":\"main\"},{\"id\":\"cloudflare\",\"name\":\"Cloudflare (mirror)\",\"url\":\"https://andsv-api.homegoing.workers.dev\",\"role\":\"mirror\"}],\"signature\":\"e9O+q1jUcX2fLXyKff840tsnJnXhl2p/J8UKTPbT4fTIDfW0jGCD6DbWPnoNluy6xvo7HqRTZGMTT2rE96BDCA==\"}'\" >> /etc/andsv.env'\nfailed to run commands: exit status 2"
+    "Status": "Success",
+    "Output": "1\nactive\n{\"version\":2,\"servers\":[{\"id\":\"aws\",\"name\":\"AWS (main)\",\"url\":\"https://d1yiq28wlvp26a.cloudfront.net\",\"role\":\"main\"},{\"id\":\"cloudflare\",\"name\":\"Cloudflare (mirror)\",\"url\":\"https://andsv-api.homegoing.workers.dev\",\"role\":\"mirror\"}],\"signature\":\"e9O+q1jUcX2fLXyKff840tsnJnXhl2p/J8UKTPbT4fTIDfW0jGCD6DbWPnoNluy6xvo7HqRTZGMTT2rE96BDCA==\"}\n",
+    "Error": ""
 }
