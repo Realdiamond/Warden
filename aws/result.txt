@@ -1,7 +1,72 @@
-SSM_CMD 1ad18e12-a569-4adf-8a1c-7d03d52d677f
-poll 1 Success
+IDENTITY:
 {
-    "Status": "Success",
-    "Output": "LAST_SEEN 2026-12-30T01:31:50.982Z\nSTATUS captured 2026-12-30T01:31:50.346Z received 2026-12-30T01:31:50.982Z\nSUMMARY {\"configVersion\":12,\"appVersion\":\"0.9.1\",\"foregroundApp\":\"com.android.systemui\",\"windowTitle\":\"Lock screen.\",\"quarantined\":0}\nDESTINATIONS [{\"id\":\"aws\",\"name\":\"AWS (main)\",\"role\":\"main\",\"primary\":true,\"paired\":true,\"outboxCount\":55},{\"id\":\"cloudflare\",\"name\":\"Cloudflare (mirror)\",\"role\":\"mirror\",\"primary\":false,\"paired\":true,\"outboxCount\":1127684}]\nPERM_KEYS location,usage,notifications,accessibility,deviceAdmin,accessibilityRunning,notificationsRunning,batteryUnrestricted,mediaAccess,allFilesAccess,backgroundLocation,postNotifications,callLog,sms,contacts,calendar,installUpdates,mediaVideoAccess,configVersion,appVersion,appVersionCode,foregroundApp,windowTitle,batteryLevel,batteryCharging,networkType,networkMetered,storageFreeBytes,storageTotalBytes,carrierName,androidVersion,androidSdk,model,lastLocation,accessibilityNotRunningSince,notificationsNotRunningSince,accessibilityRebindSupported,notificationsRebindSupported,accessibilityLastCaptureAt,notificationsLastCaptureAt,diag,outboxCount,outboxOldestAt,mirrorPaired,mirrorOutboxCount,quarantinedCount,serverListVersion,destinations,timeZone,utcOffsetMinutes,country\nNODE_EXIT=0\n",
-    "Error": "(node:1077116) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    "UserId": "AROAW2TSQXLMJ2ODGM5K2:GitHubActions",
+    "Account": "469465348824",
+    "Arn": "arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions"
 }
+=== REGION eu-north-1 ===
+[
+    {
+        "Name": "fairdish-app-prices",
+        "Runtime": "nodejs22.x",
+        "Version": "$LATEST",
+        "LastModified": "2026-12-18T13:11:28.000+0000",
+        "Description": "",
+        "MemorySize": 256,
+        "Timeout": 120,
+        "Handler": "index.handler"
+    },
+    {
+        "Name": "fairdish-app-backup",
+        "Runtime": "nodejs22.x",
+        "Version": "$LATEST",
+        "LastModified": "2026-12-18T13:11:29.000+0000",
+        "Description": "",
+        "MemorySize": 1024,
+        "Timeout": 900,
+        "Handler": "index.handler"
+    },
+    {
+        "Name": "fairdish-app-ApiFunction-1Uy0lVfzNDSN",
+        "Runtime": "nodejs22.x",
+        "Version": "$LATEST",
+        "LastModified": "2026-12-18T13:11:18.000+0000",
+        "Description": "",
+        "MemorySize": 256,
+        "Timeout": 15,
+        "Handler": "index.handler"
+    },
+    {
+        "Name": "fairdish-app-digest",
+        "Runtime": "nodejs22.x",
+        "Version": "$LATEST",
+        "LastModified": "2026-12-18T13:11:18.000+0000",
+        "Description": "",
+        "MemorySize": 256,
+        "Timeout": 60,
+        "Handler": "index.handler"
+    },
+    {
+        "Name": "fairdish-app-seed",
+        "Runtime": "nodejs22.x",
+        "Version": "$LATEST",
+        "LastModified": "2026-12-18T13:11:18.000+0000",
+        "Description": "",
+        "MemorySize": 256,
+        "Timeout": 60,
+        "Handler": "index.handler"
+    }
+]
+
+=== REGION us-east-1 ===
+
+aws: [ERROR]: An error occurred (AccessDeniedException) when calling the ListFunctions operation: User: arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions is not authorized to perform: lambda:ListFunctions on resource: * with an explicit deny in a service control policy: arn:aws:organizations::153665474425:policy/o-hbt2sle0sj/service_control_policy/p-npk1ixso
+
+=== REGION eu-west-1 ===
+
+aws: [ERROR]: An error occurred (AccessDeniedException) when calling the ListFunctions operation: User: arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions is not authorized to perform: lambda:ListFunctions on resource: * with an explicit deny in a service control policy: arn:aws:organizations::153665474425:policy/o-hbt2sle0sj/service_control_policy/p-npk1ixso
+
+=== REGION eu-west-2 ===
+
+aws: [ERROR]: An error occurred (AccessDeniedException) when calling the ListFunctions operation: User: arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions is not authorized to perform: lambda:ListFunctions on resource: * with an explicit deny in a service control policy: arn:aws:organizations::153665474425:policy/o-hbt2sle0sj/service_control_policy/p-npk1ixso
+
