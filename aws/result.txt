@@ -1,3 +1,61 @@
-
-aws: [ERROR]: An error occurred (AccessDeniedException) when calling the ListCommands operation: User: arn:aws:sts::469465348824:assumed-role/muse-andsv-github/GitHubActions is not authorized to perform: ssm:ListCommands on resource: arn:aws:ssm:eu-north-1:469465348824:* because no identity-based policy allows the ssm:ListCommands action
-EXIT:254
+CMD=2fd1eb9e-e74d-474a-92e5-dd134071c2eb
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
+{
+    "Status": "Success",
+    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Error": ""
+}
