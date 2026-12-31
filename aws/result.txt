@@ -1,5 +1,6 @@
+poll 1 Failed
 {
-    "Status": "Success",
-    "Output": "README.md\nandroid\nandsv-backup-appfilter-20261224.db\nandsv-backup-relink-20261223.db\nandsv.db\nandsv.db-shm\nandsv.db-wal\naws\ncapture-settings-backup-7f98f21c-1798565518681.json\ncapture-settings-backup-7f98f21c-1798565890354.json\ncapture-settings-backup-7f98f21c-v8-1798576856301.json\ndocs\nnode_modules\npackage.json\npackages\npnpm-lock.yaml\npnpm-workspace.yaml\nservices\nverify.sh\nweb\nindex-B1xVhOsm.js\nindex-BKC4jzkJ.js\nindex-BafVw3K9.js\nindex-Bb9EEO2h.css\nindex-Bi6GxBal.js\nindex-CNKuCE2I.css\nindex-ClgXiTb2.js\nindex-DVuak3Nn.js\nindex-DpjdABl5.css\nindex-I1PXE4Wf.css\nindex-YzVaSAoM.js\nindex-u_Se7mHB.css\nno-git\nindex-B1xVhOsm.js\nindex-BKC4jzkJ.js\nindex-BafVw3K9.js\nindex-Bb9EEO2h.css\nindex-Bi6GxBal.js\nindex-CNKuCE2I.css\nindex-ClgXiTb2.js\nindex-DVuak3Nn.js\nindex-DpjdABl5.css\nindex-I1PXE4Wf.css\nindex-YzVaSAoM.js\nindex-u_Se7mHB.css\nbackup-ok\n",
-    "Error": ""
+    "Status": "Failed",
+    "Output": "1\n0\nsource-swapped\nCould not resolve \"../components/DeviceData.tsx\" from \"src/pages/DeviceDetail.tsx\"\nfile: /opt/andsv/web/dashboard/src/pages/DeviceDetail.tsx\n    at getRollupError (file:///opt/andsv/node_modules/rollup/dist/es/shared/parseAst.js:355:41)\n    at error (file:///opt/andsv/node_modules/rollup/dist/es/shared/parseAst.js:351:42)\n    at ModuleLoader.handleInvalidResolvedId (file:///opt/andsv/node_modules/rollup/dist/es/shared/node-entry.js:23694:24)\n    at file:///opt/andsv/node_modules/rollup/dist/es/shared/node-entry.js:23654:26\nindex-B1xVhOsm.js\nindex-BKC4jzkJ.js\nindex-BafVw3K9.js\nindex-Bb9EEO2h.css\nindex-Bi6GxBal.js\nindex-CNKuCE2I.css\nindex-ClgXiTb2.js\nindex-DVuak3Nn.js\nindex-DpjdABl5.css\nindex-I1PXE4Wf.css\nindex-YzVaSAoM.js\nindex-u_Se7mHB.css\n",
+    "Error": "failed to run commands: exit status 1"
 }
