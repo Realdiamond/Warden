@@ -1,61 +1,26 @@
-CMD=2fd1eb9e-e74d-474a-92e5-dd134071c2eb
 {
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Status": "InProgress",
+    "Output": "",
     "Error": ""
 }
+
 {
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Status": "InProgress",
+    "Output": "",
     "Error": ""
 }
+
 {
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Status": "InProgress",
+    "Output": "",
     "Error": ""
 }
+
 {
     "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
-    "Error": ""
-}
+    "Output": "DEVICE {\"last_seen_at\":\"2026-12-31T13:38:00.315Z\"}\nMSG com.samsung.android.dialer notification 9 lastCap 2026-12-31T10:50:46.407Z\nLASTMSG com.samsung.an
 {
     "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
-    "Error": ""
-}
-{
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
-    "Error": ""
-}
-{
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
-    "Error": ""
-}
-{
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
-    "Error": ""
-}
-{
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
-    "Error": ""
-}
-{
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
-    "Error": ""
-}
-{
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
-    "Error": ""
-}
-{
-    "Status": "Success",
-    "Output": "PING_OK\nThu Dec 31 13:36:18 UTC 2026\n 13:36:18 up 24 days, 20:53,  0 users,  load average: 1.19, 2.25, 2.08\n",
+    "Output": "DEVICE {\"last_seen_at\":\"2026-12-31T13:38:00.315Z\"}\nMSG com.samsung.android.dialer notification 9 lastCap 2026-12-31T10:50:46.407Z\nLASTMSG com.samsung.android.dialer notification 2026-12-31T10:50:46.407Z {\"title\":\"3 missed calls.\",\"text\":\"🫶❤ 🌹My Safe Place ❤🌹🫶\"}\nLASTMSG com.samsung.android.dialer notification 2026-12-31T10:12:06.247Z {\"title\":\"2 missed calls.\",\"text\":\"🫶❤ 🌹My Safe Place ❤🌹🫶\"}\nMSG com.samsung.android.incallui notification 4 lastCap 2026-12-31T06:25:19.991Z\nLASTMSG com.samsung.android.incallui notification 2026-12-31T06:25:19.991Z {\"title\":\"Call\",\"text\":\"Call\"}\nLASTMSG com.samsung.android.incallui notification 2026-12-30T07:03:05.729Z {\"title\":\"Call\",\"text\":\"Call\"}\nMSG com.android.server.telecom NONE\nNODE_EXIT:124\n",
     "Error": ""
 }
