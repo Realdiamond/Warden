@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
-# retrieve 1798724086.762387
+# retrieve2 1798724132.1217315
 set -uo pipefail
-aws ssm list-command-invocations --instance-id i-08b3690e102705963 --details --max-results 5 --region eu-north-1 --query 'CommandInvocations[].{Id:CommandId,Status:Status,Req:RequestedDateTime,Out:CommandPlugins[0].Output}' --output json | head -c 11000
+aws ssm list-commands --instance-id i-08b3690e102705963 --max-results 8 --region eu-north-1 --query 'Commands[].{Id:CommandId,Status:Status,Req:RequestedDateTime}' --output json
