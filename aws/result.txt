@@ -1,5 +1,32 @@
-{
-    "Status": "InProgress",
-    "Output": "",
-    "Error": ""
-}
+[
+    {
+        "Id": "04bb15dc-3360-417d-8e36-907106cdf558",
+        "Status": "Failed",
+        "Req": "2026-12-29T17:49:29.325000+00:00",
+        "Out": "\n----------ERROR-------\n/var/lib/amazon/ssm/i-08b3690e102705963/document/orchestration/04bb15dc-3360-417d-8e36-907106cdf558/awsrunShellScript/0.awsrunShellScript/_script.sh: line 3: syntax error near unexpected token `('\n/var/lib/amazon/ssm/i-08b3690e102705963/document/orchestration/04bb15dc-3360-417d-8e36-907106cdf558/awsrunShellScript/0.awsrunShellScript/_script.sh: line 3: `echo \"ANDSV_SERVER_LIST_JSON='{\"version\":2,\"servers\":[{\"id\":\"aws\",\"name\":\"AWS (main)\",\"url\":\"https://d1yiq28wlvp26a.cloudfront.net\",\"role\":\"main\"},{\"id\":\"cloudflare\",\"name\":\"Cloudflare (mirror)\",\"url\":\"https://andsv-api.homegoing.workers.dev\",\"role\":\"mirror\"}],\"signature\":\"e9O+q1jUcX2fLXyKff840tsnJnXhl2p/J8UKTPbT4fTIDfW0jGCD6DbWPnoNluy6xvo7HqRTZGMTT2rE96BDCA==\"}'\" >> /etc/andsv.env'\nfailed to run commands: exit status 2"
+    },
+    {
+        "Id": "a7800bd7-e74a-4619-85d7-29fe249ff916",
+        "Status": "Failed",
+        "Req": "2026-12-27T12:32:23.638000+00:00",
+        "Out": "-rw-rw----. 1 root nobody 331 Dec  6 09:07 /opt/andsv/services/api/src/index.ts\nimport { buildServer } from \"./server.ts\";\nimport { config } from \"./config.ts\";\n\nconst app = await buildServer({ logger: true });\n\nactivating\nhealth 000\n\n----------ERROR-------\nfailed to run commands: exit status 7"
+    },
+    {
+        "Id": "d8e254ac-043d-48f5-8f8d-7676f3f2a52e",
+        "Status": "Failed",
+        "Req": "2026-12-27T12:27:23.248000+00:00",
+        "Out": "BACKUPS_DONE\n/opt/andsv/packages/shared/src.bak-20261227-090\n/opt/andsv/services/api/src.bak-20261227-090\n/opt/andsv/web/dashboard/dist.bak-20261227-090\nservices/api/src/remote-config.ts\nservices/api/src/routes/app-update.ts\nweb/dashboard/dist/assets/index-B1xVhOsm.js\n1\nCOPIED\nactivating\n\n----------ERROR-------\nfailed to run commands: exit status 3"
+    },
+    {
+        "Id": "12696b47-afed-4184-bd42-1526919991fd",
+        "Status": "Failed",
+        "Req": "2026-12-24T15:38:17.035000+00:00",
+        "Out": "index-CKni3Kg6.js\nindex-DiZg0afS.css\nindex-I1PXE4Wf.css\nindex-jhx4mnGI.js\nbackup-ok\n-rw-r--r--. 1 root root 163208 Dec 24 15:38 /tmp/dashboard-dist.tgz\n/tmp/dist-new:\nassets\nindex.html\n\n/tmp/dist-new/assets:\nindex-ClgXiTb2.js\nindex-I1PXE4Wf.css\n0\n\n----------ERROR-------\nfailed to run commands: exit status 1"
+    },
+    {
+        "Id": "7ecc681f-d005-418e-a3ec-23bf0b46bd47",
+        "Status": "Failed",
+        "Req": "2026-12-13T18:16:10.626000+00:00",
+        "Out": "\n----------ERROR-------\nfailed to run commands: exit status 1"
+    }
+]
