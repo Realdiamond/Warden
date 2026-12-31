@@ -1,7 +1,7 @@
-SSM_CMD f0868501-be61-4d8a-b971-b18f270f894c
+SSM_CMD 036fd005-c20e-41a2-bdd4-0e064d478620
 poll 1 Success
 {
     "Status": "Success",
     "Output": "NODE_EXIT=1\n",
-    "Error": "/tmp/overlap.cjs:11\nfor (const row of db.prepare('SELECT client_id FROM events WHERE device_id=?').iterate(DEV)) {\n           ^\n\nError: statement has been finalized\n    at Object.<anonymous> (/tmp/overlap.cjs:11:12)\n    at Module._compile (node:internal/modules/cjs/loader:1554:14)\n    at Object..js (node:internal/modules/cjs/loader:1706:10)\n    at Module.load (node:internal/modules/cjs/loader:1289:32)\n    at Function._load (node:internal/modules/cjs/loader:1108:12)\n    at TracingChannel.traceSync (node:diagnostics_channel:322:14)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:220:24)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:170:5)\n    at node:internal/main/run_main_module:36:49 {\n  code: 'ERR_INVALID_STATE'\n}\n\nNode.js v22.14.0\n"
+    "Error": "/tmp/overlap.cjs:12\nfor (const row of stmt1.iterate(DEV)) {\n           ^\n\nError: statement has been finalized\n    at Object.<anonymous> (/tmp/overlap.cjs:12:12)\n    at Module._compile (node:internal/modules/cjs/loader:1554:14)\n    at Object..js (node:internal/modules/cjs/loader:1706:10)\n    at Module.load (node:internal/modules/cjs/loader:1289:32)\n    at Function._load (node:internal/modules/cjs/loader:1108:12)\n    at TracingChannel.traceSync (node:diagnostics_channel:322:14)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:220:24)\n    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:170:5)\n    at node:internal/main/run_main_module:36:49 {\n  code: 'ERR_INVALID_STATE'\n}\n\nNode.js v22.14.0\n"
 }
