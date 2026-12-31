@@ -1,18 +1,5 @@
-SSM_CMD 23eeff86-6314-409b-a904-fbba5aed1e08
-poll 1 InProgress
-poll 2 InProgress
-poll 3 InProgress
-poll 4 InProgress
-poll 5 InProgress
-poll 6 InProgress
-poll 7 InProgress
-poll 8 InProgress
-poll 9 InProgress
-poll 10 InProgress
-poll 11 InProgress
-poll 12 Success
 {
     "Status": "Success",
-    "Output": "AWS_SCANNED 1210850 null_client_id 5870 ms 102339\nMATCHED 0 100 / 100 [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99]\nMATCHED 1 100 / 100 [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99]\nMATCHED 2 94 / 100 [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,62,64,65,66,67,68,70,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,88,90,91,92,93,94,95,96,97,98,99]\nUNMATCHED_FOUND_OTHER_DEVICE 0 of 6\nNODE_EXIT=0\n",
-    "Error": "(node:1138720) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    "Output": "README.md\nandroid\nandsv-backup-appfilter-20261224.db\nandsv-backup-relink-20261223.db\nandsv.db\nandsv.db-shm\nandsv.db-wal\naws\ncapture-settings-backup-7f98f21c-1798565518681.json\ncapture-settings-backup-7f98f21c-1798565890354.json\ncapture-settings-backup-7f98f21c-v8-1798576856301.json\ndocs\nnode_modules\npackage.json\npackages\npnpm-lock.yaml\npnpm-workspace.yaml\nservices\nverify.sh\nweb\nindex-B1xVhOsm.js\nindex-BKC4jzkJ.js\nindex-BafVw3K9.js\nindex-Bb9EEO2h.css\nindex-Bi6GxBal.js\nindex-CNKuCE2I.css\nindex-ClgXiTb2.js\nindex-DVuak3Nn.js\nindex-DpjdABl5.css\nindex-I1PXE4Wf.css\nindex-YzVaSAoM.js\nindex-u_Se7mHB.css\nno-git\nindex-B1xVhOsm.js\nindex-BKC4jzkJ.js\nindex-BafVw3K9.js\nindex-Bb9EEO2h.css\nindex-Bi6GxBal.js\nindex-CNKuCE2I.css\nindex-ClgXiTb2.js\nindex-DVuak3Nn.js\nindex-DpjdABl5.css\nindex-I1PXE4Wf.css\nindex-YzVaSAoM.js\nindex-u_Se7mHB.css\nbackup-ok\n",
+    "Error": ""
 }
