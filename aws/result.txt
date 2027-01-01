@@ -1,4 +1,4 @@
 {
     "Status": "Success",
-    "Output": "/opt/andsv .git,.github,.gitignore,.npmrc,README.md,android,andsv-backup-appfilter-20261224.db,andsv-backup-relink-20261223.db,andsv.db,andsv.db-shm,andsv.db-wal,aws,capture-settings-backup-7f98f21c-1798565518681.json,capture-settings-backup-7f98f21c-1798565890354.json,capture-settings-backup-7f98f21c-1798722799065.json,capture-settings-backup-7f98f21c-v8-1798576856301.json,docs,node_modules,package.json,packages\n/opt/andsv/web/dashboard/dist assets,index.html\n/opt/andsv/dashboard ERR ENOENT\n/srv/andsv ERR ENOENT\nindex [ 'assets/index-B1oUI1WX.js', 'assets/index-CNKuCE2I.css' ]\n"
+    "Output": "index.html 1476 c24d7f4c9251f53c\nassets/index-ptkgv37u.js 525908 48e6a291190b327e\nassets/index-CNKuCE2I.css 66584 111b7bc41f0f6996\nindex refs [ 'assets/index-ptkgv37u.js', 'assets/index-CNKuCE2I.css' ]\n"
 }
