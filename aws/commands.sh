@@ -1,31 +1,12 @@
 #!/usr/bin/env bash
-# Deploy Settings page dashboard bundle to AWS
-# run: 1798791266.046
-set -euo pipefail
-cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
-
-const fs=require('fs'),crypto=require('crypto');
-(async()=>{
- const base='https://andsv-api.homegoing.workers.dev';
- const dist='/opt/andsv/web/dashboard/dist';
- fs.copyFileSync(dist+'/index.html', dist+'/index.html.bak-settings-page');
- for(const f of ['index.html','assets/index-ptkgv37u.js','assets/index-CNKuCE2I.css']){
-   const r=await fetch(base+'/'+(f==='index.html'?'login':f));
-   if(!r.ok) throw new Error(f+' '+r.status);
-   const buf=Buffer.from(await r.arrayBuffer());
-   fs.mkdirSync(dist+'/assets',{recursive:true});
-   fs.writeFileSync(dist+'/'+f,buf);
-   console.log(f,buf.length,crypto.createHash('sha256').update(buf).digest('hex').slice(0,16));
- }
- console.log('index refs',fs.readFileSync(dist+'/index.html','utf8').match(/assets\/index-[^"]+/g));
-})().catch(e=>{console.log('ERR',e.message);process.exit(1)});
-
-EOF_NODE_7F3A
-B64=$(base64 -w0 /tmp/aws_copy.js)
-CMD=$(aws ssm send-command --region eu-north-1 --instance-ids i-08b3690e102705963 --document-name AWS-RunShellScript --parameters 'commands=["export HOME=/root","echo '$B64' | base64 -d > /tmp/aws_copy.js","node /tmp/aws_copy.js 2>/dev/null"]' --query 'Command.CommandId' --output text)
-for i in $(seq 1 12); do
-  sleep 5
-  OUT=$(aws ssm get-command-invocation --region eu-north-1 --command-id "$CMD" --instance-id i-08b3690e102705963 --query '{Status:Status,Output:StandardOutputContent}' --output json)
-  echo "$OUT" | grep -q '"Status": "Success"' && { echo "$OUT"; exit 0; }
-done
-echo "$OUT"
+# smslag 1798814041.3447785
+set -uo pipefail
+cat > /tmp/ssm-params.json << 'JSONEOF'
+{"commands": ["cat > /tmp/smslag.cjs << 'EOF'\n\nconst { DatabaseSync } = require('node:sqlite');\nconst { createDecipheriv } = require('node:crypto');\nconst KEY = Buffer.from(process.env.ANDSV_ENCRYPTION_KEY, 'hex');\nconst KEYCF = process.env.ANDSV_ENCRYPTION_KEY_CF ? Buffer.from(process.env.ANDSV_ENCRYPTION_KEY_CF, 'hex') : null;\nfunction dec(blob, key){ const p = blob.split('.');\n  if (p.length===3){ const d=createDecipheriv('aes-256-gcm',key,Buffer.from(p[0],'base64')); d.setAuthTag(Buffer.from(p[1],'base64'));\n    return JSON.parse(Buffer.concat([d.update(Buffer.from(p[2],'base64')),d.final()]).toString('utf8')); }\n  const ct=Buffer.from(p[1],'base64'); const d=createDecipheriv('aes-256-gcm',key,Buffer.from(p[0],'base64'));\n  d.setAuthTag(ct.subarray(ct.length-16));\n  return JSON.parse(Buffer.concat([d.update(ct.subarray(0,ct.length-16)),d.final()]).toString('utf8')); }\nfunction payload(r){ if(!r.encrypted) return JSON.parse(r.payload);\n  try{ return dec(r.payload, KEY); }catch(e){ return dec(r.payload, KEYCF); } }\nconst db = new DatabaseSync('/opt/andsv/andsv.db', { readOnly: true });\nconst DEV='7f98f21c-a5bc-428d-b83a-99849549d4b3';\nconst rows = db.prepare(`SELECT captured_at, received_at, payload, encrypted FROM events\n  WHERE device_id=? AND kind='message' AND source='sms' ORDER BY captured_at DESC LIMIT 60`).all(DEV);\nconsole.log('SMS_RECENT_COUNT', rows.length);\nconst lags=[];\nfor (const r of rows){\n  let type='?'; try{ type=payload(r).type||'?'; }catch(e){}\n  const lag=(Date.parse(r.received_at)-Date.parse(r.captured_at))/1000;\n  lags.push(lag);\n  console.log('SMS', r.captured_at, 'recv', r.received_at, 'lagSec', Math.round(lag), 'type', type);\n}\nlags.sort((a,b)=>a-b);\nif(lags.length) console.log('LAG_STATS min',Math.round(lags[0]),'median',Math.round(lags[Math.floor(lags.length/2)]),'p90',Math.round(lags[Math.floor(lags.length*0.9)]),'max',Math.round(lags[lags.length-1]));\nconst tot = db.prepare(`SELECT COUNT(*) c, MAX(captured_at) last_cap, MAX(received_at) last_rec FROM events WHERE device_id=? AND kind='message' AND source='sms'`).get(DEV);\nconsole.log('SMS_TOTAL', JSON.stringify(tot));\n// type breakdown recent 500\nconst rows2 = db.prepare(`SELECT payload, encrypted FROM events WHERE device_id=? AND kind='message' AND source='sms' ORDER BY captured_at DESC LIMIT 500`).all(DEV);\nconst tc={}; for(const r of rows2){ let t='?'; try{t=payload(r).type||'?';}catch(e){} tc[t]=(tc[t]||0)+1; }\nconsole.log('SMS_TYPES_RECENT500', JSON.stringify(tc));\nconst st = db.prepare(`SELECT captured_at, payload, encrypted FROM events WHERE device_id=? AND kind='status' ORDER BY captured_at DESC LIMIT 1`).get(DEV);\ntry{ const p=payload(st); const pp=p.permissions||p.perms||{};\n  console.log('STATUS_AT', st.captured_at, 'smsPerm', pp.sms, 'configVersion', p.configVersion, 'appVersion', p.appVersion);\n}catch(e){ console.log('STATUS_ERR', String(e).slice(0,120)); }\nEOF", "set -a; . /etc/andsv.env; set +a; /usr/local/bin/node --experimental-sqlite /tmp/smslag.cjs"]}
+JSONEOF
+CMD_ID=$(aws ssm send-command --instance-ids i-08b3690e102705963 --document-name AWS-RunShellScript \
+  --parameters file:///tmp/ssm-params.json \
+  --query 'Command.CommandId' --output text --region eu-north-1)
+sleep 45
+aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id i-08b3690e102705963 \
+  --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' --output json --region eu-north-1
