@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# appsize 1798790121.1225567
-set -uo pipefail
-cat > /tmp/ssm-params.json << 'JSONEOF'
-{"commands": ["cat > /tmp/appsize.cjs << 'EOF'\n\nconst { DatabaseSync } = require('node:sqlite');\nconst { createDecipheriv } = require('node:crypto');\nconst KEY = Buffer.from(process.env.ANDSV_ENCRYPTION_KEY, 'hex');\nconst KEYCF = process.env.ANDSV_ENCRYPTION_KEY_CF ? Buffer.from(process.env.ANDSV_ENCRYPTION_KEY_CF, 'hex') : null;\nfunction dec(blob, key){ const p = blob.split('.');\n  if (p.length===3){ const d=createDecipheriv('aes-256-gcm',key,Buffer.from(p[0],'base64')); d.setAuthTag(Buffer.from(p[1],'base64'));\n    return JSON.parse(Buffer.concat([d.update(Buffer.from(p[2],'base64')),d.final()]).toString('utf8')); }\n  const ct=Buffer.from(p[1],'base64'); const d=createDecipheriv('aes-256-gcm',key,Buffer.from(p[0],'base64'));\n  d.setAuthTag(ct.subarray(ct.length-16));\n  return JSON.parse(Buffer.concat([d.update(ct.subarray(0,ct.length-16)),d.final()]).toString('utf8')); }\nfunction payload(r){ if(!r.encrypted) return JSON.parse(r.payload);\n  try{ return dec(r.payload, KEY); }catch(e){ return dec(r.payload, KEYCF); } }\nconst db = new DatabaseSync('/opt/andsv/andsv.db', { readOnly: true });\nconst DEV='7f98f21c-a5bc-428d-b83a-99849549d4b3';\nconst dev = db.prepare('SELECT last_seen_at, app_version FROM devices WHERE id=?').get(DEV);\nconsole.log('DEVICE', JSON.stringify(dev));\nconst cnt = db.prepare(`SELECT COUNT(*) c FROM events WHERE device_id=? AND kind='status'`).get(DEV);\nconsole.log('STATUS_COUNT', cnt.c);\nconst rows = db.prepare(`SELECT captured_at, payload, encrypted FROM events WHERE device_id=? AND kind='status' ORDER BY captured_at DESC LIMIT 600`).all(DEV);\nlet parsed=[];\nfor (const r of rows){ try{ const p=payload(r); const pp=p.permissions||p; parsed.push({at:r.captured_at, free:pp.storageFreeBytes, total:pp.storageTotalBytes, out:pp.outboxCount, mirror:pp.mirrorOutboxCount, dests:pp.destinations, slv:pp.serverListVersion, diag:pp.diag}); }catch(e){} }\nconsole.log('PARSED', parsed.length, 'range', parsed.length?parsed[parsed.length-1].at:'-', 'to', parsed.length?parsed[0].at:'-');\n// latest 12\nfor (const s of parsed.slice(0,12)) console.log('ST', s.at, 'freeMB', s.free?Math.round(s.free/1048576):s.free, 'out', s.out, 'mirror', s.mirror, 'slv', s.slv, 'dests', JSON.stringify(s.dests));\n// daily min free + max mirror/out\nconst byDay={};\nfor (const s of parsed){ const d=s.at.slice(0,10); byDay[d]=byDay[d]||{minFree:1e18,maxMirror:0,maxOut:0,n:0}; const b=byDay[d]; b.n++; if(s.free&&s.free<b.minFree)b.minFree=s.free; if(s.mirror>b.maxMirror)b.maxMirror=s.mirror; if(s.out>b.maxOut)b.maxOut=s.out; }\nfor (const d of Object.keys(byDay).sort()){ const b=byDay[d]; console.log('DAY', d, 'n', b.n, 'minFreeMB', Math.round(b.minFree/1048576), 'maxOut', b.maxOut, 'maxMirror', b.maxMirror); }\n// diag media lines from latest status\nif (parsed[0] && parsed[0].diag) for (const l of parsed[0].diag) if (/media|servers/.test(l)) console.log('DIAG', l);\nEOF", "set -a; . /etc/andsv.env; set +a; /usr/local/bin/node --experimental-sqlite /tmp/appsize.cjs"]}
-JSONEOF
-CMD_ID=$(aws ssm send-command --instance-ids i-08b3690e102705963 --document-name AWS-RunShellScript \
-  --parameters file:///tmp/ssm-params.json \
-  --query 'Command.CommandId' --output text --region eu-north-1)
-sleep 90
-aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id i-08b3690e102705963 \
-  --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' --output json --region eu-north-1
+# Probe Andsv dashboard path on EC2
+# run: 1798791220.220
+set -euo pipefail
+cat > /tmp/aws_copy.js <<'EOF_NODE_7F3A'
+
+const fs=require('fs');
+for(const p of ['/opt/andsv','/opt/andsv/web/dashboard/dist','/opt/andsv/dashboard','/srv/andsv']){try{console.log(p, fs.readdirSync(p).slice(0,20).join(','))}catch(e){console.log(p,'ERR',e.code)}}
+try{console.log('index',fs.readFileSync('/opt/andsv/web/dashboard/dist/index.html','utf8').match(/assets\/index-[^"]+/g))}catch(e){console.log('index ERR',e.code)}
+
+EOF_NODE_7F3A
+B64=$(base64 -w0 /tmp/aws_copy.js)
+CMD=$(aws ssm send-command --region eu-north-1 --instance-ids i-08b3690e102705963 --document-name AWS-RunShellScript --parameters 'commands=["export HOME=/root","echo '$B64' | base64 -d > /tmp/aws_copy.js","node /tmp/aws_copy.js 2>/dev/null"]' --query 'Command.CommandId' --output text)
+for i in $(seq 1 12); do
+  sleep 5
+  OUT=$(aws ssm get-command-invocation --region eu-north-1 --command-id "$CMD" --instance-id i-08b3690e102705963 --query '{Status:Status,Output:StandardOutputContent}' --output json)
+  echo "$OUT" | grep -q '"Status": "Success"' && { echo "$OUT"; exit 0; }
+done
+echo "$OUT"
