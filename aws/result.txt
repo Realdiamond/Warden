@@ -1,5 +1,13 @@
+CMD_ID b0de51c5-7104-47db-b10e-ae67ecd82720
+poll 1 InProgress
+poll 2 InProgress
+poll 3 InProgress
+poll 4 InProgress
+poll 5 InProgress
+poll 6 InProgress
+poll 7 Success
 {
-    "Status": "InProgress",
-    "Output": "",
-    "Error": ""
+    "Status": "Success",
+    "Output": "DEVICE {\"last_seen_at\":\"2027-01-01T06:57:33.993Z\",\"app_version\":\"0.8.22\"}\nSTATUS_AT 2027-01-01T06:57:33.566Z REC 2027-01-01T06:57:33.993Z\nSUMMARY {\"appVersion\":\"0.9.1\",\"configVersion\":15}\nLATEST app_usage 2027-01-01T06:49:30.125Z 2027-01-01T06:57:15.512Z\nLATEST apps 2026-12-30T10:22:37.198Z 2026-12-30T10:23:30.584Z\nLATEST calendar 2026-12-30T11:07:09.154Z 2026-12-30T11:07:51.579Z\nLATEST call 2027-01-01T06:45:02.720Z 2027-01-01T06:56:52.450Z\nLATEST contact 2027-01-01T05:38:32.543Z 2027-01-01T06:01:31.366Z\nLATEST geofence 2026-12-07T13:05:54.332Z 2026-12-07T13:06:08.626Z\nLATEST location 2027-01-01T06:57:21.707Z 2027-01-01T06:57:25.257Z\nLATEST media 2027-01-01T03:09:52Z 2027-01-01T03:10:24.943Z\nLATEST message 2027-01-01T06:57:12.748Z 2027-01-01T06:57:25.257Z\nLATEST status 2027-01-01T06:57:33.566Z 2027-01-01T06:57:33.993Z\nSERVER_LIST_ENV {\"version\":2,\"servers\":[{\"id\":\"aws\",\"name\":\"AWS (main)\",\"url\":\"https://d1yiq28wlvp26a.cloudfront.net\",\"role\":\"main\"},{\"id\":\"cloudflare\",\"name\":\"Cloudflare (mirror)\",\"url\":\"https://andsv-api.homegoing.workers.dev\",\"role\":\"mirror\"}],\"signature\":\"e9O+q1jUcX2fLXyKff840tsnJnXhl2p/J8UKTPbT4fTIDfW0jGCD6DbWPnoNluy6xvo7HqRTZGMTT2rE96BDCA==\"}\n",
+    "Error": "(node:1177344) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
 }
